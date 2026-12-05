@@ -22,9 +22,10 @@
 工作流 `Knowledge synchronization` 在 push、pull_request 和手动触发时执行。任务名固定为 `Knowledge integrity`，只读检出当前修订，使用 Python 3.12：
 
 1. 执行 `python scripts/check_knowledge.py check --require-git`，检查提交文件与审核快照、ADR 状态及历史约束。
-2. 执行 `python -m unittest discover -s tests -v`，验证检查器的成功与失败路径。
+2. 执行 `python scripts/check_doc_sync.py --base <基准提交>`，独立检查相关文档的处理情况、Git 中的 ADR 历史和可执行示例。PR 使用 base SHA；push 使用 before SHA；手动触发使用父提交；首次推送检查全部文件。
+3. 执行 `python -m unittest discover -s tests -v`，验证检查器的成功与失败路径。
 
-工作流只申请 `contents: read` 权限，不生成或自动刷新审核快照。当前检查以提交内的审核快照为依据，不能代替语义审核，也不能防止人为同时篡改校验器和快照；这些变更仍需审查。
+工作流只申请 `contents: read` 权限，不生成复核记录或自动刷新审核快照。ADR 历史和文档影响另与 Git 基准比较，文档示例则实际执行；校验器、工作流和映射自身的变更仍需审查。这些检查不能代替所有文字内容的语义审核。
 
 ## 提交与合并
 

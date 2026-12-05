@@ -13,6 +13,7 @@
 | 文档 | 用途 |
 | --- | --- |
 | [知识生命周期](knowledge-lifecycle.md) | 文档有效性、代码快照核验及迭代流程 |
+| [文档同步校验](documentation-sync.md) | Git 变更影响、文档复核记录与可执行示例 |
 | [仓库与 CI 工作流](repository-workflow.md) | GitHub 远端、提交约定与自动检查接入状态 |
 | [ADR 索引](adr/README.md) | 决策状态、实现证据与替代关系 |
 

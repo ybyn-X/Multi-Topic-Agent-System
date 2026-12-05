@@ -3,7 +3,7 @@
 ## 当前状态
 
 - 项目处于从 0 到 1 的初始化阶段，主题尚未提供。
-- 已建立知识导航、ADR 和文件快照核验；具体业务、产品与技术内容待补充。
+- 已建立知识导航、ADR、文件快照、文档影响检查与可执行示例；业务内容待补充。
 - 本地 Git 已关联指定 GitHub 远端；CI 配置及接入状态见[仓库与 CI 工作流](architecture/repository-workflow.md)。
 - 本文件作为精简导航，保持在约 100 行以内，详细内容放入对应目录。
 
@@ -18,7 +18,7 @@
 
 ## 按需阅读
 
-1. 先阅读本文件，运行 `python scripts/check_knowledge.py check` 核验当前工作区。
+1. 先运行 `python scripts/check_knowledge.py check` 和 `python scripts/check_doc_sync.py --base HEAD`；后者默认检查未提交变化，提交间复核须指定父提交或 PR 基准。
 2. 若失败，相关文档均视为待复核；先查当前代码、配置和测试，不引用其为当前事实。
 3. 打开对应目录的 README，再按索引读取相关文档，无需一次加载全部文档。
 4. 涉及决策时，检查 [ADR 索引](architecture/adr/README.md)及其替代链。
@@ -34,5 +34,6 @@
 - 需求、设计或计划发生变化时，同步更新相关文档及链接。
 - 已接受 ADR 的决策正文冻结；改变决策时新增 ADR，维护双向替代关系。
 - 修改完成后先核对实现和验收证据，再更新快照；禁止为消除报错直接刷新快照。
+- 新代码/配置必须登记文档映射；无需改文档时提交绑定本次内容的复核说明，执行规则见[文档同步校验](architecture/documentation-sync.md)。
 - 具体状态、核验命令和迭代流程见 [知识生命周期](architecture/knowledge-lifecycle.md)。
 

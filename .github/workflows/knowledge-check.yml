@@ -16,6 +16,7 @@ jobs:
       - name: Check out this revision
         uses: actions/checkout@v4
         with:
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Set up Python
@@ -25,6 +26,17 @@ jobs:
 
       - name: Check reviewed knowledge against committed files
         run: python scripts/check_knowledge.py check --require-git
+
+      - name: Check documentation impact and executable examples
+        env:
+          DOC_SYNC_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        shell: bash
+        run: |
+          base="$DOC_SYNC_BASE"
+          if [ -z "$base" ]; then
+            base=$(git rev-parse --verify HEAD^ 2>/dev/null || true)
+          fi
+          python scripts/check_doc_sync.py --base "$base"
 
       - name: Test drift detection and ADR history protection
         run: python -m unittest discover -s tests -v

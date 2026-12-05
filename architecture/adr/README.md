@@ -6,8 +6,9 @@
 | --- | --- |
 | [ADR-0001](0001-knowledge-versioning.md) | 用 ADR 与审核快照管理知识有效性 |
 | [ADR-0002](0002-github-knowledge-check.md) | 在 GitHub 提交与合并流程中检查知识快照 |
+| [ADR-0003](0003-executable-documentation.md) | 用 Git 影响检查和可执行文档补充审核快照 |
 
-新增时复制 [ADR 模板](template.md)，使用下一个四位编号，例如 `0003-<简短主题>.md`，并更新本索引。
+新增时复制 [ADR 模板](template.md)，使用下一个四位编号，例如 `0004-<简短主题>.md`，并更新本索引。
 
 Accepted 不等于已实现。只有状态仍有效、`implementation` 为 implemented、有当前证据且快照检查通过时，才能用它描述当前实现。历史决策保留用于解释来龙去脉。
 
