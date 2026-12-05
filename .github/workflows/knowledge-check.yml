@@ -1,0 +1,30 @@
+name: Knowledge synchronization
+
+'on':
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  knowledge-check:
+    name: Knowledge integrity
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out this revision
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Check reviewed knowledge against committed files
+        run: python scripts/check_knowledge.py check --require-git
+
+      - name: Test drift detection and ADR history protection
+        run: python -m unittest discover -s tests -v

@@ -1,0 +1,59 @@
+{
+  "schema_version": 1,
+  "review": {
+    "at_utc": "2026-12-05T10:05:59+00:00",
+    "note": "已核对指定 GitHub 远端及其 main 初始提交，保留原有历史；复核 GitHub Actions 只读检查步骤、ADR-0002 的待实施边界和更新后的导航。15 项测试、工作流结构检查及 33 个本地链接检查通过；本次尚未推送或启用远端分支保护。",
+    "git_head_at_review": "f394913954bb6a5f9e38e4df1e52fe20102b5613"
+  },
+  "files": {
+    ".gitattributes": "d60f352d0db1404c70afb4bb8b2ca3fd1c610572aa40720e8a0b7baa7885418c",
+    ".github/workflows/knowledge-check.yml": "401643bfd6c4e2eea0ffc88bdf73db6e6a52de181a200f6df27f47aa17ecd6a3",
+    ".gitignore": "16d3a13aa19bf26c6d278b7670dbe15e03778bf6b8e63a9f393225a1997694bf",
+    "AGENTS.md": "afb23ae4ad88785f86eb0b605174f0a12b5eaf7d47f30ef4bb04c3d287d0cfab",
+    "README.md": "4b34598a3e482da30d48615fdfa397e9c56d6b8327a1ae35e2c83efa23b5a11b",
+    "architecture/README.md": "43005bc6f142f4481dfe221080933d6b9246fef152d34e60b0d697cdcecff37c",
+    "architecture/adr/0001-knowledge-versioning.md": "2ee5745cd2b5936b715397c11d730b629636bd2a71694a5718de4e1478562e1c",
+    "architecture/adr/0002-github-knowledge-check.md": "9cfa3a2db5e07e92c1886fb4033f53d2e16b98e6c7d5a0823e8d0ee8277a47cd",
+    "architecture/adr/README.md": "05d693dbacc40af5b2b63f639afcfc2a8b481acb84abdd2fe558ff54be8659af",
+    "architecture/adr/template.md": "51a0ec85a406386cd0bf70977492273601838adba82e98feb4469b866e056825",
+    "architecture/knowledge-lifecycle.md": "9616f8a2ebcacac4c00dc4b7bcc1d523859b04bbaf7161b9d931da7caf0bddd0",
+    "architecture/repository-workflow.md": "c2a0c0459bd2144bf2147c97f1a11aee5a8feb8b1a7fe7ec10def2f84dbd16e9",
+    "domains/README.md": "e65d6a69caf54269cac7c7dccaf65cf1176dfe6a8141a8afb85a6053a60142b0",
+    "plans/README.md": "096fff3a2a03888de474bc4b1314d3de187a977db8949b523c5662720a7cdefd",
+    "scripts/check_knowledge.py": "3f4dcd2572384540431917cfd2c0c8bbb0b05daab8dc33b31f43deb4969cf44d",
+    "specs/README.md": "4261fe54c78125f255fe40eb5dd5dada7d3616c7c20846a590ab5fd60c8f53b2",
+    "tests/test_check_knowledge.py": "92e43620a0aa9f293ae95b84a160ede1e71bcb83634606eef096d0da5886ce94"
+  },
+  "adrs": {
+    "ADR-0001": {
+      "id": "ADR-0001",
+      "date": "2026-12-05",
+      "status": "Accepted",
+      "implementation": "implemented",
+      "supersedes": [],
+      "superseded_by": null,
+      "evidence": [
+        "AGENTS.md",
+        "architecture/knowledge-lifecycle.md",
+        "scripts/check_knowledge.py",
+        "tests/test_check_knowledge.py"
+      ],
+      "path": "architecture/adr/0001-knowledge-versioning.md",
+      "body_sha256": "6d6bfa9fbb7c46163df464bf16335ca9167e3a7e4a7ee98dbbd3985e9803c272"
+    },
+    "ADR-0002": {
+      "id": "ADR-0002",
+      "date": "2026-12-05",
+      "status": "Accepted",
+      "implementation": "planned",
+      "supersedes": [],
+      "superseded_by": null,
+      "evidence": [
+        ".github/workflows/knowledge-check.yml",
+        "architecture/repository-workflow.md"
+      ],
+      "path": "architecture/adr/0002-github-knowledge-check.md",
+      "body_sha256": "8c8ad6cb06f434658f1ceaf5fe5237675815f175a437c1546e55d6030c6ad33d"
+    }
+  }
+}
