@@ -8,6 +8,7 @@
 | [ADR-0002](0002-github-knowledge-check.md) | 在 GitHub 提交与合并流程中检查知识快照 |
 | [ADR-0003](0003-executable-documentation.md) | 用 Git 影响检查和可执行文档补充审核快照 |
 | [ADR-0004](0004-workflow-migration.md) | 迁入工作流 V1 并将知识文档集中到 docs |
+| [ADR-0005](0005-read-only-deployment.md) | 从只读 Git 版本安装程序，部署环境独立保存配置与数据 |
 
 新增时复制 [ADR 模板](template.md)，使用下一个四位编号，并更新本索引。
 

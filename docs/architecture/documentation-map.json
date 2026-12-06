@@ -2,6 +2,11 @@
   "schema_version": 1,
   "rules": [
     {
+      "id": "single-host-deployment",
+      "sources": ["deploy/*", "task_service/*", "tests/test_deployment.py", "pyproject.toml", "constraints.txt"],
+      "documents": ["docs/specs/deployment.md"]
+    },
+    {
       "id": "knowledge-checker",
       "sources": [
         "scripts/check_knowledge.py",

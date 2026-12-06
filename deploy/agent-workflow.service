@@ -1,0 +1,25 @@
+[Unit]
+Description=Agent workflow task service
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=agent-workflow
+Group=agent-workflow
+EnvironmentFile=/etc/agent-workflow/service.env
+WorkingDirectory=/var/lib/agent-workflow
+StateDirectory=agent-workflow
+StateDirectoryMode=0700
+ExecStart=/opt/agent-workflow/current/venv/bin/python -Im task_service --config /etc/agent-workflow/service.toml
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=120
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

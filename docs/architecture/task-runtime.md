@@ -17,6 +17,8 @@
 
 ## 一次任务的执行流程
 
+[单机部署入口](../specs/deployment.md)位于 `task_service`，作为库的调用方运行一个长期存活的宿主。它把部署者选择的 Agent 注册成单节点主题，将 HTTP 提交和查询交给现有运行器。工厂与运行库均可继续独立使用。
+
 ```text
 调用方 submit(topic, inputs)
   → 校验输入，创建并保存任务，返回 task_id
