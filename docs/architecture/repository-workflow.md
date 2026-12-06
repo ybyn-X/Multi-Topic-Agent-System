@@ -23,6 +23,8 @@
 
 ## 本地开发顺序
 
+维护者执行完整测试前安装生产扩展，即 `python -m pip install -c constraints.txt ".[production]" "pytest>=8,<10"`。部署测试从安装后的包启动两个先后运行的宿主进程，使用本机模型接口替身验证真实工具结果。修改服务源码后须先重新安装项目。部署者按[部署指南](../specs/deployment.md)从指定提交安装独立副本。
+
 1. 修改实现，按影响更新说明或提交有依据的复核记录。
 2. 运行 `python -m pytest -q` 和 `python scripts/check_doc_sync.py --base HEAD`；用真正的任务示例检查相关行为。
 3. 完成语义审核后运行 `python scripts/check_knowledge.py record --note "本次核对的内容及实际结果"`，再执行普通 check。

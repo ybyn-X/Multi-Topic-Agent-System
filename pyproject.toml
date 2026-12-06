@@ -14,13 +14,14 @@ dependencies = [
 
 [project.optional-dependencies]
 chat = ["langchain-openai>=1,<2"]
+production = ["aiohttp>=3.12,<4", "langchain-openai>=1,<2"]
 
 [dependency-groups]
 dev = ["pytest>=8,<10"]
 
 [tool.setuptools.packages.find]
 include = [
-    "agent_factory", "agent_factory.*", "config", "workflow_runtime",
+    "agent_factory", "agent_factory.*", "config", "workflow_runtime", "task_service",
     "tools", "tools.*", "middleware", "middleware.*", "skills", "skills.*",
 ]
 

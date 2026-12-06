@@ -2,14 +2,18 @@
 
 一个基于 LangChain `create_agent` 的 Python Agent 组装与并发工作流项目。AgentFactory 装配模型、工具和中间件；WorkflowRuntime 管理多任务、节点并行、资源限额、SQLite 状态与执行证据。
 
-## 安装与验证
+## 单机部署
+
+部署者可从只读 Git 仓库安装指定提交，启动本机任务服务，提交任务并在重启后查询结果。配置、密钥和任务数据放在仓库外。安装、接入模型、系统服务和升级步骤见[生产部署指南](docs/specs/deployment.md)。
+
+## 开发安装与验证
 
 需要 Python 3.12+。在仓库根目录执行：
 
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
-python -m pip install -c constraints.txt . "pytest>=8,<10"
+python -m pip install -c constraints.txt ".[production]" "pytest>=8,<10"
 python -m pytest -q
 python -m examples.verify_workflows_end_to_end
 ```
