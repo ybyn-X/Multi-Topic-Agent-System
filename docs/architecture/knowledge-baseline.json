@@ -1,14 +1,14 @@
 {
   "schema_version": 1,
   "review": {
-    "at_utc": "2026-12-06T08:31:53+00:00",
-    "note": "DEP-01: reviewed commit-pinned external installation, service settings, authenticated task submission, SQLite recovery and the deployment runbook. Windows pytest: 241 tests and 4 subtests passed; isolated checkout install verification pending.",
-    "git_head_at_review": "9a4ef29275ab41d14d00bb1cc1edadfa89013c27"
+    "at_utc": "2026-12-06T08:54:57+00:00",
+    "note": "DEP-01: reviewed Ubuntu install gate, deployment commands and recorded Windows ACL-protected installation of d7a7d96. pip check succeeded, task survived restart with 0 yuan answer, 170 source/Git files unchanged. systemd unit passed static verification.",
+    "git_head_at_review": "d7a7d968fb35a220b8bd853c7a9828f95f1805da"
   },
   "files": {
     ".gitattributes": "d60f352d0db1404c70afb4bb8b2ca3fd1c610572aa40720e8a0b7baa7885418c",
     ".github/workflows/knowledge-check.yml": "0e8bcb180d5a09b831644b12d29c2be541816c4784251d9d337b79554f5265b6",
-    ".github/workflows/test.yml": "bf526e6b24b584d7921d04f9309ad959bb4a74576731ba020d97518f0064080c",
+    ".github/workflows/test.yml": "8b3a23ddc4c947938f538f2fc4c60d5add36eb4c4a6f7cd3149af70363fcf698",
     ".gitignore": "c82d3a6b9dacf35970453f770253fbce0f04e81a80b50f3eadf5d51c84873c0e",
     "AGENTS.md": "515f57a2a28e2b5a560badcab7aa9073f659391fca5eeb204bb080ebb452eb3d",
     "README.md": "a3ff4af2c4b7b807debf80afb1e56dd9c76f465f9f5ca36505d3971ae553b1fd",
@@ -45,7 +45,7 @@
     "docs/architecture/documentation-reviews.json": "0603210bd7c5fc38fb772183d2d0a3ff41e11d66031dbc9e70f59b5727ea2679",
     "docs/architecture/documentation-sync.md": "0fa1a8ea943bc215da61bb534754188991ce09953143aa55b426ebccfc267f07",
     "docs/architecture/knowledge-lifecycle.md": "0ee0e6eecb9b15732c4398faedf29f768c94b47479f6487d4e8e3758c342d31d",
-    "docs/architecture/repository-workflow.md": "8ce6927db5889f386b1e228ddb84cc1b147f33e619d3329045ee5bddc0dc9424",
+    "docs/architecture/repository-workflow.md": "eaf8f38c81c8506bfe4bb181d3fa51b7c472239fd98278961f937eb58db9cd5f",
     "docs/architecture/task-runtime.md": "c713da76ff5635c9be8762743057bf6751b423bbbd5fec88a8641bfcaab8f2cb",
     "docs/domains/README.md": "181bf882c96cbc54011dc71fa0ba83168b671fb68693362ed0c28bd8cf6f3be7",
     "docs/domains/workflow.md": "53571d3ce67a0cdabbd8f8f21bc1d1b8e7a3b5cddff81d13416f41e4e943ee2e",
@@ -66,11 +66,11 @@
     "docs/plans/archive/migration-v1.json": "b82f50e4c85b4b309f37700f0893c81593dc6eded475d03366c2be4253597720",
     "docs/plans/archive/migration-v1.md": "51e78530c46aa0c7dde0bfcb3fc0cec46e1b9e47e30d4fed4bf062e0e9d2adad",
     "docs/plans/archive/migration-validation.json": "f0c93634fbc0eaf42b6169b1ca42023d90fffb9bd8e34330ebb707201c3c039c",
-    "docs/plans/current.md": "955e36142dd165522cc5236948f192963db668d4c09b3ba518c1a454bf32307e",
+    "docs/plans/current.md": "aee4a2c81c9fbc2d823acae201b763ebef0e72e068774e5a6a601d05d02e9532",
     "docs/specs/README.md": "4f666fe0b453a6de105d4d4828589175efc64d0f96aec46a16560e0581baee4d",
     "docs/specs/agent-contract.md": "eeca57d2624e370ea5d4294b52f1ceca9756bca9e3149d257f0a128e56dc5bcb",
     "docs/specs/agent-workflow-usage.md": "7c0ed163e8c30bdccb7bc557f0e7f3def4ed8b90ac6e732b574e6d230095b0a5",
-    "docs/specs/deployment.md": "fd69aea792c6de2fd7c20cb6cfc702ef30e98f8c60faa8bfd346d306f5aa9d4a",
+    "docs/specs/deployment.md": "4f6e5451f9aac0c124c082e7ed9998f1e276a713cc9f8d8b751fc80aece252ae",
     "docs/specs/event-query.md": "6072a9d93c436103ea137b64f075695a589957f3a910874dd7ff884bf4df9644",
     "docs/specs/knowledge-cli.md": "890108a386d8c0bdaa8b687e80a44b9f6bb3d2f1179415142885f6ef412ec00b",
     "docs/specs/resource-limits.md": "aec0f1b725b2e6c7b1fd0812ec48b97277285109f6148baa29899754bb992192",
