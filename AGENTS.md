@@ -44,7 +44,7 @@
    ```
 
    `--base HEAD` 用于未提交工作；提交间核验使用父提交或 PR 基准。检查通过仍需核对文档含义与实际行为。
-2. 修改实现时，按[文档映射](docs/architecture/documentation-map.json)更新相关说明；说明仍然有效时，提供绑定本次内容的复核理由。
+2. 修改实现时按[文档映射](docs/architecture/documentation-map.json)复核说明。拆分、移动职责的人负责在本次变更中维护接收文件的归属。查原文件承载的规范，再用 `python scripts/check_doc_sync.py --source <新路径> --expect-doc <承接的规范>` 逐项验收。共享目录仅命中通用复核规则时会报错。说明仍准确时，提供绑定本次内容的复核理由。[命令与示例](docs/architecture/documentation-sync.md#职责拆分与移交)
 3. 代码、配置、提示词、技能或依赖变更后运行 `python -m pytest -q`；端到端门禁必须实际执行。纯文档修改检查链接、事实依据及知识一致性；可执行示例的变化还需验证实际输出。
 4. 完成内容审核和验证后，按[知识生命周期](docs/architecture/knowledge-lifecycle.md)记录审核并检查快照。实现、说明、证据和快照一起提交，禁止仅为消除报错而刷新快照。
 
