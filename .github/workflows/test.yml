@@ -17,10 +17,13 @@ jobs:
           python-version: '3.12'
       - run: python -m pip install -c constraints.txt '.[production]' 'pytest>=8,<10'
       - run: python -m pytest -q --junitxml=contracts.xml
-      - name: Require the offline release check to run (not skip) on this OS
+      - name: Require the architecture scan and offline release check to run on this OS
         run: >-
           python -c "from xml.etree import ElementTree as ET;
-          cases = [c for c in ET.parse('contracts.xml').iter('testcase') if 'test_11_verify_workflows_end_to_end' in c.get('classname', '')];
+          all_cases = list(ET.parse('contracts.xml').iter('testcase'));
+          scan = [c for c in all_cases if c.get('classname', '').split('.')[-1] == 'test_architecture_boundaries' and c.get('name') == 'test_production_architecture'];
+          assert len(scan) == 1 and scan[0].find('skipped') is None, 'missing or skipped production architecture scan';
+          cases = [c for c in all_cases if 'test_11_verify_workflows_end_to_end' in c.get('classname', '')];
           assert cases and all(c.find('skipped') is None for c in cases), 'missing or skipped offline release check'"
       - run: python -m pytest -q
       - name: Install the revision from a read-only checkout and verify restart

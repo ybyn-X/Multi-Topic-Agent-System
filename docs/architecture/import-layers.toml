@@ -1,0 +1,22 @@
+# Top-level Python import name -> architectural layer. Submodules inherit ownership.
+[modules]
+main = "cli"
+task_service = "service"
+workflow_runtime = "runtime"
+agent_factory = "assembly"
+middleware = "middleware"
+tools = "tools"
+config = "assets"
+skills = "assets"
+deploy = "installer"
+
+# Each row grants direct imports in the named direction only. Same-layer imports are implicit.
+[allow]
+cli = ["assembly"]
+service = ["assembly", "runtime"]
+runtime = ["assembly"]
+assembly = ["tools"]
+middleware = ["assembly"]
+tools = []
+assets = []
+installer = []

@@ -1,16 +1,16 @@
 {
   "schema_version": 1,
   "review": {
-    "at_utc": "2026-12-06T08:54:57+00:00",
-    "note": "DEP-01: reviewed Ubuntu install gate, deployment commands and recorded Windows ACL-protected installation of d7a7d96. pip check succeeded, task survived restart with 0 yuan answer, 170 source/Git files unchanged. systemd unit passed static verification.",
-    "git_head_at_review": "d7a7d968fb35a220b8bd853c7a9828f95f1805da"
+    "at_utc": "2026-12-06T09:33:34+00:00",
+    "note": "ENG-03: reviewed explicit import ownership and permission table, AST checks, CI JUnit guard, architecture guidance and ADR-0006. Normal suite 248 passed plus 4 subtests, no skips. Independent snapshot reported both the unknown adapter and runtime-to-service import; missing and skipped scan fixtures failed the actual CI JUnit command.",
+    "git_head_at_review": "ed25be74c3a5c6857196dece9e8e57cda80e6e33"
   },
   "files": {
     ".gitattributes": "d60f352d0db1404c70afb4bb8b2ca3fd1c610572aa40720e8a0b7baa7885418c",
     ".github/workflows/knowledge-check.yml": "0e8bcb180d5a09b831644b12d29c2be541816c4784251d9d337b79554f5265b6",
-    ".github/workflows/test.yml": "8b3a23ddc4c947938f538f2fc4c60d5add36eb4c4a6f7cd3149af70363fcf698",
+    ".github/workflows/test.yml": "d25ffc412990e28f13c62ed7811f5457744b5f881e3945415d349a12ed042bd9",
     ".gitignore": "c82d3a6b9dacf35970453f770253fbce0f04e81a80b50f3eadf5d51c84873c0e",
-    "AGENTS.md": "515f57a2a28e2b5a560badcab7aa9073f659391fca5eeb204bb080ebb452eb3d",
+    "AGENTS.md": "a9f77144055ee3d958404c8d2cf56e06c8b5864041f42e5afa3302f6e9f7e75c",
     "README.md": "a3ff4af2c4b7b807debf80afb1e56dd9c76f465f9f5ca36505d3971ae553b1fd",
     "agent_factory/__init__.py": "f3efccb906f2a12487d8b7aa8cb909f0084034e3971e5a307194dc5a1a6419ee",
     "agent_factory/_loading.py": "e5de73f291d740b98c4ec44ba7254937f2111c2c4a2be1855ef0599b58b54ae0",
@@ -39,14 +39,16 @@
     "docs/architecture/adr/0003-executable-documentation.md": "8af5e361b260e735ad098cfc6caee123c6f4661346af2e155c0efc15d7139faf",
     "docs/architecture/adr/0004-workflow-migration.md": "d2a58d9cb8e78de545ca5458960d407ef63e505d19065763fdc82f5abbb52e53",
     "docs/architecture/adr/0005-read-only-deployment.md": "07e02c09d71b9be952a40f00805477f2cedf29728b5c70021c4c406d843de34a",
-    "docs/architecture/adr/README.md": "59e03810e469a826e8e5f40468d2d5d393b4544491a8324706c35299a43a59f2",
+    "docs/architecture/adr/0006-explicit-layer-dependencies.md": "19ef577e2b626cf02137816ba4fa7e88fc6246148f51f8bb6fd57548a63cd7cc",
+    "docs/architecture/adr/README.md": "e1a1e5280283f3b64c67f93a493b4c3b99a10e996c2ac2ee7799834fb5f37fd9",
     "docs/architecture/adr/template.md": "51a0ec85a406386cd0bf70977492273601838adba82e98feb4469b866e056825",
-    "docs/architecture/documentation-map.json": "d56767821ba982e40a2100a6e8223b8f1a0dfe0189d069d3f13234c15248a241",
+    "docs/architecture/documentation-map.json": "5c466e4838c0a14d409168949ae44a4bed81fe0d00cbec5720ad199f7cf2d97e",
     "docs/architecture/documentation-reviews.json": "0603210bd7c5fc38fb772183d2d0a3ff41e11d66031dbc9e70f59b5727ea2679",
-    "docs/architecture/documentation-sync.md": "0fa1a8ea943bc215da61bb534754188991ce09953143aa55b426ebccfc267f07",
+    "docs/architecture/documentation-sync.md": "f025271fc6181ff27c3afb0a47778d343ff797a9de375066c7fe5b31dbb0e907",
+    "docs/architecture/import-layers.toml": "5037f69fa798833d8a49644f8d3592b7bf186fc1009f066edaf3e2a250a9fbdb",
     "docs/architecture/knowledge-lifecycle.md": "0ee0e6eecb9b15732c4398faedf29f768c94b47479f6487d4e8e3758c342d31d",
-    "docs/architecture/repository-workflow.md": "eaf8f38c81c8506bfe4bb181d3fa51b7c472239fd98278961f937eb58db9cd5f",
-    "docs/architecture/task-runtime.md": "c713da76ff5635c9be8762743057bf6751b423bbbd5fec88a8641bfcaab8f2cb",
+    "docs/architecture/repository-workflow.md": "0246617cd3cf5b7c1f7c063c9ef88169ee3deb1ca0c412d35818146a104a0c90",
+    "docs/architecture/task-runtime.md": "b2c33deba7398174f6e7f8d49f11abd69ee1a25f836cefb121f046982cba3675",
     "docs/domains/README.md": "181bf882c96cbc54011dc71fa0ba83168b671fb68693362ed0c28bd8cf6f3be7",
     "docs/domains/workflow.md": "53571d3ce67a0cdabbd8f8f21bc1d1b8e7a3b5cddff81d13416f41e4e943ee2e",
     "docs/plans/README.md": "c4d304d817808750a8bc2cca0e58b0e162a086fd264c7df5fa6abdf6a2e71077",
@@ -66,7 +68,7 @@
     "docs/plans/archive/migration-v1.json": "b82f50e4c85b4b309f37700f0893c81593dc6eded475d03366c2be4253597720",
     "docs/plans/archive/migration-v1.md": "51e78530c46aa0c7dde0bfcb3fc0cec46e1b9e47e30d4fed4bf062e0e9d2adad",
     "docs/plans/archive/migration-validation.json": "f0c93634fbc0eaf42b6169b1ca42023d90fffb9bd8e34330ebb707201c3c039c",
-    "docs/plans/current.md": "aee4a2c81c9fbc2d823acae201b763ebef0e72e068774e5a6a601d05d02e9532",
+    "docs/plans/current.md": "ed2af642a2766e3a90813a19f7fe4485997e0f0a51559677d99b0e0e3c42e400",
     "docs/specs/README.md": "4f666fe0b453a6de105d4d4828589175efc64d0f96aec46a16560e0581baee4d",
     "docs/specs/agent-contract.md": "eeca57d2624e370ea5d4294b52f1ceca9756bca9e3149d257f0a128e56dc5bcb",
     "docs/specs/agent-workflow-usage.md": "7c0ed163e8c30bdccb7bc557f0e7f3def4ed8b90ac6e732b574e6d230095b0a5",
@@ -102,7 +104,7 @@
     "tests/conftest.py": "c783f9168d44301726b6831c11026b17d78304ec0910d050c7fdcf62f0796f0d",
     "tests/test_agent_config.py": "49c3ebf499e0f4a2ebb65494f88a660d7c0fb8732e221671e93703a966b98c96",
     "tests/test_agent_factory.py": "1621f95e475d581a312210a1a6e09a99ce25d94e0b238658009bfac2590338b5",
-    "tests/test_architecture_boundaries.py": "64d2338a4daa49eff64a5ad7504e89823f02725123766853fe66d5c0dd6bd718",
+    "tests/test_architecture_boundaries.py": "8ff0c15c65f8c34957c47699e9a55c9df0efd932dbff70b6ad9b762e72614284",
     "tests/test_check_knowledge.py": "48dee31a8cf1c6996f25b9954774790079d6f9630ec8fdada9d9ac31bd118e7e",
     "tests/test_component_loading.py": "2681a4ba26c46730e902f1c528d19eb09f4b6d34ed2b4e7e96ec58fe2a9ff237",
     "tests/test_deferred_middleware.py": "5ca87d05e601c26471e8e4038604f5cc4885d459fd395709756f421b75840121",
@@ -232,6 +234,21 @@
       ],
       "path": "docs/architecture/adr/0005-read-only-deployment.md",
       "body_sha256": "714c19900aeb6e02fcbf4960222ceef79e9081e2397517899bb0bbe558a62040"
+    },
+    "ADR-0006": {
+      "id": "ADR-0006",
+      "date": "2026-12-06",
+      "status": "Accepted",
+      "implementation": "implemented",
+      "supersedes": [],
+      "superseded_by": null,
+      "evidence": [
+        "docs/architecture/import-layers.toml",
+        "tests/test_architecture_boundaries.py",
+        ".github/workflows/test.yml"
+      ],
+      "path": "docs/architecture/adr/0006-explicit-layer-dependencies.md",
+      "body_sha256": "e11090e17a9ef500f63511961f02a3f28e6dbe30f6039e810e228ef5446b9403"
     }
   }
 }

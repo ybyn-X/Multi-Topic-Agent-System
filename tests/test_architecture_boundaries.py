@@ -2,10 +2,12 @@
 
 import ast
 from fnmatch import fnmatchcase
+import os
 from pathlib import Path
 import tomllib
 
 import pytest
+from scripts.check_knowledge import git
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -13,15 +15,54 @@ BUILDER = "agent_factory/builder.py"
 ASSEMBLY_FUNCTIONS = {"langchain.agents.create_agent", "langchain.agents.factory.create_agent"}
 SCOPES = (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)
 GUIDE = "docs/architecture/task-runtime.md"
+POLICY = "docs/architecture/import-layers.toml"
+DEVELOPMENT_DIRS = {"docs", "examples", "scripts", "tests"}
 
 
 def production_files(root):
     with (root / "pyproject.toml").open("rb") as stream:
         packages = tomllib.load(stream)["tool"]["setuptools"]["packages"]["find"]["include"]
+    excluded = {name for name in DEVELOPMENT_DIRS
+                if not any(fnmatchcase(name, item.split(".")[0]) for item in packages)}
+    # Inspect new source even when an author forgets to add it to package discovery.
+    listed = None
+    if (root / ".git").exists():
+        listed = git(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "*.py")
+    if listed is not None:
+        listed.check_returncode()
+        paths = sorted({Path(os.fsdecode(p)) for p in listed.stdout.split(b"\0") if p})
+        for path in paths:
+            if len(path.parts) > 1 and (not path.parts[0].isidentifier() or path.parts[0] in excluded):
+                continue
+            if (root / path).is_file():
+                yield root / path
+        return
+    # Source archives have no Git inventory. Ignore generated trees in this layout.
     yield from sorted(root.glob("*.py"))
     for directory in sorted(root.iterdir()):
-        if directory.is_dir() and any(fnmatchcase(directory.name, item.split(".")[0]) for item in packages):
+        if (directory.is_dir() and directory.name.isidentifier()
+                and directory.name not in excluded | {"__pycache__", "venv", "build", "dist", "node_modules"}):
             yield from sorted(directory.rglob("*.py"))
+
+
+def read_rules(root):
+    with (root / POLICY).open("rb") as stream:
+        rules = tomllib.load(stream)
+    if set(rules) != {"modules", "allow"} or not all(isinstance(table, dict) for table in rules.values()):
+        raise ValueError(f"{POLICY}: 须声明 modules 与 allow 两个表")
+    modules, allow = rules["modules"], rules["allow"]
+    if not all(isinstance(layer, str) and layer for layer in modules.values()):
+        raise ValueError(f"{POLICY}: 每个模块须指定一个层名")
+    if set(modules.values()) != set(allow):
+        raise ValueError(f"{POLICY}: 每个有归属模块的层须有一行 allow，空列表表示没有对外许可")
+    for layer, targets in allow.items():
+        if not isinstance(targets, list) or not all(isinstance(t, str) and t in allow for t in targets):
+            raise ValueError(f"{POLICY}: {layer} 的许可须逐项指向已登记的层")
+    return rules
+
+
+def module_root(path):
+    return Path(path).parts[0].removesuffix(".py")
 
 
 def scope_nodes(scope):
@@ -54,7 +95,11 @@ def call_target(func, aliases):
     return None
 
 
-def violations(path, source):
+def violations(path, source, rules=None):
+    if rules is None:
+        rules = read_rules(ROOT)
+    modules = rules["modules"]
+    owner = modules[module_root(path)]
     problems = []
 
     def report(node, message):
@@ -73,9 +118,11 @@ def violations(path, source):
         for node in nodes:
             for local, qualified in import_names(node):
                 package = qualified.split(".")[0]
-                if path.startswith("agent_factory/") and package == "workflow_runtime":
-                    report(node, "Agent 组装层直接导入工作流。请通过 Builder 从工作流侧接入。")
-                if package in {"examples", "tests"}:
+                target = modules.get(package)
+                if target is not None and target != owner and target not in rules["allow"][owner]:
+                    report(node, f"直接导入 {package}，未许可跨层依赖 {owner} → {target}。"
+                                 f"核对职责，新增方向需开发者决定后更新 {POLICY}。")
+                if package in DEVELOPMENT_DIRS:
                     report(node, f"生产模块直接导入 {package}。请将运行所需逻辑放入所属生产模块。")
                 if local == "*":
                     entry = qualified.removesuffix("*") + "create_agent"
@@ -97,15 +144,31 @@ def violations(path, source):
     return sorted(problems)
 
 
-def test_production_architecture():
+def architecture_problems(root):
+    rules = read_rules(root)
+    files = list(production_files(root))
+    present = {module_root(file.relative_to(root)) for file in files}
+    declared = set(rules["modules"])
     problems = []
-    for file in production_files(ROOT):
-        problems.extend(violations(file.relative_to(ROOT).as_posix(), file.read_text(encoding="utf-8-sig")))
+    for name in sorted(present - declared):
+        problems.append(f"{name}: 未登记生产模块。请在 {POLICY} 指定所属层。")
+    for name in sorted(declared - present):
+        problems.append(f"{name}: {POLICY} 的登记缺少对应源码，请核对删除或改名。")
+    for file in files:
+        path = file.relative_to(root).as_posix()
+        if module_root(path) in declared:
+            problems.extend(violations(path, file.read_text(encoding="utf-8-sig"), rules))
+    return problems
+
+
+def test_production_architecture():
+    problems = architecture_problems(ROOT)
     assert not problems, "\n" + "\n".join(problems)
 
 
 @pytest.mark.parametrize(("path", "source", "line", "reason"), [
-    ("agent_factory/plugin.py", "def load():\n    import workflow_runtime.host as host", 2, "直接导入工作流"),
+    ("agent_factory/plugin.py", "def load():\n    import workflow_runtime.host as host", 2, "assembly → runtime"),
+    ("workflow_runtime/plugin.py", "from task_service import application as app", 1, "runtime → service"),
     ("tools/plugin.py", "from examples.release_topic import digest", 1, "直接导入 examples"),
     ("main.py", "import os, tests.conftest", 1, "直接导入 tests"),
     ("workflow_runtime/node.py", "from langchain.agents import create_agent as make\nmake()", 2, "直接调用"),
@@ -125,3 +188,62 @@ def test_current_extension_paths_are_allowed():
                           "def assemble(factory):\n    return factory.create_agent()")
     assert not violations("agent_factory/plugin.py", "ref = 'workflow_runtime.cpu_tools:cpu_tool'\n"
                           "from .examples import local_example")
+
+
+@pytest.mark.parametrize("use_git", [False, True], ids=["archive", "checkout"])
+def test_architecture_expansion_requires_ownership_and_explicit_direction(tmp_path, use_git):
+    if use_git:
+        init = git(tmp_path, "init", "--quiet")
+        if init is None:
+            pytest.skip("Git is unavailable")
+        init.check_returncode()
+    (tmp_path / "pyproject.toml").write_text(
+        '[tool.setuptools.packages.find]\ninclude = ["core"]\n', encoding="utf-8")
+    policy = tmp_path / POLICY
+    policy.parent.mkdir(parents=True)
+    core = tmp_path / "core"
+    core.mkdir()
+    caller = core / "entry.py"
+    caller.write_text("from . import worker\n", encoding="utf-8")
+    (core / "worker.py").touch()
+    policy.write_text('[modules]\ncore = "runtime"\n[allow]\nruntime = []\n', encoding="utf-8")
+    assert not architecture_problems(tmp_path)
+
+    # An unpackaged new namespace must be detected even before anything imports it.
+    adapter = tmp_path / "new_adapter"
+    adapter.mkdir()
+    (adapter / "api.py").write_text("import core.entry as entry\n", encoding="utf-8")
+    missing, = architecture_problems(tmp_path)
+    assert "new_adapter: 未登记生产模块" in missing
+
+    policy.write_text('[modules]\ncore = "runtime"\nnew_adapter = "runtime"\n'
+                      '[allow]\nruntime = []\n', encoding="utf-8")
+    assert not architecture_problems(tmp_path)  # Two packages within the same layer.
+    separate = '[modules]\ncore = "runtime"\nnew_adapter = "service"\n[allow]\nruntime = []\n'
+    policy.write_text(separate + 'service = []\n', encoding="utf-8")
+    missing_permission, = architecture_problems(tmp_path)
+    assert "new_adapter/api.py:1" in missing_permission and "service → runtime" in missing_permission
+    policy.write_text(separate + 'service = ["runtime"]\n', encoding="utf-8")
+    assert not architecture_problems(tmp_path)
+    caller.write_text("def call():\n    from new_adapter import api\n", encoding="utf-8")
+    denied, = architecture_problems(tmp_path)
+    assert "core/entry.py:2" in denied and "runtime → service" in denied
+
+    caller.write_text("from . import worker\n", encoding="utf-8")
+    (adapter / "api.py").unlink()
+    stale, = architecture_problems(tmp_path)
+    assert "new_adapter" in stale and "缺少对应源码" in stale
+
+
+@pytest.mark.parametrize("declarations", [
+    'core = []',
+    'core = ["*"]\nservice = []',
+    'core = "service"\nservice = []',
+    'core = ["servcie"]\nservice = []',
+])
+def test_incomplete_or_unknown_layer_permissions_fail(tmp_path, declarations):
+    policy = tmp_path / POLICY
+    policy.parent.mkdir(parents=True)
+    policy.write_text('[modules]\na = "core"\nb = "service"\n[allow]\n' + declarations, encoding="utf-8")
+    with pytest.raises(ValueError, match=POLICY):
+        read_rules(tmp_path)
