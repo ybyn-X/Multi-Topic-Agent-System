@@ -169,6 +169,7 @@ def test_production_architecture():
 @pytest.mark.parametrize(("path", "source", "line", "reason"), [
     ("agent_factory/plugin.py", "def load():\n    import workflow_runtime.host as host", 2, "assembly → runtime"),
     ("workflow_runtime/plugin.py", "from task_service import application as app", 1, "runtime → service"),
+    ("task_service/plugin.py", "from deploy import start", 1, "service → installer"),
     ("tools/plugin.py", "from examples.release_topic import digest", 1, "直接导入 examples"),
     ("main.py", "import os, tests.conftest", 1, "直接导入 tests"),
     ("workflow_runtime/node.py", "from langchain.agents import create_agent as make\nmake()", 2, "直接调用"),
@@ -181,6 +182,7 @@ def test_reports_boundary_crossing(path, source, line, reason):
 
 
 def test_current_extension_paths_are_allowed():
+    assert not violations("deploy/start.py", "from task_service.__main__ import application")
     assert not violations(BUILDER, "from langchain.agents import create_agent as make\n"
                           "class LangChainBuilder:\n    def build(self):\n        return self._compile()\n"
                           "    def _compile(self):\n        return make()")

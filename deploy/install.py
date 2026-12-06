@@ -33,6 +33,9 @@ def install(repository, revision, target):
                         "-c", "constraints.txt", ".[production]"], cwd=source, check=True)
         shutil.copyfile(source / "deploy" / "service.example.toml", target / "service.example.toml")
         shutil.copyfile(source / "deploy" / "agent-workflow.service", target / "agent-workflow.service")
+        launcher = source / "deploy" / "start.py"
+        if launcher.is_file():  # Earlier service releases support foreground deployment.
+            shutil.copyfile(launcher, target / "start.py")
     (target / "REVISION").write_text(commit + "\n", encoding="ascii")
     print(f"Installed {commit} in {target}", flush=True)
 

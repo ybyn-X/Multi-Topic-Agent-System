@@ -7,10 +7,62 @@ from pathlib import Path
 import socket
 import subprocess
 import sys
+import sysconfig
+import shutil
+import venv
 from threading import Thread
 import time
 
 import httpx
+
+
+def test_start_command_keeps_an_installed_service_running(tmp_path):
+    """The deployment command returns before any tasks and reuses the same live instance."""
+    repository = Path(__file__).resolve().parents[1]
+    entry = repository / "deploy" / "start.py"
+    revision = subprocess.check_output(["git", "-C", str(repository), "rev-parse", "HEAD"], text=True).strip()
+    instance = tmp_path / "instance"
+    release = instance / "releases" / revision
+    # Supply a ready release with the installed CI dependencies, without another package download.
+    environment = venv.EnvBuilder(with_pip=False)
+    environment.create(release / "venv")
+    context = environment.ensure_directories(str(release / "venv"))
+    site_packages = Path(subprocess.check_output([context.env_exe, "-Ic",
+                         "import sysconfig; print(sysconfig.get_path('purelib'))"], text=True).strip())
+    (site_packages / "test-dependencies.pth").write_text(sysconfig.get_path("purelib") + "\n", encoding="utf-8")
+    (release / "REVISION").write_text(revision, encoding="ascii")
+    shutil.copyfile(entry, release / "start.py")
+    sample = (repository / "deploy" / "service.example.toml").read_text(encoding="utf-8")
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    (release / "service.example.toml").write_text(sample.replace("port = 8765", f"port = {port}"), encoding="utf-8")
+    env = {**os.environ, "OPENAI_API_KEY": "test-only", "OPENAI_BASE_URL": "http://127.0.0.1:1/v1"}
+    env.pop("TASK_API_TOKEN", None)
+
+    def launch(*args):
+        return subprocess.check_output([sys.executable, "-IB", str(entry), *args, "--instance", str(instance)],
+                                       cwd=tmp_path, env=env, stdin=subprocess.DEVNULL, text=True, timeout=85)
+
+    try:
+        launch()
+        ready = instance / "ready.json"
+        first = json.loads(ready.read_text(encoding="utf-8"))
+        assert first["revision"] == revision and first["port"] == port
+        with httpx.Client(base_url=f"http://127.0.0.1:{port}", trust_env=False) as client:
+            assert client.get("/health").json() == {"status": "ready"}
+            secrets_file = instance / "private" / "credentials.json"
+            token = json.loads(secrets_file.read_text(encoding="utf-8"))["TASK_API_TOKEN"]
+            auth = {"Authorization": "Bearer " + token}
+            assert client.get("/tasks/missing", headers=auth).status_code == 404
+            assert "PID=" + str(first["pid"]) in launch()
+            assert json.loads(ready.read_text(encoding="utf-8")) == first
+            launch("stop")
+            assert not ready.exists()
+            launch()
+            assert client.get("/tasks/missing", headers=auth).status_code == 404
+    finally:
+        launch("stop")
 
 
 def test_installed_task_service_survives_restart(tmp_path):

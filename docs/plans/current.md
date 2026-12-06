@@ -6,7 +6,8 @@
 
 | 职责 | 编号与目标 | 状态 | 最近已核实的进展和证据 | 下一步或解除阻塞的条件 |
 | --- | --- | --- | --- | --- |
-| 开发流程 | ENG-03 显式跨层依赖许可 | 已完成 | 基准 `ed25be7`，分支 `codex/explicit-architecture-layers`。独立副本同时加入未登记包和运行库反向导入服务层，旧门禁漏报，新门禁分别报错。登记到同层或明确许可正确方向后通过。[回归用例](../../tests/test_architecture_boundaries.py)及全量 248 项、4 个子测试通过，0 跳过。JUnit 核验对架构扫描缺失和跳过均返回失败。 | [分支 CI](https://github.com/ybyn-X/Multi-Topic-Agent-System/actions?query=branch%3Acodex%2Fexplicit-architecture-layers)提供远端验证。合并由开发者决定。 |
+| 开发流程 | ENG-03 显式跨层依赖许可 | 已完成 | 集成基准 `13b4bdc`。未登记新包和运行库反向导入服务层均报错。同步 DEP-02 时门禁报出 `deploy/start.py:85`，开发者确认许可部署层 → 服务层，反向仍失败。[回归用例](../../tests/test_architecture_boundaries.py)及全量 250 项、4 个子测试通过，0 跳过；JUnit 检查会拒绝架构扫描缺失或跳过。 | [PR #3](https://github.com/ybyn-X/Multi-Topic-Agent-System/pull/3) 提供分支改动及远端检查。合并由开发者决定。 |
+| 发布与 CI | DEP-02 一条命令启动常驻服务 | 已完成 | 独立工作树 `codex/one-command-service`，基准 `d7a7d96`。使用同版启动器在 Windows 空实例从 Git 安装并启动，启动命令退出后健康检查通过，重复启动复用 PID，停止后重启成功，源码检出干净。全量 242 项测试和 4 个子测试通过。[启动契约](../specs/deployment.md#一条命令启动) · [回归测试](../../tests/test_deployment.py) | 启动入口的交付与合并见 [PR #2](https://github.com/ybyn-X/Multi-Topic-Agent-System/pull/2)。验收覆盖服务生命周期，真实模型凭据由部署环境提供。 |
 | 发布与 CI | DEP-01 只读部署 | 已完成 | 实现版 `d7a7d96`。Windows 只读检出拒绝写入探针，独立环境 `pip check` 通过。用本机模型替身调用真实运费工具，任务 `fc82216bfec04611aee2b6fa71942a03` 重启后仍返回「0 元」，包括 Git 元数据在内的 170 个文件内容一致。全量 241 项及 4 个子测试通过，Ubuntu systemd 单元通过静态校验。 | [部署指南](../specs/deployment.md)给出按版本安装与重启验收方法。[部署分支 CI](https://github.com/ybyn-X/Multi-Topic-Agent-System/actions?query=branch%3Acodex%2Fread-only-deployment)按提交展示 Windows、Ubuntu 运行结果及只读安装检查。 |
 | 开发流程 | ENG-02 跨会话接手 | 已完成 | 从开发入口查职责可定位 REL-01、REL-02，也能辨认尚无任务的职责。已用这条接手路径核对上次中断的验收。[接手规则](README.md#跨会话接手) | 本地交付已结束。下一项开发工作按所属职责登记。 |
 | 开发流程 | ENG-01 架构边界 | 已完成 | 最终 240 项测试和 4 个子测试通过，离线端到端已执行。[本地验收记录](archive/architecture-boundaries-v1.md) | 本地验收已结束。发布工作另见 REL-01。 |
