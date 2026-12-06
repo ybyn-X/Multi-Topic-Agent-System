@@ -35,7 +35,7 @@ class KnowledgeChecks(unittest.TestCase):
             "supersedes": supersedes or [], "superseded_by": successor,
         }
         self.write(
-            f"architecture/adr/{number:04d}-decision.md",
+            f"docs/architecture/adr/{number:04d}-decision.md",
             f"# {key}\n\n```adr\n{json.dumps(meta)}\n```\n\n{body}\n",
         )
 
@@ -62,10 +62,10 @@ class KnowledgeChecks(unittest.TestCase):
             knowledge.check(self.root)
 
     def test_document_edit_also_requires_review(self):
-        self.write("specs/feature.md", "Expected behavior")
+        self.write("docs/specs/feature.md", "Expected behavior")
         knowledge.record(self.root, "Reviewed specification.")
-        self.write("specs/feature.md", "Changed expected behavior")
-        with self.assertRaisesRegex(knowledge.Invalid, "modified: specs/feature.md"):
+        self.write("docs/specs/feature.md", "Changed expected behavior")
+        with self.assertRaisesRegex(knowledge.Invalid, "modified: docs/specs/feature.md"):
             knowledge.check(self.root)
 
     def test_accepted_body_cannot_be_rewritten_even_by_record(self):
@@ -76,9 +76,28 @@ class KnowledgeChecks(unittest.TestCase):
                     operation()
 
     def test_accepted_history_cannot_be_deleted(self):
-        (self.root / "architecture/adr/0001-decision.md").unlink()
+        (self.root / "docs/architecture/adr/0001-decision.md").unlink()
         with self.assertRaisesRegex(knowledge.Invalid, "cannot be deleted"):
             knowledge.record(self.root, "Attempt to delete history")
+
+    def test_docs_relocation_preserves_frozen_body(self):
+        previous = knowledge.baseline(self.root)
+        previous["adrs"]["ADR-0001"]["path"] = "architecture/adr/0001-decision.md"
+        current = knowledge.read_adrs(self.root, knowledge.snapshot(self.root, False))
+        knowledge.protect_history(current, previous)
+        self.write_adr(1, body="Changed during relocation.")
+        changed = knowledge.read_adrs(self.root, knowledge.snapshot(self.root, False))
+        with self.assertRaisesRegex(knowledge.Invalid, "frozen body_sha256"):
+            knowledge.protect_history(changed, previous)
+
+    def test_docs_relocation_does_not_allow_renaming_or_moving_back(self):
+        previous = knowledge.baseline(self.root)
+        current = knowledge.read_adrs(self.root, knowledge.snapshot(self.root, False))
+        for path in ("docs/architecture/adr/0001-renamed.md", "architecture/adr/0001-decision.md"):
+            with self.subTest(path=path):
+                current["ADR-0001"]["path"] = path
+                with self.assertRaisesRegex(knowledge.Invalid, "frozen path"):
+                    knowledge.protect_history(current, previous)
 
     def test_valid_bidirectional_replacement_passes(self):
         self.write_adr(1, status="Superseded", successor="ADR-0002")

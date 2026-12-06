@@ -19,18 +19,18 @@ class DocumentationSyncChecks(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         self.write("scripts/check_knowledge.py", (PROJECT / "scripts/check_knowledge.py").read_text(encoding="utf-8"))
-        self.write("specs/tool.md", (PROJECT / "specs/knowledge-cli.md").read_text(encoding="utf-8"))
-        self.write("architecture/mapping.md", "The tool and policy have explicit documentation owners.\n")
+        self.write("docs/specs/tool.md", (PROJECT / "docs/specs/knowledge-cli.md").read_text(encoding="utf-8"))
+        self.write("docs/architecture/mapping.md", "The tool and policy have explicit documentation owners.\n")
         self.write(".gitattributes", "* text=auto eol=lf\n")
         self.write(".gitignore", "__pycache__/\n")
         self.config = {
             "schema_version": 1,
             "rules": [
-                {"id": "tool", "sources": ["scripts/check_knowledge.py"], "documents": ["specs/tool.md"]},
+                {"id": "tool", "sources": ["scripts/check_knowledge.py"], "documents": ["docs/specs/tool.md"]},
                 {"id": "policy", "sources": [sync.MAP, ".gitattributes", ".gitignore"],
-                 "documents": ["architecture/mapping.md"]},
+                 "documents": ["docs/architecture/mapping.md"]},
             ],
-            "executable_docs": ["specs/tool.md"],
+            "executable_docs": ["docs/specs/tool.md"],
         }
         self.write_json(sync.MAP, self.config)
         self.write_json(sync.REVIEWS, {"schema_version": 1, "reviews": []})
@@ -81,27 +81,64 @@ class DocumentationSyncChecks(unittest.TestCase):
 
     def test_updating_affected_document_allows_the_change(self):
         self.change_tool()
-        path = self.root / "specs/tool.md"
-        self.write("specs/tool.md", path.read_text(encoding="utf-8") + "\nReviewed the internal refactor; behavior is unchanged.\n")
+        path = self.root / "docs/specs/tool.md"
+        self.write("docs/specs/tool.md", path.read_text(encoding="utf-8") + "\nReviewed the internal refactor; behavior is unchanged.\n")
         self.assertIn("PASS", sync.check(self.root))
 
     def test_wrong_documented_result_fails_despite_snapshot_refresh(self):
-        path = self.root / "specs/tool.md"
+        path = self.root / "docs/specs/tool.md"
         text = path.read_text(encoding="utf-8").replace('>>> run_cli("record").returncode\n2', '>>> run_cli("record").returncode\n0')
-        self.write("specs/tool.md", text)
+        self.write("docs/specs/tool.md", text)
         sync.knowledge.record(self.root, "Snapshot contains the intentionally incorrect example.")
         self.assertIn("PASS", sync.knowledge.check(self.root))
         with self.assertRaisesRegex(sync.knowledge.Invalid, "Executable documentation failed"):
             sync.check(self.root)
 
     def test_removing_executable_examples_fails(self):
-        self.write("specs/tool.md", "Examples accidentally removed.\n")
+        self.write("docs/specs/tool.md", "Examples accidentally removed.\n")
         with self.assertRaisesRegex(sync.knowledge.Invalid, "no executable pycon"):
             sync.check(self.root)
 
     def test_untracked_source_requires_a_mapping(self):
         self.write("new-module/entry.js", "export const value = 1;\n")
         with self.assertRaisesRegex(sync.knowledge.Invalid, "Unmapped implementation"):
+            sync.check(self.root)
+
+    def test_runtime_prompt_requires_a_source_mapping(self):
+        self.write("config/agents/example/SOUL.md", "Change the agent behavior.\n")
+        with self.assertRaisesRegex(sync.knowledge.Invalid, "Unmapped implementation"):
+            sync.check(self.root)
+
+    def test_legacy_mapping_still_protects_deleted_source(self):
+        legacy = sync.LEGACY_PATHS[sync.MAP]
+        self.write_json(legacy, self.config)
+        (self.root / sync.MAP).unlink()
+        self.commit()
+        (self.root / legacy).unlink()
+        (self.root / "scripts/check_knowledge.py").unlink()
+        self.config["rules"] = self.config["rules"][1:]
+        self.write_json(sync.MAP, self.config)
+        self.write("docs/architecture/mapping.md", "Moved the map and retired the tool.\n")
+        with self.assertRaisesRegex(sync.knowledge.Invalid, "tool: unchanged documentation"):
+            sync.check(self.root)
+
+    def test_legacy_baseline_rejects_rewritten_adr_during_relocation(self):
+        meta = {"id": "ADR-0001", "date": "2026-12-05", "status": "Accepted",
+                "implementation": "implemented", "supersedes": [], "superseded_by": None,
+                "evidence": ["scripts/check_knowledge.py"]}
+        name = "docs/architecture/adr/0001-example.md"
+        self.write(name, f"# Decision\n```adr\n{json.dumps(meta)}\n```\nOriginal rationale.\n")
+        sync.knowledge.record(self.root, "Reviewed original ADR.")
+        saved = sync.knowledge.baseline(self.root)
+        saved["adrs"]["ADR-0001"]["path"] = name.removeprefix("docs/")
+        self.write_json(sync.knowledge.LEGACY_BASELINE, saved)
+        (self.root / sync.knowledge.BASELINE).unlink()
+        self.commit()
+        (self.root / sync.knowledge.LEGACY_BASELINE).unlink()
+        self.write(name, (self.root / name).read_text(encoding="utf-8").replace("Original", "Rewritten"))
+        sync.knowledge.record(self.root, "A new snapshot cannot replace the Git history check.")
+        self.assertIn("PASS", sync.knowledge.check(self.root))
+        with self.assertRaisesRegex(sync.knowledge.Invalid, "frozen body_sha256"):
             sync.check(self.root)
 
     def test_removing_a_rule_cannot_hide_an_existing_source(self):
@@ -114,7 +151,7 @@ class DocumentationSyncChecks(unittest.TestCase):
         (self.root / "scripts/check_knowledge.py").unlink()
         self.config["rules"] = self.config["rules"][1:]
         self.write_json(sync.MAP, self.config)
-        self.write("architecture/mapping.md", "Removed the tool mapping after retirement.\n")
+        self.write("docs/architecture/mapping.md", "Removed the tool mapping after retirement.\n")
         with self.assertRaisesRegex(sync.knowledge.Invalid, "tool: unchanged documentation"):
             sync.check(self.root)
 
@@ -150,7 +187,7 @@ class DocumentationSyncChecks(unittest.TestCase):
         meta = {"id": "ADR-0001", "date": "2026-12-05", "status": "Accepted",
                 "implementation": "implemented", "supersedes": [], "superseded_by": None,
                 "evidence": ["scripts/check_knowledge.py"]}
-        name = "architecture/adr/0001-example.md"
+        name = "docs/architecture/adr/0001-example.md"
         self.write(name, f"# Decision\n```adr\n{json.dumps(meta)}\n```\nOriginal rationale.\n")
         sync.knowledge.record(self.root, "Reviewed and accepted the fixture ADR.")
         self.commit()

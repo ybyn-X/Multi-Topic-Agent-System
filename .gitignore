@@ -3,3 +3,14 @@ __pycache__/
 .venv/
 venv/
 node_modules/
+.pytest_cache/
+*.egg-info/
+build/
+dist/
+
+/sessions.sqlite*
+/chat-logs/
+
+# Local development orchestration checkpoints, not durable project knowledge.
+/.graph_state
+/graph.html

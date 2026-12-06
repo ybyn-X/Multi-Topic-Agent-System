@@ -1,0 +1,58 @@
+# 工作流资源限制规范
+
+适用于已实现的 RuntimeLimits、工作流 I/O 调度和受信 CPU 工具。任务接口与终态见[任务执行规范](task-execution.md)，执行事件的查询方式见[事件查询规范](event-query.md)。
+
+## RESOURCE-001 容量配置
+
+`open_runtime(..., limits=None)` 保留模型和普通工具原有调用行为，不启用这组调度限额；CPU 工具需要显式提供 RuntimeLimits。配置对象的字段如下：
+
+| 字段 | 输入约束 | 默认值 |
+| --- | --- | --- |
+| io_active_limit | 正整数，同一宿主正在执行的 I/O 工作数上限 | 必填 |
+| io_queue_limit | 非负整数，等待 I/O 执行位的工作数上限 | 必填 |
+| cpu_active_limit | 正整数；Windows 不得超过 61 | 1 |
+| cpu_queue_limit | 非负整数 | 0 |
+
+布尔值不作为整数容量接受。非法容量在 RuntimeLimits 构造时抛出 ValueError。I/O 与 CPU 分别管理容量；这些值不表示可提交任务总数、Token 限额或服务商侧并发数。
+
+## RESOURCE-002 准入、等待与过载
+
+- 模型和普通工具的实际调用共享宿主 I/O 容量，不在整个 Agent.ainvoke 外面占用一个名额。原生异步调用保持异步，标准同步回退使用共享线程池。
+- 无空闲执行位时按 FIFO 排队；等待容量为零表示不等待。执行位和等待位均满时，该工作在提交到执行器前被拒绝。
+- 过载发生在已受理任务内部：原 task_id 最终可查到 failed，failure.code 为 RESOURCE_BUSY，并包含资源、阶段和 work_id 等定位字段；不能把它改写成另一个任务或工具成功反馈。
+- 取消排队工作可释放等待位；已经启动的同步线程或 CPU 核必须执行结束才释放相应执行位。取消等待方不等于停止实际工作。
+- 对受支持的 RunnableBinding、RunnableSequence 和 RunnableParallel 委托路径，容器不额外占位，实际子调用分别准入与计时。
+
+## RESOURCE-003 CPU 工具输入与失败
+
+CPU 工具通过配置指定 `workflow_runtime.cpu_tools:cpu_tool` 和受信 kernel 引用。模型只能提供已注册工具的参数，不能选择新的 Python 导入路径。
+
+kernel 必须是可导入的同步顶层函数，参数有名称和类型注解，接受并返回 JSON 值。禁止保留参数名 runtime；额外字段、类型不匹配以及不能生成完整参数 schema 的声明应被拒绝。工具在宿主完成准入后才进入 spawn 进程池。
+
+进程失联时保留结构化失败和 failure_phase，不自动重放工作；宿主需关闭并重新打开才能使用新的进程池。无法确认核函数执行时长时，execution_ns 为 null，并给出 execution_missing_reason。进程池执行的是受信代码，不提供安全沙箱隔离。
+
+## RESOURCE-004 可观察计时
+
+按 work_id 关联 work.queued（如发生等待）、work.admitted、work.finished 或 work.rejected。完成事件中的计时单位为纳秒：
+
+| 字段 | 含义 |
+| --- | --- |
+| queue_ns | 到达调度器至取得执行位的等待时间 |
+| dispatch_ns | 取得执行位至宿主收回结果的时间，可能包含线程／进程调度及传输 |
+| execution_ns | 实际客户端或工具入口至返回；CPU 工作为核函数入口至返回，无法测得时为 null |
+| client_step | 整数数组，表示受支持组合调用中的嵌套子步骤路径；每层从零开始，并行分支按声明顺序；无子步骤路径时省略 |
+
+这些值不表示模型服务商内部推理耗时；同一模型绑定可能产生多个 work_id。SQLite 写入不占用上述 I/O 名额，写入失败仍遵守任务规范中的持久化约定。
+
+## 验收依据
+
+| 条款与场景 | 可观察结果 | 测试入口 |
+| --- | --- | --- |
+| RESOURCE-001 非法容量 | 构造失败，不能悄悄转换浮点数或布尔值 | [test_runtime_limits_require_integer_capacities](../../tests/workflows/test_06_handle_io_overload.py)、[test_cpu_active_limit_honors_platform_process_pool_maximum](../../tests/workflows/test_07_isolate_cpu_work.py) |
+| RESOURCE-002 一个执行位、一个等待位 | A 执行、B 等待、C 原任务过载失败 | [test_three_sessions_rejected_before_submission_on_original_task](../../tests/workflows/test_06_handle_io_overload.py) |
+| RESOURCE-002 取消已启动线程 | 调用方取消后实际工作仍占位，直到返回 | [test_cancel_waiter_recovers_queue_but_cancel_started_thread_does_not_recover_active_slot](../../tests/workflows/test_06_handle_io_overload.py) |
+| RESOURCE-003 I/O 与 CPU 相互占满 | 另一类资源仍能执行，结果来自子进程 | [test_agent_in_both_saturation_orders_and_model_receives_child_result](../../tests/workflows/test_07_isolate_cpu_work.py) |
+| RESOURCE-003 进程失联 | 不重放，未知核耗时不伪装成零 | [test_lost_worker_has_unknown_kernel_timing_and_is_never_replayed](../../tests/workflows/test_07_isolate_cpu_work.py) |
+| RESOURCE-004 排队与执行计时 | 人为排队延迟不被算作实际执行耗时 | [test_fifo_handoffs_exclude_controlled_queue_delay_from_execution](../../tests/workflows/test_06_handle_io_overload.py) |
+
+实现入口：[dispatch](../../workflow_runtime/dispatch.py)、[CPU 工具注册](../../workflow_runtime/cpu_tools.py)。

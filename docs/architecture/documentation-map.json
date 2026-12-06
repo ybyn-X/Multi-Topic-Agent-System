@@ -1,0 +1,153 @@
+{
+  "schema_version": 1,
+  "rules": [
+    {
+      "id": "knowledge-checker",
+      "sources": [
+        "scripts/check_knowledge.py",
+        "tests/test_check_knowledge.py"
+      ],
+      "documents": [
+        "docs/architecture/knowledge-lifecycle.md",
+        "docs/specs/knowledge-cli.md"
+      ]
+    },
+    {
+      "id": "documentation-checker",
+      "sources": [
+        "scripts/check_doc_sync.py",
+        "tests/test_doc_sync.py",
+        "docs/architecture/documentation-map.json"
+      ],
+      "documents": [
+        "docs/architecture/documentation-sync.md"
+      ]
+    },
+    {
+      "id": "repository-automation",
+      "sources": [
+        ".github/workflows/*.yml",
+        ".gitattributes",
+        ".gitignore",
+        "pyproject.toml",
+        "constraints.txt"
+      ],
+      "documents": [
+        "docs/architecture/repository-workflow.md"
+      ]
+    },
+    {
+      "id": "architecture-boundaries",
+      "sources": [
+        "tests/test_architecture_boundaries.py"
+      ],
+      "documents": [
+        "docs/architecture/task-runtime.md"
+      ]
+    },
+    {
+      "id": "agent-assembly",
+      "sources": [
+        "agent_factory/*",
+        "config/*",
+        "main.py",
+        "tests/test_agent*.py",
+        "tests/test_component_loading.py",
+        "tests/test_factory_composition.py",
+        "tests/test_extended_architecture.py",
+        "tests/test_general_agent.py",
+        "tests/test_pi_agent.py",
+        "tests/conftest.py",
+        "tests/__init__.py"
+      ],
+      "documents": [
+        "docs/architecture/task-runtime.md",
+        "docs/specs/agent-workflow-usage.md",
+        "docs/specs/agent-contract.md"
+      ]
+    },
+    {
+      "id": "agent-components",
+      "sources": [
+        "tools/*",
+        "middleware/*",
+        "skills/*",
+        "tests/test_deferred_middleware.py",
+        "tests/test_extensibility_and_observability.py"
+      ],
+      "documents": [
+        "docs/specs/agent-workflow-usage.md",
+        "docs/specs/task-execution.md",
+        "docs/specs/agent-contract.md"
+      ]
+    },
+    {
+      "id": "workflow-runtime",
+      "sources": [
+        "workflow_runtime/*",
+        "tests/workflows/*"
+      ],
+      "documents": [
+        "docs/architecture/task-runtime.md",
+        "docs/domains/workflow.md",
+        "docs/specs/task-execution.md"
+      ]
+    },
+    {
+      "id": "workflow-examples",
+      "sources": [
+        "examples/*"
+      ],
+      "documents": [
+        "docs/specs/agent-workflow-usage.md",
+        "docs/specs/task-execution.md"
+      ]
+    },
+    {
+      "id": "migration-evidence",
+      "sources": [
+        "docs/plans/archive/migration-v1.json",
+        "docs/plans/archive/migration-validation.json"
+      ],
+      "documents": [
+        "docs/plans/current.md"
+      ]
+    },
+    {
+      "id": "workflow-resources",
+      "sources": [
+        "workflow_runtime/runtime.py",
+        "workflow_runtime/dispatch.py",
+        "workflow_runtime/io_middleware.py",
+        "workflow_runtime/cpu_tools.py",
+        "tests/workflows/test_06_handle_io_overload.py",
+        "tests/workflows/test_07_isolate_cpu_work.py"
+      ],
+      "documents": [
+        "docs/specs/resource-limits.md"
+      ]
+    },
+    {
+      "id": "workflow-events",
+      "sources": [
+        "workflow_runtime/runtime.py",
+        "workflow_runtime/definition.py",
+        "workflow_runtime/contracts.py",
+        "workflow_runtime/sqlite_store.py",
+        "workflow_runtime/evidence.py",
+        "workflow_runtime/model_hooks.py",
+        "workflow_runtime/journal.py",
+        "workflow_runtime/evaluation_receipt.py",
+        "tests/workflows/test_01_submit_and_read_task.py",
+        "tests/workflows/test_08_compare_program_model_views.py",
+        "tests/workflows/test_10_record_terminal_evaluation.py"
+      ],
+      "documents": [
+        "docs/specs/event-query.md"
+      ]
+    }
+  ],
+  "executable_docs": [
+    "docs/specs/knowledge-cli.md"
+  ]
+}

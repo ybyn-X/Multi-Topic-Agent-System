@@ -1,39 +1,57 @@
-# 项目知识导航
+# 项目开发指南
 
-## 当前状态
+本项目是 Python Agent 组装与并发工作流运行库，核心要求是可观测性、并发隔离和组件可扩展性。
 
-- 项目处于从 0 到 1 的初始化阶段，主题尚未提供。
-- 已建立知识导航、ADR、文件快照、文档影响检查与可执行示例；业务内容待补充。
-- 本地 Git 已关联指定 GitHub 远端；CI 配置及接入状态见[仓库与 CI 工作流](architecture/repository-workflow.md)。
-- 本文件作为精简导航，保持在约 100 行以内，详细内容放入对应目录。
+`agent_factory/` 按配置组装模型、工具、中间件和技能，通过 LangChain `create_agent` 创建 Agent；`workflow_runtime/` 负责节点调度、资源限额、状态持久化和执行证据。
 
-## 目录导航
+## 新会话从这里接手
 
-| 知识类别 | 入口 | 内容范围 |
-| --- | --- | --- |
-| 整体架构设计 | [architecture/README.md](architecture/README.md) | 系统边界、模块关系、技术方案与架构决策 |
-| 业务文档 | [domains/README.md](domains/README.md) | 业务背景、领域概念、业务流程与规则 |
-| 执行计划 | [plans/README.md](plans/README.md) | 阶段目标、任务拆解、依赖与执行进度 |
-| 产品规范 | [specs/README.md](specs/README.md) | 用户需求、功能行为、交互约定与验收标准 |
+1. 先看[当前进度表](docs/plans/current.md)。按任务编号或职责找到对应行，读取状态、最近证据和下一步。未找到时表示该职责尚无登记任务。收到明确的新需求时可直接登记开工。
+2. 用 `git status --short --branch`、`git log -3 --oneline` 对照表中的工作区，再核对该行涉及的改动和证据。发现记录比工作区旧，先恢复实际进度。多个候选任务无法从当前请求区分时，只需确认任务编号。
+3. 每完成一个可验证步骤、启动耗时验证、遇到阻塞或准备交接，就更新该任务原行。在办任务注明执行会话或工作树，交接写明下一位可执行的第一步。具体写法见[跨会话接手](docs/plans/README.md#跨会话接手)。
 
-## 按需阅读
+## 阅读入口
 
-1. 先运行 `python scripts/check_knowledge.py check` 和 `python scripts/check_doc_sync.py --base HEAD`；后者默认检查未提交变化，提交间复核须指定父提交或 PR 基准。
-2. 若失败，相关文档均视为待复核；先查当前代码、配置和测试，不引用其为当前事实。
-3. 打开对应目录的 README，再按索引读取相关文档，无需一次加载全部文档。
-4. 涉及决策时，检查 [ADR 索引](architecture/adr/README.md)及其替代链。
-5. 只有 Accepted 且标记为 implemented、有当前实现证据的 ADR 才能描述现状。
-6. Proposed、计划及未实现的规范仅描述意图；Superseded、Deprecated、Rejected 仅作历史参考。
-7. 没有 Git 时检查仅证明工作区快照一致，不宣称已与某个代码版本绑定。
+按任务选择入口，再沿链接核对实现和测试。
 
-## 文档维护
+| 要做什么 | 阅读入口 |
+| --- | --- |
+| 安装、运行示例 | [项目 README](README.md) |
+| 理解任务、主题、节点和产物 | [领域说明](docs/domains/README.md) |
+| 了解调用链和模块职责 | [架构说明](docs/architecture/README.md) |
+| 确认输入输出、行为边界和验收要求 | [产品规范](docs/specs/README.md) |
+| 查询设计决定及原因 | [ADR 索引](docs/architecture/adr/README.md) |
+| 查看当前任务、阻塞和验证结果 | [当前进度表](docs/plans/current.md) |
+| 了解 CI 与提交要求 | [仓库工作流](docs/architecture/repository-workflow.md) |
 
-- 新增文档放入对应目录，并更新该目录 README 的文档索引。
-- 同一事实保留一处主要说明，其他文档通过链接引用。
-- 未确认的信息标记为“待确认”，不将假设写成已确定事实。
-- 需求、设计或计划发生变化时，同步更新相关文档及链接。
-- 已接受 ADR 的决策正文冻结；改变决策时新增 ADR，维护双向替代关系。
-- 修改完成后先核对实现和验收证据，再更新快照；禁止为消除报错直接刷新快照。
-- 新代码/配置必须登记文档映射；无需改文档时提交绑定本次内容的复核说明，执行规则见[文档同步校验](architecture/documentation-sync.md)。
-- 具体状态、核验命令和迭代流程见 [知识生命周期](architecture/knowledge-lifecycle.md)。
+## 开发约束
 
+- 一个开发任务交付一个可独立验收的结果。复杂任务开工时按[任务边界与交付对照](docs/plans/README.md#任务边界与交付对照)写明所属职责、输入输出和验收例，引用[运行架构](docs/architecture/task-runtime.md#职责与范围)。
+- 在已定边界内自主实现。发现需要新增职责、改变依赖方向或行为承诺时，先给开发者具体选项及影响，获得决定后再实施该部分。交付时用原约定对照实际改动和验证结果。
+- Agent 组装统一通过 AgentFactory 和 LangChainBuilder；工作流复用工厂，组装层不反向依赖工作流层。
+- 保持节点输入输出显式、任务状态隔离、资源限额和事件关联，具体承诺见[任务执行规范](docs/specs/task-execution.md)。
+- `config/` 中的 SOUL.md、`skills/` 中的 SKILL.md 会影响运行行为，修改时按实现变更处理。
+- 使用项目虚拟环境和 `constraints.txt` 安装依赖。依赖升级需要重新验证运行契约。
+
+## 验证与文档同步
+
+1. 开始时运行以下检查，确认审核基线及未提交变化。失败后先核对差异，将受影响文档视为待复核。
+
+   ```text
+   python scripts/check_knowledge.py check
+   python scripts/check_doc_sync.py --base HEAD
+   ```
+
+   `--base HEAD` 用于未提交工作；提交间核验使用父提交或 PR 基准。检查通过仍需核对文档含义与实际行为。
+2. 修改实现时，按[文档映射](docs/architecture/documentation-map.json)更新相关说明；说明仍然有效时，提供绑定本次内容的复核理由。
+3. 代码、配置、提示词、技能或依赖变更后运行 `python -m pytest -q`；端到端门禁必须实际执行。纯文档修改检查链接、事实依据及知识一致性；可执行示例的变化还需验证实际输出。
+4. 完成内容审核和验证后，按[知识生命周期](docs/architecture/knowledge-lifecycle.md)记录审核并检查快照。实现、说明、证据和快照一起提交，禁止仅为消除报错而刷新快照。
+
+## 文档质量
+
+- 现行文档先回答读者的问题，写清用途、行为、约束和验证方法；AGENTS.md 保持精简，详细说明放入 `docs/`。
+- 历史信息只在解释当前设计理由、兼容限制或复现条件时保留。详细过程放在决策记录或计划归档中，由现行文档按需引用。
+- 同一事实保留一处主要说明，其他位置链接引用；新增文档更新相应索引。
+- 区分需求目标、当前实现和验证结果；冲突时记录差异，未核实的信息标记为待确认。
+- ADR 的 Accepted 表示决定已接受；描述现状还需 implemented 和当前实现证据。已接受正文冻结，改变决定时新增 ADR 并维护替代关系。
+- 执行计划记录待办、阻塞、适用版本和验证结果；历史任务卡作为参考，不自动成为当前指令。

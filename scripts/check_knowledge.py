@@ -11,8 +11,9 @@ import subprocess
 import sys
 
 
-BASELINE = "architecture/knowledge-baseline.json"
-ADR_DIR = "architecture/adr"
+BASELINE = "docs/architecture/knowledge-baseline.json"
+LEGACY_BASELINE = "architecture/knowledge-baseline.json"
+ADR_DIR = "docs/architecture/adr"
 SKIP_DIRS = {".git", "__pycache__", ".venv", "venv", "node_modules"}
 TRANSITIONS = {
     "Proposed": {"Proposed", "Accepted", "Rejected"},
@@ -186,9 +187,14 @@ def protect_history(current, previous):
         if new["status"] not in TRANSITIONS[old["status"]]:
             raise Invalid(f"{key}: invalid status transition {old['status']} -> {new['status']}.")
         if old["status"] != "Proposed":
-            for field in ("body_sha256", "id", "date", "supersedes", "path"):
+            for field in ("body_sha256", "id", "date", "supersedes"):
                 if new[field] != old[field]:
                     raise Invalid(f"{key}: frozen {field} changed; create a new ADR.")
+            # Only the approved root -> docs/ relocation is compatible with history.
+            # Renaming a decision or reversing the migration remains forbidden.
+            relocated = old["path"].startswith("architecture/adr/") and new["path"] == "docs/" + old["path"]
+            if new["path"] != old["path"] and not relocated:
+                raise Invalid(f"{key}: frozen path changed; create a new ADR.")
 
 
 def check(root, require_git=False):

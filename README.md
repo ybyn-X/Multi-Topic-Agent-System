@@ -1,17 +1,34 @@
 # Multi-Topic-Agent-System
 
-项目从结构化知识管理开始搭建，具体业务主题与产品范围待补充。
+一个基于 LangChain `create_agent` 的 Python Agent 组装与并发工作流项目。AgentFactory 装配模型、工具和中间件；WorkflowRuntime 管理多任务、节点并行、资源限额、SQLite 状态与执行证据。
 
-- [AGENTS.md](AGENTS.md)：AI 阅读入口与知识导航。
-- [知识生命周期](architecture/knowledge-lifecycle.md)：文档有效性、审核快照与迭代流程。
-- [文档同步校验](architecture/documentation-sync.md)：变更影响检查及直接执行文档示例。
-- [ADR 索引](architecture/adr/README.md)：架构决策及替代关系。
-- [仓库与 CI 工作流](architecture/repository-workflow.md)：远端、提交方式及检查接入状态。
+## 安装与验证
 
-本地核验：
+需要 Python 3.12+。在仓库根目录执行：
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -c constraints.txt . "pytest>=8,<10"
+python -m pytest -q
+python -m examples.verify_workflows_end_to_end
+```
+
+离线示例使用脚本模型，实际执行 Agent 组装、并行工具、子进程和独立数据库读取，无需模型密钥。调用真实模型时按[使用指南](docs/specs/agent-workflow-usage.md)安装可选的 `chat` 依赖并配置凭据。
+
+## 文档入口
+
+- [AGENTS.md](AGENTS.md)：开发 AI 的阅读和维护规则。
+- [文档目录](docs/README.md)：领域、规范、架构与计划。
+- [任务执行规范](docs/specs/task-execution.md)：输入输出和验收要求。
+- [任务运行架构](docs/architecture/task-runtime.md)：从提交任务到 create_agent 和结果保存。
+- [当前计划](docs/plans/current.md)：工作进度、未完成项和验证范围。
+
+知识检查：
 
 ```powershell
 python scripts/check_knowledge.py check
 python scripts/check_doc_sync.py --base HEAD
-python -m unittest discover -s tests -v
 ```
+
+`--base HEAD` 检查未提交工作；提交间核验使用父提交或 PR 基准。文件快照和文档映射不能代替文字内容的审核。

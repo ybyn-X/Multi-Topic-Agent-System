@@ -15,9 +15,14 @@ import tempfile
 import check_knowledge as knowledge
 
 
-MAP = "architecture/documentation-map.json"
-REVIEWS = "architecture/documentation-reviews.json"
-DOC_ROOTS = {"architecture", "domains", "plans", "specs"}
+MAP = "docs/architecture/documentation-map.json"
+REVIEWS = "docs/architecture/documentation-reviews.json"
+LEGACY_PATHS = {
+    MAP: "architecture/documentation-map.json",
+    knowledge.BASELINE: knowledge.LEGACY_BASELINE,
+}
+# The old roots remain recognizable when checking a pre-migration Git base.
+DOC_ROOTS = {"docs", "architecture", "domains", "plans", "specs"}
 
 
 def relative_path(value):
@@ -61,6 +66,8 @@ def read_at(root, revision, name):
     if revision is None:
         return None
     result = knowledge.git(root, "show", f"{revision}:{name}")
+    if result.returncode and name in LEGACY_PATHS:
+        result = knowledge.git(root, "show", f"{revision}:{LEGACY_PATHS[name]}")
     if result.returncode:
         return None
     return json.loads(result.stdout.decode("utf-8"))
@@ -83,7 +90,8 @@ def changes_since(root, base, files):
 
 
 def is_source(name):
-    if name in {knowledge.BASELINE, REVIEWS, "AGENTS.md", "README.md"}:
+    if name in {knowledge.BASELINE, knowledge.LEGACY_BASELINE, REVIEWS,
+                "architecture/documentation-reviews.json", "AGENTS.md", "README.md"}:
         return False
     path = PurePosixPath(name)
     return not (path.parts[0] in DOC_ROOTS and path.suffix == ".md")

@@ -1,0 +1,35 @@
+# 仓库与 CI 工作流
+
+## 仓库与迁移
+
+- 本仓库远端沿用 [ybyn-X/Multi-Topic-Agent-System](https://github.com/ybyn-X/Multi-Topic-Agent-System)，保留已有 Git 历史。
+- Agent 工作流从相邻仓库的 `6b32d1dbb7a0257c8c1c8751b172c17d868706c5` 复制；不导入其 .git 或改变源仓库。
+- 源码和原测试保持路径；知识文档集中于 docs。来源指纹与首次验证见[接入验收归档](../plans/archive/migration-v1.md)。
+
+## 当前发布状态
+
+发布进度、待验证事项及已有证据统一维护在[当前计划](../plans/current.md)。本地存在工作流配置不代表目标仓库已执行成功或启用必需检查；源仓库的历史成功记录不能替代目标仓库的新验收。
+
+## 两类自动检查
+
+| 工作流 | 检查范围 |
+| --- | --- |
+| [Knowledge synchronization](../../.github/workflows/knowledge-check.yml) | 干净提交快照、ADR 历史、Git 文档影响和 CLI 示例，以及两个知识检查器测试模块 |
+| [Runtime contract tests](../../.github/workflows/test.yml) | Python 3.12，在 Ubuntu 与 Windows 通过完整 pytest 收集[源码边界检查](task-runtime.md#验证与依据)和行为测试，并核验离线端到端门禁已执行 |
+
+知识检查只依赖 Python 标准库和 Git；使用 `python -m unittest tests.test_check_knowledge tests.test_doc_sync -v`，避免通过 unittest 发现运行库测试而隐式要求未安装的运行依赖。运行测试安装 pyproject 中声明的依赖和 pytest，也会执行知识检查器测试。
+
+安装统一使用根目录 [constraints.txt](../../constraints.txt)，固定从原已验收环境提取的运行与测试依赖版本。仅固定 LangChain 和 LangGraph 主包不足以复现行为：本次首次安装解析到 langchain-core 1.9.1，AIMessage 构造时自动生成 ID，使原有消息模板测试失败；原环境 1.8.2 不生成该 ID。迁移保持原版本，不为依赖升级修改业务实现或降低断言。后续升级约束文件需重新运行契约与端到端验证。
+
+## 本地开发顺序
+
+1. 修改实现，按影响更新说明或提交有依据的复核记录。
+2. 运行 `python -m pytest -q` 和 `python scripts/check_doc_sync.py --base HEAD`；用真正的任务示例检查相关行为。
+3. 完成语义审核后运行 `python scripts/check_knowledge.py record --note "本次核对的内容及实际结果"`，再执行普通 check。
+4. 实现、文档、证据和快照一同提交。提交后在干净工作区执行 `check --require-git`，文档影响基准使用父提交或 PR base，不能继续用 HEAD 检查刚完成的提交。
+
+CI 用 PR base SHA 或 push before SHA 比较；手动触发比较父提交，首次推送无基准时检查全部文件。CI 只检查，不刷新快照、不生成批准记录。工作流、映射和检查器自身的变化也需要审查。
+
+发布后需要实际运行成功，再配置 PR 合并与必需状态检查，才形成平台级合并拦截；完成状态应附对应提交的运行与配置证据。
+
+[返回架构索引](README.md)

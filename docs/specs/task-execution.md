@@ -1,0 +1,146 @@
+# 任务执行规范
+
+适用于已实现的 Python 工作流宿主及任务查询接口。本文维护任务的受理、结果、状态、失败和生命周期约定；Agent 配置见[组装规范](agent-contract.md)，资源容量见[资源限制](resource-limits.md)，事件字段与分页见[事件查询](event-query.md)。
+
+## TASK-001 宿主与读取器
+
+| 接口或参数 | 前提与行为 |
+| --- | --- |
+| `async with open_runtime(definitions, data_dir, limits=None, policies=None)` | 打开可提交任务的宿主，退出上下文时正常关闭 |
+| definitions | WorkflowDefinition 集合；主题名称不重复，节点、边、输入绑定及 Agent 声明需有效；无效注册在接受新任务前失败 |
+| data_dir | 本地数据目录，必要时由宿主创建；同一目录同时只允许一个写宿主 |
+| limits | None 或 RuntimeLimits，省略时不启用该资源限额配置 |
+| policies | None 或 RuntimePolicies；可提供 config_dir、离线模型工厂 model_factory、脱敏字面值 sensitive_values |
+| `async with open_reader(data_dir)` | 获取只读查询入口，仅提供 get 与 events，不创建任务、不抢写锁、不触发恢复；存储可用性在实际查询时检查 |
+
+正常关闭先停止新受理，等待已受理执行、评估和资源工作收尾，再释放宿主所有权。不应通过删除锁文件接管正在运行的宿主。
+
+## TASK-002 提交与受理
+
+`await runtime.submit(topic, inputs, *, workspace_root=None)` 返回 TaskHandle。
+
+| 输入 | 约束 |
+| --- | --- |
+| topic | 已注册主题的字符串名称 |
+| inputs | dict，键集合必须与主题 input_fields 完全相同，不能缺项或多项 |
+| 字段值 | Python 类型必须与声明完全一致，例如 bool 不按 int 接受；值须可编码为 JSON，不接受 NaN、Infinity 等非有限数字 |
+| workspace_root | 使用内置文件／shell 工具或主题声明 requires_workspace 时必填；提供时必须指向已存在目录，不能是空字符串或文件 |
+
+受理成功先持久化任务与对应事件，再返回句柄，不等待模型完成。TaskHandle 只有 task_id 和 topic 两个字符串字段；调用方不能据此判断任务已经成功。
+
+相同主题和输入提交两次会创建不同 task_id，不提供按输入自动去重。未知主题、输入非法或工作区非法时，在受理前拒绝，不创建该任务及其事件。受理事务不能提交时，不返回表示成功受理的句柄。
+
+## TASK-003 查询、等待与返回字段
+
+| 接口 | 返回与等待范围 |
+| --- | --- |
+| `await runtime.get(task_id)` / `await reader.get(task_id)` | 返回已提交的 TaskRecord 快照，不等待执行或评估完成 |
+| `await runtime.wait(task_id)` | 等待该宿主仍在执行的任务及已配置评估收尾，再读取 TaskRecord；对没有当前执行工作的已有记录直接读取，不启动重跑 |
+| `await runtime.events(...)` / `await reader.events(...)` | 返回 EventPage，参数、字段和错误见事件查询规范 |
+
+TaskRecord 的字段如下：
+
+| 字段 | 类型与语义 |
+| --- | --- |
+| task_id、topic | 字符串；任务标识与主题名 |
+| status | 执行状态，取值见 TASK-004 |
+| accepted_at | 已受理时间字符串 |
+| started_at、ended_at | 开始／结束时间字符串，尚未发生时为 None |
+| result | 成功时的主题 final_output 产物，可为任意受支持的 JSON 值；不能仅靠 result 是否为 None 判断成功 |
+| failure | 失败详情 dict 或 None；使用 code 判断失败类别 |
+| evaluation_status | 独立的评估状态，取值见 TASK-008 |
+| evaluation_receipt | 脱敏后的评估文本或 None |
+| nodes | NodeRecord 元组，包含已经开始过的节点记录，不把未执行节点伪造为成功 |
+
+NodeRecord 包含 task_id、node_run_id、node_key、parent_run_ids、status、started_at、ended_at 和 output。parent_run_ids 表示实际父节点执行标识；output 为声明的 JSON 对象或 None。节点运行记录不能代替任务终态。
+
+## TASK-004 执行状态
+
+```text
+accepted → running → succeeded | failed
+accepted | running → interrupted（宿主接管时）
+```
+
+| 状态 | 调用者可以据此判断什么 |
+| --- | --- |
+| accepted | 已提交受理记录，不代表节点完成 |
+| running | 已开始执行，尚无已提交的任务终态 |
+| succeeded | 声明的执行过程和最终产物已成功提交 |
+| failed | 已提交执行失败；读取 failure，不把已有中间产物视为最终成功 |
+| interrupted | 新宿主确认旧任务未完成；已有记录保留，但不会自动重跑 |
+
+终态不能被迟到的分支结果覆盖。状态变化与对应事件一起提交；存储失败时，读取器只能看到最后一次已提交状态，不能把最后一条日志、部分产物或一次评估回执当作执行成功。
+
+## TASK-005 节点、分支与隔离
+
+- 支持单节点、顺序链与静态条件 DAG。主题声明节点、依赖及最终产物，不接受环形依赖。
+- 节点只接收任务字段及显式绑定的上游声明产物；不自动继承其他节点的完整聊天状态。输入适配器生成 Agent 输入，输出适配器生成 JSON 对象。
+- 条件边返回 RouteDecision(selected, basis)。未选分支不执行，也不交付字段；已参与的上游缺少必需字段时，原任务失败并报告 BINDING_ERROR。
+- 已选分支可以并行；汇合应等待本次实际依赖完成，不能因为某个分支先完成就提前执行。
+- 同主题或不同主题的任务共享宿主资源时，消息、工具发现状态、产物和事件仍按任务隔离。一个任务失败不应使另一个任务失败。
+
+## TASK-006 错误与副作用
+
+调用错误以 WorkflowError.code 识别；执行失败通常保存在 TaskRecord.failure.code 中，二者不能混为一类。
+
+| 观察位置 | code 或异常 | 含义 |
+| --- | --- | --- |
+| submit 抛错 | RUNTIME_CLOSED | 宿主已关闭受理 |
+| submit 抛错 | UNKNOWN_TOPIC / INVALID_INPUT / INVALID_WORKSPACE | 受理前校验失败，不创建该任务 |
+| get、wait、events 抛错 | TASK_NOT_FOUND | 查询不到该任务；events 的分页参数还须先合法 |
+| events 抛错 | INVALID_PAGE | 视图、游标或页长非法 |
+| 打开写宿主时抛错 | STORE_IN_USE | 同目录已有写宿主 |
+| 打开写存储时抛错 | UNSUPPORTED_STORE_VERSION | 数据库版本不受支持，不自动降级或重建 |
+| 提交、执行收尾或查询抛错 | STORE_UNAVAILABLE | 存储操作未可靠完成，不确认未提交的受理或终态 |
+| failure.code | RESOURCE_BUSY | 已受理任务的具体工作被资源调度拒绝 |
+| failure.code | BINDING_ERROR | 节点所需的声明产物或绑定不满足要求 |
+| failure.code | NODE_FAILED | 节点输入适配、Agent 执行或输出提取发生未处理异常 |
+| failure.code | WORKFLOW_FAILED | 条件选路、最终产物生成等工作流执行失败 |
+| failure.code | CPU_WORKER_LOST / CPU_UNAVAILABLE | CPU 执行基础设施不可用，细节见资源限制规范 |
+
+无效主题定义、资源容量或 Agent 组件声明可能分别抛出 ValueError、AgentConfigurationError；它们不是任务已受理后的失败记录。
+
+普通 NODE_FAILED 包含 node_run_id、node_key、stage（input、agent 或 output）及公开的 reason 类别，不直接保存原异常文本。BINDING_ERROR 提供绑定定位，资源错误提供对应工作信息；不要假定所有 failure 都有相同字段。
+
+工具可恢复错误经过对应中间件反馈后，Agent 可以继续执行并成功；未处理的节点失败阻止依赖它的后续执行。已发生的文件写入等副作用不自动回滚，也不通过自动重试重复执行。任务失败不等于此前没有发生外部操作。
+
+## TASK-007 重启后的行为
+
+取得写所有权的新宿主将旧 accepted 或 running 任务标为 interrupted，保留已有事件、节点记录和产物，不重跑节点。只读查询不会触发这一处理。
+
+节点历史记录可能仍显示 running，不能据此判断原进程仍在执行；任务终态以 TaskRecord.status 为准。单 Agent 注入 checkpointer 的会话续接能力不等于工作流任务的重启续跑。
+
+## TASK-008 可选终点评估
+
+主题可声明异步 evaluator，接收已提交的执行终态 TaskRecord 快照，返回可公开的字符串回执。评估不修改已提交的执行结果；只有赢得终态提交的收尾方调用一次。成功和失败任务都可以有评估。
+
+| evaluation_status | 含义 |
+| --- | --- |
+| not_configured | 未配置评估器 |
+| waiting | 执行尚未提交终态 |
+| pending | 执行终态已提交，评估尚未收尾 |
+| succeeded | 评估回执已提交 |
+| error | 评估异常或返回非字符串，记录 evaluation.error，code 为 EVALUATION_FAILED |
+| interrupted | 宿主接管了尚未完成的旧评估，不补调、不虚构回执 |
+
+get 可以在评估 pending 时返回执行终态；wait 等待本宿主的评估收尾。评估失败不把执行成功改为失败，也不重跑节点。回执在保存前按凭据标签和 sensitive_values 脱敏。
+
+## 验收依据
+
+| 条款与条件 | 操作与预期结果 | 测试入口 |
+| --- | --- | --- |
+| TASK-001 正常退出 | 排空已受理工作后才释放所有权 | [test_normal_exit_drains_before_unlock](../../tests/workflows/test_02_recover_without_resume.py) |
+| TASK-002 模型被阻塞 | submit 已返回 task_id，独立读者可查运行状态；放行后重开读取器取得同一结果 | [test_submit_before_model_release_and_read_after_reopen](../../tests/workflows/test_01_submit_and_read_task.py) |
+| TASK-002 主题、输入或工作区无效 | 抛出对应错误，任务和事件表没有该次记录 | [test_rejects_before_acceptance](../../tests/workflows/test_01_submit_and_read_task.py) |
+| TASK-002 相同输入再次提交 | 两个不同任务号，记录互不串用 | [test_distinct_ids_and_scoped_exclusive_pagination](../../tests/workflows/test_01_submit_and_read_task.py) |
+| TASK-004 受理／成功事务无法提交 | 不返回虚假受理，不暴露未提交成功 | [test_refused_acceptance_commit_has_no_handle_or_rows](../../tests/workflows/test_01_submit_and_read_task.py)、[test_refused_success_commit_readers_see_previous_state_and_events](../../tests/workflows/test_01_submit_and_read_task.py) |
+| TASK-005 输入绑定 | 模型只收到声明的上游产物，关联留在本任务 | [test_actual_model_receives_only_bound_summary_and_lineage_is_task_local](../../tests/workflows/test_04_bind_declared_outputs.py) |
+| TASK-005 多分支 | 仅选中的分支执行，最后一个依赖完成后汇合一次 | [test_only_selected_models_enter_and_join_once_after_last_commit](../../tests/workflows/test_05_join_selected_branches.py) |
+| TASK-006 工具纠错、节点失败和迟到分支 | 可恢复错误可继续；致命错误不污染同伴任务或重写终态 | [test_tool_correction_fatal_node_and_late_sibling_are_session_local](../../tests/workflows/test_09_contain_node_failures.py) |
+| TASK-007 崩溃与接管 | 只读不恢复，写宿主标记中断且不重放 | [test_crash_read_only_then_takeover_without_replay](../../tests/workflows/test_02_recover_without_resume.py) |
+| TASK-008 评估尚未结束 | get 返回已提交执行结果，wait 等回执，评估只执行一次 | [test_committed_snapshot_only_winner_evaluates_and_wait_drains](../../tests/workflows/test_10_record_terminal_evaluation.py) |
+| TASK-008 插件抛错或返回错误类型 | 评估 error，原执行终态保持 | [test_plugin_errors_preserve_execution_and_do_not_log_private_details](../../tests/workflows/test_10_record_terminal_evaluation.py) |
+
+实现依据：[公开返回类型](../../workflow_runtime/contracts.py)、[主题与输入声明](../../workflow_runtime/definition.py)、[运行入口](../../workflow_runtime/runtime.py)、[读取器](../../workflow_runtime/sqlite_store.py)。
+
+完整门禁为 `python -m pytest -q`。其中[端到端检查](../../tests/workflows/test_11_verify_workflows_end_to_end.py)重复运行实际 Agent、工具、进程、持久化和独立读取路径，并拒绝错配的任务与工具证据。离线模型的工程验证不代表真实模型在任意业务上的质量；测试链接表示验收入口，实际运行结果以带版本依据的回执为准。

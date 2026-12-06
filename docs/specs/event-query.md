@@ -1,0 +1,54 @@
+# 事件查询与证据规范
+
+适用于运行库已实现的 program 和 model 两种事件视图。任务状态与结果由[任务执行规范](task-execution.md)定义，调度计时由[资源限制规范](resource-limits.md)定义。
+
+## EVENT-001 查询与分页
+
+运行宿主和只读读取器都提供 `await events(task_id, *, view, after_seq=0, limit=100)`。
+
+| 参数 | 约束 |
+| --- | --- |
+| task_id | 已存在任务的标识；合法查询参数下，未知任务报 TASK_NOT_FOUND |
+| view | 必填，仅接受 program 或 model |
+| after_seq | 整数，默认 0，满足 `0 <= after_seq < 2**63`；布尔值不接受 |
+| limit | 整数，默认 100，范围 1 至 500；布尔值不接受 |
+
+分页参数无效时抛出 WorkflowError，code 为 INVALID_PAGE。返回 EventPage：events 是事件元组，next_after_seq 是最后一个返回事件的 seq；空页保留输入游标。结果只含本任务、所选视图中 seq 严格大于游标的事件，并按 seq 递增。序号属于任务，不按视图重新编号，视图中的序号可以不连续。
+
+## EVENT-002 返回字段与关联
+
+| EventRecord 字段 | 类型与用途 |
+| --- | --- |
+| task_id、seq | 字符串任务号、整数序号，定位同一任务中的事件 |
+| node_run_id、call_ref、work_id | 字符串或 null，分别关联节点执行、工具调用和调度工作 |
+| round_id | 整数或 null，关联模型调用轮次 |
+| source、layer、kind、at | 字符串，分别描述来源、层次、事件类型和时间 |
+| program、model | 布尔值，表示事件是否属于相应视图 |
+| payload | 事件内容字典，结构由 kind 决定 |
+
+工具结果与反馈在同一任务内按 node_run_id 和 call_ref 对照；同一次工具反馈可能在多个 round_id 再次送入模型。分支选路看 workflow.edge，实际父节点关系看 node.started 的 parent_run_ids；不能用相邻 seq 推断调用关系。
+
+## EVENT-003 两种视图的含义
+
+- program 描述程序执行。tool.result 保存工具结果的类型或规模等信息，不承诺保存完整原始产物；tool.error 说明程序出错，不自动证明模型收到了错误。
+- model.feedback 记录实际进入模型客户端调用的文本工具反馈，经脱敏后保存；同一条反馈也属于 program，两个视图中的 seq 相同。
+- 反馈被中间件裁剪后，只记录实际投递文本，不用原工具输出代替；工具执行后未继续调用客户端时，不伪造投递证据。命中模型缓存的请求不产生客户端投递证据。
+- model.plan 只记录显式 Plan／计划文本或 write_todos；model.tool_choice 记录显式工具选择。不采集隐藏推理、工具附件或完整私有状态，也不证明服务商内部已经处理请求。
+- 实际生成结束或报错后，同一轮反馈在一个事务中写入；读取器不能看到只提交一半的该轮反馈。
+
+## EVENT-004 敏感内容
+
+已识别的凭据键值和 Bearer 标记会脱敏。调用方可通过 RuntimePolicies.sensitive_values 提供额外需要遮盖的字面值；无标签、未声明的任意敏感文本不在自动识别保证内。原始异常的程序记录与模型实际收到的安全反馈分别保存，不能混用。
+
+## 验收依据
+
+| 条款与场景 | 可观察结果 | 测试入口 |
+| --- | --- | --- |
+| EVENT-001 跨页查询两个任务 | 游标排他、不串任务、分页不丢不重 | [test_distinct_ids_and_scoped_exclusive_pagination](../../tests/workflows/test_01_submit_and_read_task.py) |
+| EVENT-002、003 工具返回全文、模型多轮只见裁剪文本 | 记录按节点、调用和轮次对应实际客户端输入 | [test_full_result_and_repeated_trimmed_requests_by_task_and_call](../../tests/workflows/test_08_compare_program_model_views.py) |
+| EVENT-003 工具完成但未投递 | 有工具结果，不虚构 model.feedback | [test_tool_completion_is_not_delivery](../../tests/workflows/test_08_compare_program_model_views.py) |
+| EVENT-003 缓存命中 | 保留任务关联，不声称发生客户端投递 | [test_cache_replay_correlates_tool_without_claiming_client_delivery](../../tests/workflows/test_08_compare_program_model_views.py) |
+| EVENT-003 同轮第二条反馈写入失败 | 整轮反馈不可见，不能部分提交 | [test_second_feedback_write_failure_never_exposes_partial_round](../../tests/workflows/test_08_compare_program_model_views.py) |
+| EVENT-004 工具抛错 | 程序错误与模型收到的脱敏反馈可区分 | [test_original_exception_is_program_only](../../tests/workflows/test_08_compare_program_model_views.py) |
+
+分页实现见[读取器](../../workflow_runtime/sqlite_store.py)，证据采集见[evidence](../../workflow_runtime/evidence.py)。测试场景覆盖具体断言，不能据此推断所有自然语言敏感信息都会被识别。
