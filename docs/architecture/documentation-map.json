@@ -44,6 +44,7 @@
     {
       "id": "architecture-boundaries",
       "sources": [
+        "docs/architecture/import-layers.toml",
         "tests/test_architecture_boundaries.py"
       ],
       "documents": [

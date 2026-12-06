@@ -29,6 +29,7 @@
 - 一个开发任务交付一个可独立验收的结果。复杂任务开工时按[任务边界与交付对照](docs/plans/README.md#任务边界与交付对照)写明所属职责、输入输出和验收例，引用[运行架构](docs/architecture/task-runtime.md#职责与范围)。
 - 在已定边界内自主实现。发现需要新增职责、改变依赖方向或行为承诺时，先给开发者具体选项及影响，获得决定后再实施该部分。交付时用原约定对照实际改动和验证结果。
 - Agent 组装统一通过 AgentFactory 和 LangChainBuilder；工作流复用工厂，组装层不反向依赖工作流层。
+- 新增顶层生产包或根模块时，在[分层清单](docs/architecture/import-layers.toml)登记归属。同层扩展继承现有规则；需要新的跨层导入方向时，先请开发者决定，再更新清单和架构说明。
 - 保持节点输入输出显式、任务状态隔离、资源限额和事件关联，具体承诺见[任务执行规范](docs/specs/task-execution.md)。
 - `config/` 中的 SOUL.md、`skills/` 中的 SKILL.md 会影响运行行为，修改时按实现变更处理。
 - 使用项目虚拟环境和 `constraints.txt` 安装依赖。依赖升级需要重新验证运行契约。

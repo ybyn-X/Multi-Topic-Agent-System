@@ -9,6 +9,7 @@
 | [ADR-0003](0003-executable-documentation.md) | 用 Git 影响检查和可执行文档补充审核快照 |
 | [ADR-0004](0004-workflow-migration.md) | 迁入工作流 V1 并将知识文档集中到 docs |
 | [ADR-0005](0005-read-only-deployment.md) | 从只读 Git 版本安装程序，部署环境独立保存配置与数据 |
+| [ADR-0006](0006-explicit-layer-dependencies.md) | 显式登记生产包归属和允许的跨层直接导入 |
 
 新增时复制 [ADR 模板](template.md)，使用下一个四位编号，并更新本索引。
 

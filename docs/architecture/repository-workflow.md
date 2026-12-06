@@ -12,6 +12,8 @@
 
 ## 两类自动检查
 
+运行测试 CI 核对每个操作系统的 JUnit 结果，要求生产源码的架构扫描和离线端到端验收都实际执行。新增生产包未归层、跨层导入未经许可或架构扫描被跳过时，作业失败。[分层规则](task-runtime.md#验证与依据)
+
 | 工作流 | 检查范围 |
 | --- | --- |
 | [Knowledge synchronization](../../.github/workflows/knowledge-check.yml) | 干净提交快照、ADR 历史、Git 文档影响和 CLI 示例，以及两个知识检查器测试模块 |

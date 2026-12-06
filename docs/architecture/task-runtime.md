@@ -19,6 +19,8 @@
 
 [单机部署入口](../specs/deployment.md)位于 `task_service`，作为库的调用方运行一个长期存活的宿主。它把部署者选择的 Agent 注册成单节点主题，将 HTTP 提交和查询交给现有运行器。工厂与运行库均可继续独立使用。
 
+[常驻服务启动器](../../deploy/start.py)属于部署层（`installer`）。它可以导入服务层来启动应用；服务层保持独立，不可反向导入部署层。
+
 ```text
 调用方 submit(topic, inputs)
   → 校验输入，创建并保存任务，返回 task_id
@@ -58,13 +60,14 @@
 
 ## 验证与依据
 
-开发时可运行 `python -m pytest -q tests/test_architecture_boundaries.py`。它检查项目根目录的 Python 模块及打包配置声明的生产包源码，遇到以下越界会报告文件、行号和原因。
+运行 `python -m pytest -q tests/test_architecture_boundaries.py` 可检查当前工作区。[分层清单](import-layers.toml)的 `modules` 给出顶层 Python 名称的归属，`allow` 给出每层可以直接导入的其他层。反向关系由同一份清单推得。这里的层用于约束源码导入。调度、资源管理和保存证据在业务上有不同职责，目前同属运行库层。
 
-1. `agent_factory` 源码不得直接导入 `workflow_runtime`。配置引用由插件加载流程解释，例如 CPU 工具配置可以使用 `workflow_runtime.cpu_tools:cpu_tool`。
-2. 生产代码直接调用 LangChain 的 `create_agent` 应位于 `LangChainBuilder` 类中。Builder 内部可以拆分方法，节点通过工厂复用组装入口。
-3. 生产代码不得直接导入顶层 `examples` 或 `tests` 包。示例与测试可以导入生产组件。
+1. 新增顶层生产包或根模块须登记所属层。结构检查在 Git 检出中枚举已跟踪和未忽略的新 Python 源码，覆盖尚未加入打包配置的目录，以及独立部署脚本。普通子模块继承顶层归属。在当前平铺布局中，开发用的 docs、examples、scripts 和 tests 目录默认排除。删除或改名时，清单中失去源码的登记也会报错。
+2. 同层可以直接导入。跨层仅允许清单列出的方向，许可不会沿调用链传递。例如服务层可以直接调用运行库；运行库反向导入服务层会报出文件、行号及两端层名。新增方向前，先给开发者说明原边界、替代方案及影响。决定复用已有层时登记归属即可；决定新增一层时还需写出该层的许可，空列表表示没有对外直接导入。[决策依据](adr/0006-explicit-layer-dependencies.md)
+3. 生产代码直接调用 LangChain 的 `create_agent` 应位于 `LangChainBuilder` 类中。Builder 内部可以拆分方法，节点通过工厂复用组装入口。
+4. 生产代码不得直接导入开发用目录。示例与测试可以导入生产组件。
 
-结构测试识别源码中的导入以及通过导入名、别名或模块属性发起的直接调用。动态加载、运行时转发和职责是否合理仍需结合实际改动审查。任务隔离、资源准入和反馈证据通过运行任务验证。[结构测试](../../tests/test_architecture_boundaries.py) · [并发隔离](../../tests/workflows/test_03_isolate_concurrent_sessions.py) · [资源准入](../../tests/workflows/test_06_handle_io_overload.py) · [反馈证据](../../tests/workflows/test_08_compare_program_model_views.py)
+结构测试识别 Python 的静态导入，以及通过导入名、别名或模块属性直接调用组装函数的代码。配置中的 `workflow_runtime.cpu_tools:cpu_tool` 由插件加载器解释，沿用现有扩展机制。动态加载、包内职责变化及修改许可的理由由开发者审查。任务隔离、资源准入和反馈证据通过运行任务验证。[结构测试](../../tests/test_architecture_boundaries.py) · [并发隔离](../../tests/workflows/test_03_isolate_concurrent_sessions.py) · [资源准入](../../tests/workflows/test_06_handle_io_overload.py) · [反馈证据](../../tests/workflows/test_08_compare_program_model_views.py)
 
 各行为对应的测试入口集中在[任务执行规范](../specs/task-execution.md)。[端到端门禁](../../tests/workflows/test_11_verify_workflows_end_to_end.py)串联真实 Agent 组装、工具、子进程、故障隔离与独立读取，并验证错配证据不会被当作成功。
 
