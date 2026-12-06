@@ -1,9 +1,9 @@
 {
   "schema_version": 1,
   "review": {
-    "at_utc": "2026-12-06T05:56:56+00:00",
-    "note": "发布前复核：135 个已审核项目文件中本次仅更新当前进度表 REL-01 的提交范围、工作位置与验收步骤。源实现、配置、测试、4 个 ADR 及架构验收回执沿用上次审核。已核对目标默认分支 main 和本地提交关系，工作区知识与文档影响预检通过。",
-    "git_head_at_review": "68ebac7dcdda5c78dce9d611657a350bbd1a8f08"
+    "at_utc": "2026-12-06T06:04:48+00:00",
+    "note": "发布验收复核：相对代码提交 9bb511380be1db38938446d8a7179d111ed5b5e7 仅更新进度表的 REL-01 与 REL-02。该提交在独立干净检出通过严格知识检查、文档影响检查和完整 pytest（240 项通过、4 个子测试通过、0 跳过，离线端到端实际执行）；远端 main 已收到提交，核对 GitHub 知识检查以及 Windows 和 Ubuntu 运行测试均成功。main 当前未启用分支保护，适用规则列表为空。回执链接已记入当前进度表，10 个 CLI 示例通过。",
+    "git_head_at_review": "9bb511380be1db38938446d8a7179d111ed5b5e7"
   },
   "files": {
     ".gitattributes": "d60f352d0db1404c70afb4bb8b2ca3fd1c610572aa40720e8a0b7baa7885418c",
@@ -62,7 +62,7 @@
     "docs/plans/archive/migration-v1.json": "b82f50e4c85b4b309f37700f0893c81593dc6eded475d03366c2be4253597720",
     "docs/plans/archive/migration-v1.md": "51e78530c46aa0c7dde0bfcb3fc0cec46e1b9e47e30d4fed4bf062e0e9d2adad",
     "docs/plans/archive/migration-validation.json": "f0c93634fbc0eaf42b6169b1ca42023d90fffb9bd8e34330ebb707201c3c039c",
-    "docs/plans/current.md": "dab03311d99432a3ab1c95695da20daf49f7b334abd243e8c4961da458ef40f4",
+    "docs/plans/current.md": "648d49d91f3860203afd1151c74c850209d062c83b58534a57d7ba715464ecf2",
     "docs/specs/README.md": "7bc71a877d8afd4563a462646e4893bb53ca95ebe50eebea1007780efda460b0",
     "docs/specs/agent-contract.md": "eeca57d2624e370ea5d4294b52f1ceca9756bca9e3149d257f0a128e56dc5bcb",
     "docs/specs/agent-workflow-usage.md": "7c0ed163e8c30bdccb7bc557f0e7f3def4ed8b90ac6e732b574e6d230095b0a5",

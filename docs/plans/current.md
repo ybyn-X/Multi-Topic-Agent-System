@@ -8,7 +8,7 @@
 | --- | --- | --- | --- | --- |
 | 开发流程 | ENG-02 跨会话接手 | 已完成 | 从开发入口查职责可定位 REL-01、REL-02，也能辨认尚无任务的职责。已用这条接手路径核对上次中断的验收。[接手规则](README.md#跨会话接手) | 本地交付已结束。下一项开发工作按所属职责登记。 |
 | 开发流程 | ENG-01 架构边界 | 已完成 | 最终 240 项测试和 4 个子测试通过，离线端到端已执行。[本地验收记录](archive/architecture-boundaries-v1.md) | 本地验收已结束。发布工作另见 REL-01。 |
-| 发布与 CI | REL-01 形成可发布版本 | 进行中 | 开发者已指定提交并合入全部更改，本次会话在 main 工作区执行。提交前知识检查和文档影响检查通过。[本地验收记录](archive/architecture-boundaries-v1.md) | 提交后，在干净检出运行严格知识检查及完整 pytest，结果写入本地 `.pytest_cache/release-results.xml`。核对离线端到端并将验证过的提交合入远端 main。 |
-| 发布与 CI | REL-02 核实 GitHub 合并检查 | 阻塞 | 仓库内已有知识检查和 Windows／Ubuntu 测试配置。[仓库工作流](../architecture/repository-workflow.md) | 依赖 REL-01 的提交和目标仓库运行。取得对应 SHA 的运行回执并核对必需检查设置。 |
+| 发布与 CI | REL-01 形成可发布版本 | 已完成 | [发布提交 9bb5113](https://github.com/ybyn-X/Multi-Topic-Agent-System/commit/9bb511380be1db38938446d8a7179d111ed5b5e7) 已快进合入远端 main。独立干净检出通过严格知识检查及完整 pytest，240 项和 4 个子测试通过，0 跳过，离线端到端已执行。 | 对应提交的远端检查见 REL-02。 |
+| 发布与 CI | REL-02 核实 GitHub 合并检查 | 已完成 | 9bb5113 的[知识检查](https://github.com/ybyn-X/Multi-Topic-Agent-System/actions/runs/47615818365)及[Windows／Ubuntu 运行测试](https://github.com/ybyn-X/Multi-Topic-Agent-System/actions/runs/47615818344)均通过。两种系统均执行了离线端到端门禁。 | 核实时 GitHub 返回 main 未启用分支保护，适用规则为空。启用必需检查仍待安排，依据见 [ADR-0002](../architecture/adr/0002-github-knowledge-check.md)。 |
 
 单项验收的具体版本、结果与限制见该行证据。较早的工作流接入记录可从[归档索引](archive/README.md)追溯。更新表格的方法见[计划规则](README.md)。
