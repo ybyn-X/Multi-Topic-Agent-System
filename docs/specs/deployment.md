@@ -80,11 +80,30 @@ $record | Select-Object task_id,status,result,failure
 
 ## Linux 常驻运行和升级
 
-仓库附带 [systemd 单元](../../deploy/agent-workflow.service)。使用该样例时，管理员创建专用系统用户与组 `agent-workflow`，把发布目录安装到 `/opt/agent-workflow/releases/<提交>`，并将 `/opt/agent-workflow/current` 链接到已安装版本。配置放在 `/etc/agent-workflow/service.toml`，设置 `state_dir = "/var/lib/agent-workflow"`。服务账号需能读取配置并执行该版本的 Python。
-
-由管理员在 `/etc/agent-workflow/service.env` 写入两行 `TASK_API_TOKEN=实际令牌` 和 `OPENAI_API_KEY=实际密钥`，该文件归 root 所有且权限为 0600。将发布目录中的单元文件安装到 `/etc/systemd/system/agent-workflow.service` 后执行：
+仓库附带 [systemd 单元](../../deploy/agent-workflow.service)。下面是 Ubuntu 首次部署的完整路径。从包含安装器的检出根目录以部署者账号执行。系统需具备 Python 3.12 的 venv 模块。
 
 ```sh
+set -e
+getent passwd agent-workflow >/dev/null || sudo useradd --system --user-group --home-dir /var/lib/agent-workflow --shell /usr/sbin/nologin agent-workflow
+sudo install -d -m 0755 -o "$(id -un)" -g "$(id -gn)" /opt/agent-workflow/releases
+revision=$(git rev-parse --verify HEAD)
+release="/opt/agent-workflow/releases/$revision"
+umask 022
+python3.12 -B deploy/install.py --revision "$revision" --target "$release"
+sudo ln -s "$release" /opt/agent-workflow/current
+sudo install -d -m 0750 -o root -g agent-workflow /etc/agent-workflow
+sudo install -m 0640 -o root -g agent-workflow "$release/service.example.toml" /etc/agent-workflow/service.toml
+sudoedit /etc/agent-workflow/service.toml
+```
+
+在配置中设置 `state_dir = "/var/lib/agent-workflow"`。systemd 会创建该目录并将其交给服务账号。每次将新版本安装到全新的目录，配置只在首次安装时复制。
+
+由管理员创建凭据文件，写入两行 `TASK_API_TOKEN=实际令牌` 和 `OPENAI_API_KEY=实际密钥`。使用兼容模型服务时在此配置对应地址。安装单元后启动服务并检查状态。
+
+```sh
+sudo install -m 0600 /dev/null /etc/agent-workflow/service.env
+sudoedit /etc/agent-workflow/service.env
+sudo install -m 0644 "$release/agent-workflow.service" /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable --now agent-workflow
 systemctl status agent-workflow
