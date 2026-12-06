@@ -3,6 +3,7 @@
 import argparse
 import doctest
 from fnmatch import fnmatchcase
+from glob import has_magic
 import io
 import json
 import os
@@ -35,7 +36,7 @@ def relative_path(value):
 
 
 def load_map(value):
-    if not isinstance(value, dict) or value.get("schema_version") != 1:
+    if not isinstance(value, dict) or value.get("schema_version") not in (1, 2):
         raise knowledge.Invalid("Invalid documentation map schema.")
     rules = value.get("rules")
     examples = value.get("executable_docs")
@@ -43,13 +44,16 @@ def load_map(value):
         raise knowledge.Invalid("Documentation map requires rules and executable_docs.")
     seen = set()
     for rule in rules:
-        if not isinstance(rule, dict) or set(rule) != {"id", "sources", "documents"}:
+        fields = {"id", "sources", "documents"}
+        if value["schema_version"] == 2 and isinstance(rule, dict) and "also_review" in rule:
+            fields.add("also_review")
+        if not isinstance(rule, dict) or set(rule) != fields:
             raise knowledge.Invalid("Invalid documentation rule fields.")
         key = rule["id"]
         if not isinstance(key, str) or not re.fullmatch(r"[a-z][a-z0-9-]*", key) or key in seen:
             raise knowledge.Invalid("Invalid or duplicate documentation rule id.")
         seen.add(key)
-        for field in ("sources", "documents"):
+        for field in sorted(fields - {"id"}):
             paths = rule[field]
             if not isinstance(paths, list) or not paths:
                 raise knowledge.Invalid(f"{key}: {field} cannot be empty.")
@@ -97,6 +101,47 @@ def is_source(name):
     return not (path.parts[0] in DOC_ROOTS and path.suffix == ".md")
 
 
+def source_rules(name, rules):
+    """An owner establishes coverage. All matching rules contribute documents."""
+    owners = []
+    matched = []
+    for rule in rules:
+        if any(fnmatchcase(name, pattern) for pattern in rule["sources"]):
+            owners.append(rule["id"])
+        elif not any(fnmatchcase(name, pattern) for pattern in rule.get("also_review", ())):
+            continue
+        matched.append(rule)
+    return owners, matched
+
+
+def missing_owner(name, matched):
+    if matched:
+        supplemental = ", ".join(rule["id"] for rule in matched)
+        return f"{name} (also_review only: {supplemental}; register the responsible rule in sources)"
+    return name
+
+
+def inspect_source(root, name, expected_docs):
+    name = relative_path(name)
+    if not knowledge.git_root(root):
+        raise knowledge.Invalid("Single-source documentation checks require a Git repository.")
+    files = knowledge.snapshot(root, True)
+    if name not in files or not is_source(name):
+        raise knowledge.Invalid(f"Expected an existing implementation/configuration file: {name}")
+    config = load_map(json.loads((root / MAP).read_text(encoding="utf-8")))
+    owners, matched = source_rules(name, config["rules"])
+    if not owners:
+        raise knowledge.Invalid(f"Unmapped implementation/configuration file: {missing_owner(name, matched)}")
+    documents = sorted({doc for rule in matched for doc in rule["documents"]})
+    for doc in documents:
+        if doc not in files:
+            raise knowledge.Invalid(f"{name}: missing documentation: {doc}")
+    missing = sorted(set(expected_docs) - set(documents))
+    if missing:
+        raise knowledge.Invalid(f"{name}: missing expected documentation: {', '.join(missing)}")
+    return {"source": name, "owners": owners, "rules": [rule["id"] for rule in matched], "documents": documents}
+
+
 def impact(root, base="HEAD"):
     if not knowledge.git_root(root):
         raise knowledge.Invalid("Documentation impact checks require Git history.")
@@ -105,25 +150,41 @@ def impact(root, base="HEAD"):
     revision, changed = changes_since(root, base, files)
     old = read_at(root, revision, MAP)
     old_rules = load_map(old)["rules"] if old is not None else []
-    current_sources = {name for name in files if is_source(name)}
-    uncovered = [name for name in sorted(current_sources) if not any(
-        fnmatchcase(name, pattern) for rule in config["rules"] for pattern in rule["sources"]
-    )]
+    coverage = {name: source_rules(name, config["rules"]) for name in files if is_source(name)}
+    uncovered = [missing_owner(name, matched) for name, (owners, matched) in coverage.items() if not owners]
     if uncovered:
-        raise knowledge.Invalid("Unmapped implementation/configuration files:\n" + "\n".join(uncovered))
+        raise knowledge.Invalid("Unmapped implementation/configuration files:\n" + "\n".join(sorted(uncovered)))
     for rule in config["rules"]:
         for name in rule["documents"]:
             if name not in files:
                 raise knowledge.Invalid(f"{rule['id']}: missing documentation: {name}")
+        if config["schema_version"] == 2:
+            for name in rule["sources"]:
+                if not has_magic(name) and name not in coverage:
+                    raise knowledge.Invalid(f"{rule['id']}: missing registered source: {name}")
     areas = {}
     # Old rules still apply to deleted/renamed sources and cannot disappear silently.
-    for rule in old_rules + config["rules"]:
-        sources = {name for name in changed if is_source(name) and any(
-            fnmatchcase(name, pattern) for pattern in rule["sources"]
-        )}
-        if sources:
-            area = areas.setdefault(rule["id"], {"sources": set(), "documents": set()})
-            area["sources"].update(sources)
+    map_changed = MAP in changed and old is not None
+    paths = changed | coverage.keys() if map_changed else changed
+    for name in sorted(paths):
+        if not is_source(name):
+            continue
+        _, before = source_rules(name, old_rules)
+        _, after = coverage[name] if name in coverage else source_rules(name, config["rules"])
+        reassigned = set()
+        if map_changed:
+            before_docs = {rule["id"]: set(rule["documents"]) for rule in before}
+            after_docs = {rule["id"]: set(rule["documents"]) for rule in after}
+            reassigned = {key for key in before_docs.keys() | after_docs.keys()
+                          if before_docs.get(key) != after_docs.get(key)}
+        for rule in before + after:
+            key = rule["id"]
+            if name not in changed and key not in reassigned:
+                continue
+            area = areas.setdefault(key, {"sources": set(), "documents": set()})
+            area["sources"].add(name)
+            if key in reassigned:
+                area["sources"].add(MAP)
             area["documents"].update(rule["documents"])
     candidates = []
     for key, area in sorted(areas.items()):
@@ -200,11 +261,18 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[1])
     parser.add_argument("--base", default="HEAD", help="Trusted Git base; default HEAD for uncommitted work, empty for first push")
-    parser.add_argument("--show-impact", action="store_true", help="Show review fingerprints without approving anything")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--show-impact", action="store_true", help="Show review fingerprints without approving anything")
+    mode.add_argument("--source", help="List current owners and review documents for one repository-relative source")
+    parser.add_argument("--expect-doc", action="append", default=[], help="Require this document for --source (repeatable)")
     args = parser.parse_args()
+    if args.expect_doc and not args.source:
+        parser.error("--expect-doc requires --source")
     try:
         root = args.root.resolve()
-        if args.show_impact:
+        if args.source:
+            print(json.dumps(inspect_source(root, args.source, args.expect_doc), ensure_ascii=False, indent=2))
+        elif args.show_impact:
             *_, candidates = impact(root, args.base)
             print(json.dumps(candidates, ensure_ascii=False, indent=2))
         else:

@@ -1,5 +1,5 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "rules": [
     {
       "id": "single-host-deployment",
@@ -90,6 +90,23 @@
     {
       "id": "workflow-runtime",
       "sources": [
+        "workflow_runtime/__init__.py",
+        "workflow_runtime/agent_binding.py",
+        "workflow_runtime/bindings.py",
+        "workflow_runtime/compiler.py",
+        "workflow_runtime/evaluation.py",
+        "workflow_runtime/host.py",
+        "workflow_runtime/lifecycle.py",
+        "workflow_runtime/ownership.py",
+        "tests/workflows/conftest.py",
+        "tests/workflows/test_02_recover_without_resume.py",
+        "tests/workflows/test_03_isolate_concurrent_sessions.py",
+        "tests/workflows/test_04_bind_declared_outputs.py",
+        "tests/workflows/test_05_join_selected_branches.py",
+        "tests/workflows/test_09_contain_node_failures.py",
+        "tests/workflows/test_11_verify_workflows_end_to_end.py"
+      ],
+      "also_review": [
         "workflow_runtime/*",
         "tests/workflows/*"
       ],
@@ -122,6 +139,8 @@
     {
       "id": "workflow-resources",
       "sources": [
+        "workflow_runtime/resources/*",
+        "tests/workflows/resources/*",
         "workflow_runtime/runtime.py",
         "workflow_runtime/dispatch.py",
         "workflow_runtime/io_middleware.py",
@@ -136,6 +155,8 @@
     {
       "id": "workflow-events",
       "sources": [
+        "workflow_runtime/events/*",
+        "tests/workflows/events/*",
         "workflow_runtime/runtime.py",
         "workflow_runtime/definition.py",
         "workflow_runtime/contracts.py",

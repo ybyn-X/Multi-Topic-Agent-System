@@ -6,6 +6,7 @@
 
 | 职责 | 编号与目标 | 状态 | 最近已核实的进展和证据 | 下一步或解除阻塞的条件 |
 | --- | --- | --- | --- | --- |
+| 开发流程 | ENG-04 职责拆分后的文档复核 | 已完成 | 基准 `9ab7eb8`，交付分支 `codex/documentation-responsibilities`。在独立 Git 仓库复现拆分：遗漏归属时门禁失败，错归事件时单文件资源规范断言失败，正确登记后下一次仅改接收文件会触发资源规范和三份通用文档。[回归用例](../../tests/test_doc_sync.py) | 本地完整 pytest 通过 255 项及 10 个子测试。JUnit 确认架构扫描和离线端到端均执行，0 跳过。后续开发按[职责拆分与移交](../architecture/documentation-sync.md#职责拆分与移交)验收。 |
 | 开发流程 | ENG-03 显式跨层依赖许可 | 已完成 | 集成基准 `13b4bdc`。未登记新包和运行库反向导入服务层均报错。同步 DEP-02 时门禁报出 `deploy/start.py:85`，开发者确认许可部署层 → 服务层，反向仍失败。[回归用例](../../tests/test_architecture_boundaries.py)及全量 250 项、4 个子测试通过，0 跳过；JUnit 检查会拒绝架构扫描缺失或跳过。 | [PR #3](https://github.com/ybyn-X/Multi-Topic-Agent-System/pull/3) 提供分支改动及远端检查。合并由开发者决定。 |
 | 发布与 CI | DEP-02 一条命令启动常驻服务 | 已完成 | 独立工作树 `codex/one-command-service`，基准 `d7a7d96`。使用同版启动器在 Windows 空实例从 Git 安装并启动，启动命令退出后健康检查通过，重复启动复用 PID，停止后重启成功，源码检出干净。全量 242 项测试和 4 个子测试通过。[启动契约](../specs/deployment.md#一条命令启动) · [回归测试](../../tests/test_deployment.py) | 启动入口的交付与合并见 [PR #2](https://github.com/ybyn-X/Multi-Topic-Agent-System/pull/2)。验收覆盖服务生命周期，真实模型凭据由部署环境提供。 |
 | 发布与 CI | DEP-01 只读部署 | 已完成 | 实现版 `d7a7d96`。Windows 只读检出拒绝写入探针，独立环境 `pip check` 通过。用本机模型替身调用真实运费工具，任务 `fc82216bfec04611aee2b6fa71942a03` 重启后仍返回「0 元」，包括 Git 元数据在内的 170 个文件内容一致。全量 241 项及 4 个子测试通过，Ubuntu systemd 单元通过静态校验。 | [部署指南](../specs/deployment.md)给出按版本安装与重启验收方法。[部署分支 CI](https://github.com/ybyn-X/Multi-Topic-Agent-System/actions?query=branch%3Acodex%2Fread-only-deployment)按提交展示 Windows、Ubuntu 运行结果及只读安装检查。 |

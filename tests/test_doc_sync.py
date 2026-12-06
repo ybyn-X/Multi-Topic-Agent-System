@@ -72,6 +72,117 @@ class DocumentationSyncChecks(unittest.TestCase):
     def test_current_docs_and_real_cli_examples_pass(self):
         self.assertIn("10 executable examples", sync.check(self.root))
 
+    def test_split_requires_ownership_even_when_the_donor_and_docs_change(self):
+        donor = "workflow_runtime/dispatch.py"
+        child = "workflow_runtime/quota_policy.py"
+        spec = "docs/specs/resource-limits.md"
+        shared = "docs/architecture/task-runtime.md"
+        self.config["schema_version"] = 2
+        resource_rule = {"id": "workflow-resources", "sources": [donor], "documents": [spec]}
+        self.config["rules"].extend([
+            {"id": "workflow-runtime", "sources": ["workflow_runtime/core.py"],
+             "also_review": ["workflow_runtime/*"], "documents": [shared]},
+            resource_rule,
+        ])
+        self.write("workflow_runtime/core.py", "# general runtime\n")
+        self.write(spec, "One work item may wait.\n")
+        self.write(shared, "Admission runs inside the runtime.\n")
+        self.write(donor, "def admit(free):\n    return bool(free)\n")
+        self.write_json(sync.MAP, self.config)
+        self.commit()
+        base = self.git("rev-parse", "HEAD")
+        self.write(child, "def admit(free):\n    return bool(free)\n")
+        self.write(donor, "from .quota_policy import admit\n")
+        self.write(shared, "Admission now delegates to the extracted policy.\n")
+        self.write(spec, "One work item may wait in the extracted policy.\n")
+
+        with self.assertRaisesRegex(sync.knowledge.Invalid, "quota_policy"):
+            sync.check(self.root, base)
+
+        resource_rule["sources"].append(child)
+        self.write_json(sync.MAP, self.config)
+        self.write("docs/architecture/mapping.md", "Registered the extracted admission policy.\n")
+        self.assertIn("PASS", sync.check(self.root, base))
+        self.commit()
+        self.assertIn("PASS", sync.check(self.root, base))
+
+        self.write(child, "def admit(free):\n    return free > 0\n")
+        *_, areas, candidates = sync.impact(self.root)
+        self.assertEqual(set(areas), {"workflow-runtime", "workflow-resources"})
+        self.assertTrue({shared, spec} <= {doc for row in candidates for doc in row["unchanged_documents"]})
+        with self.assertRaisesRegex(sync.knowledge.Invalid, "resource-limits"):
+            sync.check(self.root)
+
+    def test_project_mixed_directories_and_inherited_specialties(self):
+        config = sync.load_map(json.loads((PROJECT / sync.MAP).read_text(encoding="utf-8")))
+        resource_spec = "docs/specs/resource-limits.md"
+        event_spec = "docs/specs/event-query.md"
+        for name, expected in [("dispatch.py", [resource_spec]), ("runtime.py", [resource_spec, event_spec])]:
+            with self.subTest(name=name):
+                owners, rules = sync.source_rules(f"workflow_runtime/{name}", config["rules"])
+                self.assertTrue(owners)
+                docs = {doc for rule in rules for doc in rule["documents"]}
+                self.assertTrue(set(expected) | {"docs/architecture/task-runtime.md"} <= docs)
+        # Probe matching rules without creating files in the developer's checkout.
+        for parent in ("workflow_runtime", "tests/workflows"):
+            for directory, owners, specs in [("", [], []), ("resources/", ["workflow-resources"], [resource_spec]),
+                                             ("events/", ["workflow-events"], [event_spec])]:
+                path = f"{parent}/{directory}new_example_for_coverage.py"
+                with self.subTest(path=path):
+                    actual, rules = sync.source_rules(path, config["rules"])
+                    self.assertEqual(actual, owners)
+                    self.assertIn("workflow-runtime", [rule["id"] for rule in rules])
+                    self.assertTrue(set(specs) <= {doc for rule in rules for doc in rule["documents"]})
+
+    def test_source_cli_checks_the_selected_file_in_isolation(self):
+        new = "scripts/new.py"
+        self.write(new, "# new file without an owner\n")
+        command = [sys.executable, str(PROJECT / "scripts/check_doc_sync.py"), "--root", str(self.root), "--source"]
+        def query(*args):
+            return subprocess.run(command + list(args), capture_output=True, text=True)
+
+        donor = "scripts/check_knowledge.py"
+        result = query(donor, "--expect-doc", "docs/specs/tool.md")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["documents"], ["docs/specs/tool.md"])
+        wrong = query(donor, "--expect-doc", "docs/specs/tool.md", "--expect-doc", "docs/architecture/mapping.md")
+        self.assertEqual(wrong.returncode, 1)
+        self.assertIn("missing expected documentation: docs/architecture/mapping.md", wrong.stderr)
+        self.assertNotEqual(query(new).returncode, 0)
+        self.assertNotEqual(query("scripts/missing.py").returncode, 0)
+
+    def test_removing_one_owner_requires_review_even_if_only_the_map_changed(self):
+        donor = "scripts/check_knowledge.py"
+        self.config["rules"][1]["sources"].append(donor)
+        self.write_json(sync.MAP, self.config)
+        self.commit()
+        self.config["rules"] = self.config["rules"][1:]
+        self.write_json(sync.MAP, self.config)
+        self.write("docs/architecture/mapping.md", "The shared policy still owns the file.\n")
+        *_, areas, _ = sync.impact(self.root)
+        self.assertEqual(areas["tool"]["sources"], {donor, sync.MAP})
+        self.assertNotIn(donor, areas["policy"]["sources"])
+        with self.assertRaisesRegex(sync.knowledge.Invalid, "tool: unchanged documentation"):
+            sync.check(self.root)
+
+    def test_rename_requires_retiring_stale_literal_and_reviewing_old_docs(self):
+        old_path, new_path = "scripts/original.py", "scripts/renamed.py"
+        self.config["schema_version"] = 2
+        rule = self.config["rules"][0]
+        rule["sources"].append(old_path)
+        self.write(old_path, "old_name = 1\n")
+        self.write_json(sync.MAP, self.config)
+        self.commit()
+        (self.root / old_path).rename(self.root / new_path)
+        rule["sources"].append(new_path)
+        self.write_json(sync.MAP, self.config)
+        with self.assertRaisesRegex(sync.knowledge.Invalid, "missing registered source: scripts/original.py"):
+            sync.impact(self.root)
+        rule["sources"].remove(old_path)
+        self.write_json(sync.MAP, self.config)
+        *_, areas, _ = sync.impact(self.root)
+        self.assertTrue({old_path, new_path} <= areas["tool"]["sources"])
+
     def test_refreshing_snapshot_cannot_waive_unchanged_docs(self):
         self.change_tool()
         sync.knowledge.record(self.root, "Blindly refreshed the global snapshot for regression test.")

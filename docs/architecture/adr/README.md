@@ -10,6 +10,7 @@
 | [ADR-0004](0004-workflow-migration.md) | 迁入工作流 V1 并将知识文档集中到 docs |
 | [ADR-0005](0005-read-only-deployment.md) | 从只读 Git 版本安装程序，部署环境独立保存配置与数据 |
 | [ADR-0006](0006-explicit-layer-dependencies.md) | 显式登记生产包归属和允许的跨层直接导入 |
+| [ADR-0007](0007-documentation-ownership.md) | 职责拆分时验证接收文件独立触发对应规范 |
 
 新增时复制 [ADR 模板](template.md)，使用下一个四位编号，并更新本索引。
 

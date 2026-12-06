@@ -1,16 +1,16 @@
 {
   "schema_version": 1,
   "review": {
-    "at_utc": "2026-12-06T09:43:23+00:00",
-    "note": "ENG-03 integration with main 13b4bdc: reviewed parallel release and launcher changes, preserved DEP-02 and ENG-03. Gate rejected deploy/start.py:85 until the maintainer allowed installer -> service; service -> installer and runtime -> service still fail. Windows full suite 250 passed, 4 subtests, 0 skipped. Real CI JUnit verification passed.",
-    "git_head_at_review": "bc99f846fedcdace1e83919e2f1a1f655ad16e83"
+    "at_utc": "2026-12-06T13:46:55+00:00",
+    "note": "复核 ENG-04 职责归属、单文件文档查询、历史映射兼容与 ADR-0007。临时 Git 拆分验证遗漏归属及不匹配规范报错，登记后独改单文件命中资源规范。Windows 完整 pytest 255 项与 10 个子测试通过，JUnit 核实架构扫描和离线端到端实际执行。",
+    "git_head_at_review": "9ab7eb87ded1ed2944a75d3f0f2c99113841a313"
   },
   "files": {
     ".gitattributes": "d60f352d0db1404c70afb4bb8b2ca3fd1c610572aa40720e8a0b7baa7885418c",
     ".github/workflows/knowledge-check.yml": "0e8bcb180d5a09b831644b12d29c2be541816c4784251d9d337b79554f5265b6",
     ".github/workflows/test.yml": "d25ffc412990e28f13c62ed7811f5457744b5f881e3945415d349a12ed042bd9",
     ".gitignore": "c82d3a6b9dacf35970453f770253fbce0f04e81a80b50f3eadf5d51c84873c0e",
-    "AGENTS.md": "a9f77144055ee3d958404c8d2cf56e06c8b5864041f42e5afa3302f6e9f7e75c",
+    "AGENTS.md": "2e89e09e146d25c3f857989a1f3f85c653a1ef033c929bdf949c7b6105ac21b5",
     "README.md": "efc09489ee1e6af391f02e2fea6f944b0345a2581264a078c9ab61cbb3f2a2c0",
     "agent_factory/__init__.py": "f3efccb906f2a12487d8b7aa8cb909f0084034e3971e5a307194dc5a1a6419ee",
     "agent_factory/_loading.py": "e5de73f291d740b98c4ec44ba7254937f2111c2c4a2be1855ef0599b58b54ae0",
@@ -41,11 +41,12 @@
     "docs/architecture/adr/0004-workflow-migration.md": "d2a58d9cb8e78de545ca5458960d407ef63e505d19065763fdc82f5abbb52e53",
     "docs/architecture/adr/0005-read-only-deployment.md": "07e02c09d71b9be952a40f00805477f2cedf29728b5c70021c4c406d843de34a",
     "docs/architecture/adr/0006-explicit-layer-dependencies.md": "19ef577e2b626cf02137816ba4fa7e88fc6246148f51f8bb6fd57548a63cd7cc",
-    "docs/architecture/adr/README.md": "e1a1e5280283f3b64c67f93a493b4c3b99a10e996c2ac2ee7799834fb5f37fd9",
+    "docs/architecture/adr/0007-documentation-ownership.md": "8fd2cc0111147f44b04f891883045f97ee0de30c9df7c5b78ab5915c8865492e",
+    "docs/architecture/adr/README.md": "8f9d8d34b02d660053195750841cf16271abad1f435148a94eb893c03cc70d47",
     "docs/architecture/adr/template.md": "51a0ec85a406386cd0bf70977492273601838adba82e98feb4469b866e056825",
-    "docs/architecture/documentation-map.json": "5c466e4838c0a14d409168949ae44a4bed81fe0d00cbec5720ad199f7cf2d97e",
+    "docs/architecture/documentation-map.json": "23e429c6da1c0bf6a756d110a1a719078401d41344a0ce58b84aa23fa6c452f0",
     "docs/architecture/documentation-reviews.json": "0603210bd7c5fc38fb772183d2d0a3ff41e11d66031dbc9e70f59b5727ea2679",
-    "docs/architecture/documentation-sync.md": "f025271fc6181ff27c3afb0a47778d343ff797a9de375066c7fe5b31dbb0e907",
+    "docs/architecture/documentation-sync.md": "ab23a9cd71f39e2d67334c85d6c898daf2a7c06a89ab661ed5f4e809ee409163",
     "docs/architecture/import-layers.toml": "fe45814bee206656565e24cafb137c33c92039b3ba61078984fedb4483b9739c",
     "docs/architecture/knowledge-lifecycle.md": "0ee0e6eecb9b15732c4398faedf29f768c94b47479f6487d4e8e3758c342d31d",
     "docs/architecture/repository-workflow.md": "0246617cd3cf5b7c1f7c063c9ef88169ee3deb1ca0c412d35818146a104a0c90",
@@ -69,7 +70,7 @@
     "docs/plans/archive/migration-v1.json": "b82f50e4c85b4b309f37700f0893c81593dc6eded475d03366c2be4253597720",
     "docs/plans/archive/migration-v1.md": "51e78530c46aa0c7dde0bfcb3fc0cec46e1b9e47e30d4fed4bf062e0e9d2adad",
     "docs/plans/archive/migration-validation.json": "f0c93634fbc0eaf42b6169b1ca42023d90fffb9bd8e34330ebb707201c3c039c",
-    "docs/plans/current.md": "2216c93a19795e12dccea867561666f30ae6417e297ee763b4caa3389a1ba73a",
+    "docs/plans/current.md": "45cbd813588a8a95240857cedb8fc2d3d8342a1ab166ff7b926d2bc787b8838b",
     "docs/specs/README.md": "4f666fe0b453a6de105d4d4828589175efc64d0f96aec46a16560e0581baee4d",
     "docs/specs/agent-contract.md": "eeca57d2624e370ea5d4294b52f1ceca9756bca9e3149d257f0a128e56dc5bcb",
     "docs/specs/agent-workflow-usage.md": "7c0ed163e8c30bdccb7bc557f0e7f3def4ed8b90ac6e732b574e6d230095b0a5",
@@ -95,7 +96,7 @@
     "middleware/observability.py": "3eb431c3513f9bc6ba2248148573b4ec8505282acf8c446dbeebb0c62f24de8d",
     "middleware/tool_errors.py": "c27585e814c951912ecbb9f3403131d2c28ad7dca264f29a55adfcda0ba3e38c",
     "pyproject.toml": "5679db3c3bd27ecbdfd84be899110c1179c17f484605d092d89b9d297fd6bf58",
-    "scripts/check_doc_sync.py": "2dec5dc77fe295894da8deea5a316656b4e264a04400ce395afa57bbeb17b61d",
+    "scripts/check_doc_sync.py": "81100584868fa30e90ef61eb60b094161b9ee78e3188166aee106c20b289047a",
     "scripts/check_knowledge.py": "be2706341fb880f2f185fa35a70a90fd1c1dbc9e6463d2bc008816806bbc69bc",
     "skills/__init__.py": "b45ee58a913b012b8e8cb2dd81fc404b979dd65469a169c53e0acd7a2a3e8901",
     "skills/shipping/SKILL.md": "f730341eae6395f37e80b3a3c975543474d463bee64eb56dc805de8ca98e50c7",
@@ -110,7 +111,7 @@
     "tests/test_component_loading.py": "2681a4ba26c46730e902f1c528d19eb09f4b6d34ed2b4e7e96ec58fe2a9ff237",
     "tests/test_deferred_middleware.py": "5ca87d05e601c26471e8e4038604f5cc4885d459fd395709756f421b75840121",
     "tests/test_deployment.py": "e5f3ce658a97c221459f8e7cf2e7f5a6e79bb901dfc5009cec94c768379cc993",
-    "tests/test_doc_sync.py": "f3a41ec279ae9beac65833f544bd82d94df68d1fcd273d2e55b88dd5f6ae1d5b",
+    "tests/test_doc_sync.py": "becfbd596a201c86d5607daa8a045e61470b12f2524afb863ad8093b0cb86b54",
     "tests/test_extended_architecture.py": "ba4df2e3008867ad592b2d50944109cdebe82097a712d246a01706358969c311",
     "tests/test_extensibility_and_observability.py": "3b1d2deb4a307df1747cdd4c958755414027d99bd5b82096344b3cb3758d1ac5",
     "tests/test_factory_composition.py": "0eee3f77d1b32aef02f0fd8094a50266a02a87fbaf36a62e70883e6eeb607d6e",
@@ -250,6 +251,21 @@
       ],
       "path": "docs/architecture/adr/0006-explicit-layer-dependencies.md",
       "body_sha256": "e11090e17a9ef500f63511961f02a3f28e6dbe30f6039e810e228ef5446b9403"
+    },
+    "ADR-0007": {
+      "id": "ADR-0007",
+      "date": "2026-12-06",
+      "status": "Accepted",
+      "implementation": "implemented",
+      "supersedes": [],
+      "superseded_by": null,
+      "evidence": [
+        "docs/architecture/documentation-map.json",
+        "scripts/check_doc_sync.py",
+        "tests/test_doc_sync.py"
+      ],
+      "path": "docs/architecture/adr/0007-documentation-ownership.md",
+      "body_sha256": "b4a43c3ea029d41c48c337f276e97b76e1910e2eec218f582eb487e92fb07f2f"
     }
   }
 }
