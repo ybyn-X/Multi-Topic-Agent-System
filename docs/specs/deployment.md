@@ -35,7 +35,7 @@ POSIX 系统使用 `python3.12 -B deploy/install.py --revision "$(git rev-parse 
 
 ## DEPLOY-002 配置并启动
 
-样例中的 `agent` 选择服务端 Agent，默认使用安装包内的配置。使用自定义 Agent 时，将其 `agents/<名称>/config.toml`、`SOUL.md`、引用的技能文件和受信组件准备好，再把 `config_dir` 指向包含 `agents/` 的目录。相对路径从服务 TOML 所在目录解析。只有部署者能修改配置；例如启用带 shell 工具的 Agent 会赋予任务执行服务账号命令的能力。
+服务启动时通过 `AgentFactory.list_agents()` 发现配置目录中所有含 `config.toml` 的 Agent 子目录，逐一验证组件组装并注册同名的单节点主题。`default_agent` 选择默认 Agent；省略时沿用旧配置的 `agent`。默认 Agent 必须存在。省略 `config_dir` 时使用安装包内的配置。使用自定义 Agent 时，将其 `agents/<名称>/config.toml`、`SOUL.md`、引用的技能文件和受信组件准备好，再把 `config_dir` 指向包含 `agents/` 的目录。相对路径从服务 TOML 所在目录解析。只有部署者能修改配置；例如启用带 shell 工具的 Agent 会赋予任务执行服务账号命令的能力。
 
 | 位置 | 内容与写入者 |
 | --- | --- |
@@ -54,7 +54,41 @@ Set-Location $instance
 & $servicePython -Im task_service --config (Join-Path $instance 'service.toml')
 ```
 
-启动时检查 Agent 是否能组装、是否取得写宿主锁。访问 `GET /health` 返回 `{"status":"ready"}` 表示本机服务已就绪。首个实际任务用于验证远端模型凭据、访问权限和可用性。
+启动时检查所有已发现的 Agent 是否能组装、是否取得写宿主锁；任一配置失败则不开放服务。访问 `GET /health` 返回 `{"status":"ready"}` 表示本机服务已就绪。组装检查不会调用远端模型，首个实际任务用于验证远端模型凭据、访问权限和可用性。
+
+## DEPLOY-004 Agent 查询与热重载
+
+以下接口与任务接口使用相同的 Bearer 鉴权，无有效令牌返回 401。
+
+| 接口 | 响应与行为 |
+| --- | --- |
+| `GET /agents` | 返回 `agents` 能力摘要数组和 `revision`。摘要来自已生效快照的 `AgentFactory.describe()`，包含 name、model_ref、tools、deferred_tools、middleware、skills；不返回任意 metadata、模型参数、提示词内容或凭据 |
+| `GET /topics` | 返回 `topics` 名称数组、`default_topic` 及 `revision` |
+| `POST /admin/reload` | 无需正文；重读 service.toml 并扫描启动时的 config_dir。成功返回 `reloaded: true`、Agent 名称数组 `agents`、UTC 时间 `reload_at`、`revision` 和需重启的字段名数组 `restart_required` |
+
+`revision` 是当前进程内从 1 开始的递增版本号，每次成功重载加一；失败保持不变，进程重启后重新计数。校验所有 Agent 的配置、提示词、技能、组件组装及主题图之后，才一次切换主题、默认 Agent 和查询摘要。解析、组件或配置校验失败返回 HTTP 400、`reloaded: false`、`error: RELOAD_REJECTED`、固定的安全摘要及旧版本号，不返回底层异常文本。配置在采集或校验过程中继续变化也会拒绝本次重载；应完成文件编辑后再调用。
+
+| 配置边界 | 生效方式 |
+| --- | --- |
+| Agent config.toml、SOUL.md、引用的 SKILL.md、defaults.toml；新增或移除 Agent 目录 | 成功重载后供新任务使用；删除默认 Agent 时须同时指定仍存在的默认 Agent，否则拒绝重载 |
+| service.toml 的 default_agent、agent | 成功重载后更换默认主题，default_agent 优先 |
+| port、state_dir、config_dir、io_active_limit、io_queue_limit | 仅启动时生效；合法修改会在成功重载响应的 restart_required 中列出，当前监听、路径、限额保持原值，config_dir 仍扫描启动时的目录 |
+| 写宿主锁与 SQLite 路径 | 由启动时的 state_dir 派生，不在重载中迁移或重开 |
+| 路由规则 | 预留给 SRV-02，当前不接受规则配置或 HTTP 显式选路字段 |
+
+边界登记位于 [reload_boundary.py](../../task_service/reload_boundary.py)，测试要求每个服务设置字段都有归属。接口不会修改 service.toml。出现 startup-only 字段变更时，重启服务才会应用这些值；非法值仍会使整次重载失败。
+
+服务把配置及所引用的提示词、技能复制到进程私有临时目录，查询和执行都使用已校验快照。原文件损坏或移除后，旧快照仍能接受和执行任务。在途任务保留受理时的版本，组件依旧按节点独立组装。为保证尚未执行的节点可读取原文件，成功版本的副本保留至宿主排空退出后清理；频繁重载会增加进程存活期间的临时磁盘用量，强制终止可能留下临时目录。副本可能含部署凭据，应使用服务账号的私有临时目录。只复制配置和引用文件，不复制配置父目录中的其他内容。
+
+添加一个 Agent 并将其设为默认后，可验证无需重启即可执行。沿用下文定义的 `$base` 和 `$headers`：
+
+```powershell
+Invoke-RestMethod "$base/agents" -Headers $headers
+Invoke-RestMethod "$base/admin/reload" -Method Post -Headers $headers
+Invoke-RestMethod "$base/topics" -Headers $headers
+```
+
+当前 `POST /tasks` 仍只接受 `text`，使用生效的默认主题。Python 宿主可通过 `runtime.submit(topic, ...)` 提交任意已注册主题。[部署回归测试](../../tests/test_deployment.py)覆盖发现、新增和移除 Agent、在途版本隔离、坏配置保留旧版本、启动字段提示及错误响应不泄露配置内容。
 
 ## DEPLOY-003 提交、查询和重启验收
 

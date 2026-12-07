@@ -98,6 +98,7 @@
         "workflow_runtime/host.py",
         "workflow_runtime/lifecycle.py",
         "workflow_runtime/ownership.py",
+        "tests/test_deployment.py",
         "tests/workflows/conftest.py",
         "tests/workflows/test_02_recover_without_resume.py",
         "tests/workflows/test_03_isolate_concurrent_sessions.py",

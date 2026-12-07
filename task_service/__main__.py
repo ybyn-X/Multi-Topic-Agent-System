@@ -1,19 +1,20 @@
-"""Serve one configured Agent through the workflow runtime on loopback."""
+"""Serve registered Agents through the workflow runtime on loopback."""
 import argparse
+from contextlib import ExitStack
 from dataclasses import asdict
 import hmac
 import os
 from pathlib import Path
 import tempfile
-import tomllib
 
 from aiohttp import web
 
-from agent_factory import AgentFactory
 from workflow_runtime import (
     InputBinding, NodeSpec, RuntimeLimits, RuntimePolicies, WorkflowDefinition,
     WorkflowError, WorkflowRuntime, open_runtime,
 )
+from .registry import prepare_snapshot
+from .reload_boundary import read_settings, restart_required
 
 
 RUNTIME = web.AppKey("runtime", WorkflowRuntime)
@@ -31,41 +32,30 @@ def agent_topic(name):
 
 def application(settings_path):
     settings_path = settings_path.resolve(strict=True)
-    with settings_path.open("rb") as stream:
-        settings = tomllib.load(stream)
-    unknown = settings.keys() - {"agent", "state_dir", "config_dir", "port", "io_active_limit", "io_queue_limit"}
-    if unknown:
-        raise ValueError(f"Unknown deployment settings: {sorted(unknown)}")
-
-    def directory(key):
-        value = settings.get(key)
-        if not isinstance(value, str) or not value.strip():
-            raise ValueError(f"{key} must be a non-empty path")
-        return (settings_path.parent / value).resolve()
-
-    name = settings["agent"]
-    port = settings.get("port", 8765)
-    if type(port) is not int or not 1 <= port <= 65535:
-        raise ValueError("port must be between 1 and 65535")
-    state_dir = directory("state_dir")
-    config_dir = directory("config_dir") if "config_dir" in settings else None
+    settings = read_settings(settings_path)
+    state_dir = settings.state_dir
     token = os.environ.get("TASK_API_TOKEN", "")
     if not token or not token.isascii() or not token.isprintable() or any(c.isspace() for c in token):
         raise ValueError("Set TASK_API_TOKEN to a non-empty printable ASCII token without spaces")
     authorization = f"Bearer {token}".encode()
-    limits = RuntimeLimits(settings.get("io_active_limit", 4), settings.get("io_queue_limit", 8))
-    policies = RuntimePolicies(config_dir=config_dir, sensitive_values=tuple(
+    limits = RuntimeLimits(settings.io_active_limit, settings.io_queue_limit)
+    policies = RuntimePolicies(sensitive_values=tuple(
         value for value in (token, os.environ.get("OPENAI_API_KEY")) if value
     ))
-    # Detect missing model credentials, components or skills before accepting requests.
-    AgentFactory(config_dir=config_dir).create(name)
     workspace_dir = state_dir / "workspaces"
+    snapshot = None
+    lifetime = ExitStack()
 
     async def host(app):
-        async with open_runtime([agent_topic(name)], state_dir / "data", limits, policies) as runtime:
-            workspace_dir.mkdir(parents=True, exist_ok=True)
-            app[RUNTIME] = runtime
-            yield
+        nonlocal snapshot
+        # Retain old files until runtime.close drains every accepted task.
+        with lifetime:
+            snapshot = prepare_snapshot(settings.config_dir, settings.selected_agent, 1, lifetime)
+            async with open_runtime([], state_dir / "data", limits, policies) as runtime:
+                runtime.sync_topics([agent_topic(name) for name in snapshot.names], config_dir=snapshot.config_dir)
+                workspace_dir.mkdir(parents=True, exist_ok=True)
+                app[RUNTIME] = runtime
+                yield
 
     @web.middleware
     async def authenticate(request, handler):
@@ -94,7 +84,7 @@ def application(settings_path):
             return web.json_response({"error": "EXPECTED_TEXT"}, status=400)
         workspace = Path(tempfile.mkdtemp(dir=workspace_dir))
         try:
-            handle = await request.app[RUNTIME].submit(name, body, workspace_root=workspace)
+            handle = await request.app[RUNTIME].submit(snapshot.default_agent, body, workspace_root=workspace)
         except WorkflowError:
             workspace.rmdir()  # Failed admission has not launched any tools.
             raise
@@ -105,10 +95,41 @@ def application(settings_path):
         record = await request.app[RUNTIME].get(request.match_info["id"])
         return web.json_response(asdict(record))
 
+    async def get_agents(request):
+        return web.json_response({"agents": snapshot.agents, "revision": snapshot.revision})
+
+    async def get_topics(request):
+        return web.json_response({"topics": snapshot.names, "default_topic": snapshot.default_agent,
+                                  "revision": snapshot.revision})
+
+    async def reload_agents(request):
+        nonlocal snapshot
+        # No await between preparing, validating and publishing the pair. Requests
+        # on this app's loop see either complete version; failures publish nothing.
+        with ExitStack() as candidate_lifetime:
+            try:
+                candidate_settings = read_settings(settings_path)
+                candidate = prepare_snapshot(settings.config_dir, candidate_settings.selected_agent,
+                                             snapshot.revision + 1, candidate_lifetime)
+                request.app[RUNTIME].sync_topics([agent_topic(name) for name in candidate.names],
+                                                 config_dir=candidate.config_dir)
+            except Exception:
+                # Parser and plugin exceptions may contain credentials or file contents.
+                return web.json_response({"reloaded": False, "error": "RELOAD_REJECTED",
+                                          "detail": "Invalid service or Agent configuration; previous revision retained.",
+                                          "revision": snapshot.revision}, status=400)
+            lifetime.enter_context(candidate_lifetime.pop_all())
+            snapshot = candidate
+        return web.json_response({"reloaded": True, "agents": snapshot.names, "reload_at": snapshot.reload_at,
+                                  "revision": snapshot.revision,
+                                  "restart_required": restart_required(settings, candidate_settings)})
+
     app = web.Application(middlewares=[authenticate], client_max_size=64 * 1024)
     app.cleanup_ctx.append(host)
-    app.add_routes([web.get("/health", health), web.post("/tasks", submit), web.get("/tasks/{id}", get_task)])
-    return app, port
+    app.add_routes([web.get("/health", health), web.post("/tasks", submit), web.get("/tasks/{id}", get_task),
+                    web.get("/agents", get_agents), web.get("/topics", get_topics),
+                    web.post("/admin/reload", reload_agents)])
+    return app, settings.port
 
 
 def main():

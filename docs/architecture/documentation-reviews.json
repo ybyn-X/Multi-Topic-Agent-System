@@ -1,4 +1,27 @@
 {
   "schema_version": 1,
-  "reviews": []
+  "reviews": [
+    {
+      "rule": "workflow-events",
+      "base": "dc66ba1e2d7cb93d281752db8454923368e13e4d",
+      "sources": {
+        "workflow_runtime/runtime.py": "cc8051d5a7b0469942048bbde7a70be08f84729fdaa7f4e3c8b4e8b18ef8b721"
+      },
+      "documents": {
+        "docs/specs/event-query.md": "6072a9d93c436103ea137b64f075695a589957f3a910874dd7ff884bf4df9644"
+      },
+      "reason": "SRV-01: 核对 runtime.py 的注册锁、主题快照和 config_dir 绑定；执行与 Journal 事件写入路径、EventRecord 字段、两视图分页及脱敏策略均保持原实现，未新增重载事件或存储字段。event-query.md 的 EVENT-001..004 仍准确。"
+    },
+    {
+      "rule": "workflow-resources",
+      "base": "dc66ba1e2d7cb93d281752db8454923368e13e4d",
+      "sources": {
+        "workflow_runtime/runtime.py": "cc8051d5a7b0469942048bbde7a70be08f84729fdaa7f4e3c8b4e8b18ef8b721"
+      },
+      "documents": {
+        "docs/specs/resource-limits.md": "aec0f1b725b2e6c7b1fd0812ec48b97277285109f6148baa29899754bb992192"
+      },
+      "reason": "SRV-01: 核对 sync_topics 仅更换主题及配置读取位置，IODispatch/CPUDispatch 始终由启动 limits 构造，重载不重建调度器或改变准入、排队、计时和排空行为。resource-limits.md 的 RESOURCE-001..004 仍准确；启动字段提示由部署规范维护。"
+    }
+  ]
 }
