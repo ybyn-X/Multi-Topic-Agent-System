@@ -1,16 +1,50 @@
 name: Runtime contract tests
 on:
   push:
-    paths-ignore:
-      - 'docs/plans/**'
-      - 'docs/architecture/knowledge-baseline.json'
   pull_request:
-    paths-ignore:
-      - 'docs/plans/**'
-      - 'docs/architecture/knowledge-baseline.json'
   workflow_dispatch:
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      run_tests: ${{ steps.filter.outputs.run_tests }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: filter
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          python3 - <<'PY'
+          import os, subprocess
+
+          event = os.environ["EVENT_NAME"]
+          if event == "workflow_dispatch":
+              run_tests = True
+          else:
+              base = os.environ["PR_BASE_SHA"] if event == "pull_request" else os.environ["PUSH_BEFORE_SHA"]
+              if not base or set(base) == {"0"}:
+                  probe = subprocess.run(["git", "rev-parse", "--verify", "HEAD~1"], capture_output=True, text=True)
+                  base = probe.stdout.strip() if probe.returncode == 0 else ""
+              if not base:
+                  run_tests = True
+              else:
+                  diff = subprocess.run(["git", "diff", "--name-only", f"{base}..HEAD"], check=True, capture_output=True, text=True)
+                  files = [line.strip() for line in diff.stdout.splitlines() if line.strip()]
+                  ignored = lambda p: p.startswith("docs/plans/") or p == "docs/architecture/knowledge-baseline.json"
+                  run_tests = any(not ignored(path) for path in files) if files else False
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+              fh.write(f"run_tests={'true' if run_tests else 'false'}\n")
+          print(f"run_tests={'true' if run_tests else 'false'}")
+          PY
+
   contracts:
+    needs: changes
     strategy:
       fail-fast: false
       matrix:
@@ -20,13 +54,21 @@ jobs:
       LANGCHAIN_TRACING_V2: 'false'
       LANGSMITH_TRACING: 'false'
     steps:
+      - name: Skip runtime contract tests for plan-only changes
+        if: needs.changes.outputs.run_tests != 'true'
+        run: echo "Plan-only change detected; skipping runtime contract tests."
       - uses: actions/checkout@v4
+        if: needs.changes.outputs.run_tests == 'true'
       - uses: actions/setup-python@v5
+        if: needs.changes.outputs.run_tests == 'true'
         with:
           python-version: '3.12'
-      - run: python -m pip install -c constraints.txt '.[production]' 'pytest>=8,<10'
-      - run: python -m pytest -q --junitxml=contracts.xml
+      - if: needs.changes.outputs.run_tests == 'true'
+        run: python -m pip install -c constraints.txt '.[production]' 'pytest>=8,<10'
+      - if: needs.changes.outputs.run_tests == 'true'
+        run: python -m pytest -q --junitxml=contracts.xml
       - name: Require the architecture scan and offline release check to run on this OS
+        if: needs.changes.outputs.run_tests == 'true'
         run: >-
           python -c "from xml.etree import ElementTree as ET;
           all_cases = list(ET.parse('contracts.xml').iter('testcase'));
@@ -34,9 +76,10 @@ jobs:
           assert len(scan) == 1 and scan[0].find('skipped') is None, 'missing or skipped production architecture scan';
           cases = [c for c in all_cases if 'test_11_verify_workflows_end_to_end' in c.get('classname', '')];
           assert cases and all(c.find('skipped') is None for c in cases), 'missing or skipped offline release check'"
-      - run: python -m pytest -q
+      - if: needs.changes.outputs.run_tests == 'true'
+        run: python -m pytest -q
       - name: Install the revision from a read-only checkout and verify restart
-        if: runner.os == 'Linux'
+        if: needs.changes.outputs.run_tests == 'true' && runner.os == 'Linux'
         shell: bash
         run: |
           set -euo pipefail

@@ -17,9 +17,7 @@
 
 ## 待验证
 
-| 职责 | 编号与目标 | 前置依赖 | 分支 / 基准 | 方案与验证证据 | 下一步 |
-| --- | --- | --- | --- | --- | --- |
-| 开发流程 | ENG-06 看板化 current.md 与计划文档 CI 快车道 | 无 | `task/ENG-06`（基准 `c4c4088`） | 看板化瘦身 + [2026-12 归档](archive/completed-2026-12.md) + `.github/workflows/test.yml` 纯计划文档 `paths-ignore` 快车道；文档同步与知识检查通过 | 推送建 PR，经复核合并入 `main` 后归档本行 |
+（当前无）
 
 ## 待安排 / 阻塞
 
@@ -29,4 +27,3 @@
 | 运行工作流、发布与 CI | OBS-02 故障分层归因规范化 + 服务级全局摘要 SSE | `SRV-04` | `task/OBS-02` | [阶段二方案](proposals/stage2-flow-observability.md#obs-02故障分层归因规范化--服务级全局摘要-sse)（5 层故障归因 + `NODE_FAILED(stage=agent)` 安全 reason 细化 + `GET /stream`） | `SRV-04` 合入 `main` 后与 `OBS-01` 衔接推进 |
 | 前端观测面、发布与 CI | UI-02 全量观测契约接入与 `aiohttp` 静态托管集成 | `UI-01`、`OBS-01`、`OBS-02` | `task/UI-02` | [阶段二方案](proposals/stage2-flow-observability.md#ui-02全量观测契约接入与-aiohttp-静态托管集成)（接入静态图、全局流与取消控制，目标机只读部署无需 Node.js） | 前置三项合入 `main` 后移入「待开始」 |
 | 发布与 CI、运行工作流 | OBS-03 服务层多节点工作流注册入口（可选扩展） | `SRV-01` 已合入；待确认多节点声明方式（Python 模块 vs 声明式 TOML） | `task/OBS-03` | [阶段二方案](proposals/stage2-flow-observability.md#obs-03可选独立扩展服务层多节点工作流注册入口)（使运行服务原生加载与热重载多节点 DAG） | 开发者确认声明方式后补齐契约并移入「待开始」 |
-| 发布与 CI | 启用 `main` 分支保护与必需检查（REL-02 后续） | 待开发者在 GitHub 仓库设置安排 | — | 依据见[ADR-0002](../architecture/adr/0002-github-knowledge-check.md)；若启用 `Runtime contract tests` 为必需检查，需同步将 `test.yml` 的 `paths-ignore` 改为始终回报成功的路径判断 job | 开发者决定启用时一并调整 `test.yml` 与 GitHub 分支规则 |
