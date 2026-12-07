@@ -9,7 +9,7 @@ from uuid import uuid4
 
 from langgraph.errors import GraphRecursionError
 
-from .agent_binding import invoke_agent, load_node_definitions, needs_workspace
+from .agent_binding import AgentExecutionFailure, invoke_agent, load_node_definitions, needs_workspace
 from .bindings import BindingError, declared_output
 from .compiler import GraphContext, compile_workflow
 from .contracts import StoreUnavailable, TaskHandle, TaskRecord, WorkflowError
@@ -215,6 +215,8 @@ class WorkflowRuntime(WorkflowReader):
                 if isinstance(exc, BindingError):
                     raise NodeFailure(node, 'BINDING_ERROR', input_name=exc.binding.name,
                                       source_node=exc.binding.source_node, field=exc.binding.field) from exc
+                if isinstance(exc, AgentExecutionFailure):
+                    raise NodeFailure(node, stage='agent', reason=exc.reason) from exc
                 # Plugin exception messages, arguments and even class names can contain inputs.
                 reason = next((kind.__name__ for kind in (TimeoutError, OSError, ValueError, TypeError,
                                                           LookupError, RuntimeError) if isinstance(exc, kind)),

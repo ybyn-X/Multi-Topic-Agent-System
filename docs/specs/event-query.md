@@ -15,7 +15,7 @@
 
 分页参数无效时抛出 WorkflowError，code 为 INVALID_PAGE。返回 EventPage：events 是事件元组，next_after_seq 是最后一个返回事件的 seq；空页保留输入游标。结果只含本任务、所选视图中 seq 严格大于游标的事件，并按 seq 递增。序号属于任务，不按视图重新编号，视图中的序号可以不连续。
 
-HTTP 服务通过 `GET /tasks/{id}/events` 原样返回 EventPage，并通过 SSE 按同一任务序号增量发送完整事件。流先发送任务快照；观察到已提交执行终态后再读取并排空尾页，最后发送 terminal 并关闭。model 视图缺少生命周期事件时同样以持久状态判断终止，不据事件种类推测终态。协议、恢复请求头和错误处理见[部署规范](deployment.md#deploy-006-任务观测与-sse)。
+HTTP 服务通过 `GET /tasks/{id}/events` 原样返回 EventPage，并通过 `GET /tasks/{id}/stream` 按同一任务序号增量发送完整事件。流先发送任务快照；观察到已提交执行终态后再读取并排空尾页，最后发送 terminal 并关闭。model 视图缺少生命周期事件时同样以持久状态判断终止，不据事件种类推测终态。服务级全局摘要流 `GET /stream` 通过只读 `task_activities` 推送轻量任务状态与归因摘要，不推送完整 EventRecord 正文。协议、恢复请求头和错误处理见[部署规范](deployment.md#deploy-006-任务观测与-sse)。
 
 ## EVENT-002 返回字段与关联
 

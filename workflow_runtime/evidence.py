@@ -128,6 +128,27 @@ class ModelEvidenceBoundary(AgentMiddleware):
         self.admission: ContextVar[GenerationAdmission | None] = ContextVar('generation_admission', default=None)
         self._observed: dict[int, ObservedModel] = {}
         self._lock = Lock()
+        self._failures: dict[int, str] = {}
+        self._failure_refs: list[BaseException] = []
+
+    def record_failure(self, exc: BaseException, reason: str) -> None:
+        with self._lock:
+            key = id(exc)
+            if key not in self._failures:
+                self._failures[key] = reason
+                self._failure_refs.append(exc)
+
+    def failure_reason(self, exc: BaseException) -> str | None:
+        seen: set[int] = set()
+        current: BaseException | None = exc
+        with self._lock:
+            while current is not None and id(current) not in seen:
+                seen.add(id(current))
+                reason = self._failures.get(id(current))
+                if reason is not None:
+                    return reason
+                current = current.__cause__ if current.__cause__ is not None else current.__context__
+        return None
 
     @contextmanager
     def observe(self, model: BaseChatModel) -> Iterator[None]:
@@ -153,7 +174,18 @@ class ModelEvidenceBoundary(AgentMiddleware):
 
     async def awrap_model_call(self, request, handler):
         with self.observe(request.model):
+            try:
+                return await handler(request)
+            except Exception as exc:
+                self.record_failure(exc, 'model_error')
+                raise
+
+    async def awrap_tool_call(self, request, handler):
+        try:
             return await handler(request)
+        except Exception as exc:
+            self.record_failure(exc, 'tool_error')
+            raise
 
 
 @dataclass

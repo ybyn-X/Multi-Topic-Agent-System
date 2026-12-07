@@ -2,13 +2,25 @@
 from typing import Any
 
 from langchain_core.messages import BaseMessage
+from langgraph.errors import GraphRecursionError
 
 from agent_factory import AgentDefinition, AgentFactory
 from agent_factory.configuration import load_definition
 from agent_factory.factory import DEFAULT_CONFIG_DIR
 
+from .contracts import StoreUnavailable
 from .definition import RuntimePolicies, WorkflowDefinition
+from .dispatch import DispatchFailure
 from .model_hooks import model_hooks
+from .protection import ProtectionFailure
+
+
+class AgentExecutionFailure(Exception):
+    """Sanitized failure origin within a node's agent stage."""
+
+    def __init__(self, reason: str):
+        self.reason = reason
+        super().__init__(reason)
 
 
 def load_node_definitions(workflow: WorkflowDefinition, policies: RuntimePolicies) -> dict[str, AgentDefinition]:
@@ -40,6 +52,17 @@ async def invoke_agent(definition: AgentDefinition, inputs, context, journal, po
     builder, config = model_hooks(context, journal, workspace, policies.sensitive_values, io, cpu, guard)
     if policies.recursion_limit is not None:
         config['recursion_limit'] = policies.recursion_limit
-    model = policies.model_factory(definition.name) if policies.model_factory else None
-    agent = AgentFactory(builder=builder).create_from_definition(definition, model_name=model)
-    return await agent.ainvoke(_node_local_messages(inputs), config=config)
+    try:
+        model = policies.model_factory(definition.name) if policies.model_factory else None
+        agent = AgentFactory(builder=builder).create_from_definition(definition, model_name=model)
+    except (StoreUnavailable, GraphRecursionError, ProtectionFailure, DispatchFailure):
+        raise
+    except Exception as exc:
+        raise AgentExecutionFailure('assembly_error') from exc
+    try:
+        return await agent.ainvoke(_node_local_messages(inputs), config=config)
+    except (StoreUnavailable, GraphRecursionError, ProtectionFailure, DispatchFailure):
+        raise
+    except Exception as exc:
+        reason = builder.evidence.boundary.failure_reason(exc) or 'framework_error'
+        raise AgentExecutionFailure(reason) from exc
