@@ -1,16 +1,16 @@
 {
   "schema_version": 1,
   "review": {
-    "at_utc": "2026-12-07T08:56:19+00:00",
-    "note": "docs-cleanup: 移除 current.md 硬编码 main SHA 防止滞后，并对齐自动推 PR 口径",
-    "git_head_at_review": "eac1a5726699cba758e37cbd9aa8e6f9f83062f3"
+    "at_utc": "2026-12-07T09:30:06+00:00",
+    "note": "Deduplicated and slimmed AGENTS.md (58->45 lines) and docs/plans/README.md (88->69 lines) with zero rule or anchor removal; verified check_doc_sync and 39 knowledge/doc-sync tests.",
+    "git_head_at_review": "ffab9892e039198d78ccf49ec857ccf0e7affc2f"
   },
   "files": {
     ".gitattributes": "d60f352d0db1404c70afb4bb8b2ca3fd1c610572aa40720e8a0b7baa7885418c",
     ".github/workflows/knowledge-check.yml": "05bc54e08805b74bdc89a22bd8053017b6ec4feb26d87e018010339407c8bedf",
     ".github/workflows/test.yml": "e4beabf02260d7a6c6a36456492918c96b3099fbeeda8130334c0383e9b198e2",
     ".gitignore": "c82d3a6b9dacf35970453f770253fbce0f04e81a80b50f3eadf5d51c84873c0e",
-    "AGENTS.md": "182d787fc8b6bd17b097018b5611e0f7ca910325143fb46f7db53d0e45f1df46",
+    "AGENTS.md": "85172e42327b9d1915e4fa4a9a36bf9604635c8098f061fb23be696865433f9a",
     "README.md": "efc09489ee1e6af391f02e2fea6f944b0345a2581264a078c9ab61cbb3f2a2c0",
     "agent_factory/__init__.py": "f3efccb906f2a12487d8b7aa8cb909f0084034e3971e5a307194dc5a1a6419ee",
     "agent_factory/_loading.py": "e5de73f291d740b98c4ec44ba7254937f2111c2c4a2be1855ef0599b58b54ae0",
@@ -53,7 +53,7 @@
     "docs/architecture/task-runtime.md": "9fb123eccfe022c3bebc08342527657f770c56a2cf76b0b902eaf8f14ad87d3f",
     "docs/domains/README.md": "181bf882c96cbc54011dc71fa0ba83168b671fb68693362ed0c28bd8cf6f3be7",
     "docs/domains/workflow.md": "fdc591c47c1cc885176fe5b1a89acbccee0ceb6a3a68bad099eda9964d79c689",
-    "docs/plans/README.md": "2ac4d88efb16e89e35b7e2a8555cc5625c038220f1eebd078e48b8617f95d45d",
+    "docs/plans/README.md": "81bc91593cda713f991bf9ac88ea6f9a5b67bf1909ab0aa924f71fcc6a250a23",
     "docs/plans/archive/README.md": "2802b705513da36efa07597373b83de61285c632527d858bb99cb4655ec7793a",
     "docs/plans/archive/architecture-boundaries-v1.md": "df67ae110f840c7cb85b67402abc2f482a38548291180137d633e467648b3084",
     "docs/plans/archive/completed-2026-12.md": "d778256594b73857969dff64b55f23bb1ed881a9156895693282088a4e7d34fb",
