@@ -1,9 +1,9 @@
 {
   "schema_version": 1,
   "review": {
-    "at_utc": "2026-12-07T08:44:32+00:00",
-    "note": "workflow-rule: rebase PR #11 合入后的 origin/main 并刷新知识快照",
-    "git_head_at_review": "50fab77b052603d9ce125c2f6ee903d27c727f28"
+    "at_utc": "2026-12-07T08:56:19+00:00",
+    "note": "docs-cleanup: 移除 current.md 硬编码 main SHA 防止滞后，并对齐自动推 PR 口径",
+    "git_head_at_review": "eac1a5726699cba758e37cbd9aa8e6f9f83062f3"
   },
   "files": {
     ".gitattributes": "d60f352d0db1404c70afb4bb8b2ca3fd1c610572aa40720e8a0b7baa7885418c",
@@ -71,7 +71,7 @@
     "docs/plans/archive/migration-v1.json": "b82f50e4c85b4b309f37700f0893c81593dc6eded475d03366c2be4253597720",
     "docs/plans/archive/migration-v1.md": "51e78530c46aa0c7dde0bfcb3fc0cec46e1b9e47e30d4fed4bf062e0e9d2adad",
     "docs/plans/archive/migration-validation.json": "f0c93634fbc0eaf42b6169b1ca42023d90fffb9bd8e34330ebb707201c3c039c",
-    "docs/plans/current.md": "07ce1e93d8b406ff2f9a7858bed0e8e5148cd7bb051b0e80f2cb6d67510e6653",
+    "docs/plans/current.md": "25712fde2e3b4aba7d6fd0c25e00f45663ea746ff191047b2fc7bc396b9b1312",
     "docs/plans/proposals/TEMPLATE.md": "99113337c15715e742fb5e8d6f1e1ef04d8e65a20ac97b93ebc44dcda811dea9",
     "docs/plans/proposals/stage1-service-upgrade.md": "c410546d40eaace14a119a038a94c4f2d12f58d8ccf68ad0f6f8c830ad857edf",
     "docs/plans/proposals/stage2-flow-observability.md": "7f23fef6917631b0abc9adb4152427dee4f0309bca344a56c4b9cea485e25e88",
