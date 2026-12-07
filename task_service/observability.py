@@ -49,10 +49,40 @@ def _frame(kind, data, seq=None):
             + '\n\n').encode('utf-8')
 
 
+def _activity_summary(activity):
+    return {
+        'task_id': activity.task_id,
+        'topic': activity.topic,
+        'status': activity.status,
+        'active_node_keys': list(activity.active_node_keys),
+        'failure_code': activity.failure_code,
+        'failure_category': activity.failure_category,
+        'updated_at': activity.updated_at,
+    }
+
+
 def install_observability(app, runtime_key, status_details, snapshot_provider):
     """Register read handlers; caller owns the runtime and in-memory reload state."""
     streams = app[STREAM_TASKS] = set()
     closing = False
+
+    async def build_status(runtime):
+        counts = await runtime.topic_status_counts()
+        active_tasks = sum(bucket['accepted'] + bucket['running'] for bucket in counts.values())
+        current_snapshot = snapshot_provider()
+        topics_summary = {}
+        for topic in sorted(set(current_snapshot.names) | set(counts)):
+            bucket = counts.get(topic)
+            topics_summary[topic] = (
+                dict(bucket) if bucket is not None
+                else {state: 0 for state in TASK_STATUSES}
+            )
+        return {
+            'active_tasks': active_tasks,
+            **status_details(),
+            'resources': runtime.resource_snapshot(),
+            'topics_summary': topics_summary,
+        }
 
     async def list_tasks(request):
         query = _parameters(request, {'status', 'topic', 'limit', 'cursor'})
@@ -89,23 +119,85 @@ def install_observability(app, runtime_key, status_details, snapshot_provider):
 
     async def status(request):
         _parameters(request, set())
+        return web.json_response(await build_status(request.app[runtime_key]))
+
+    async def global_stream(request):
+        _parameters(request, set())
         runtime = request.app[runtime_key]
-        counts = await runtime.topic_status_counts()
-        active_tasks = sum(bucket['accepted'] + bucket['running'] for bucket in counts.values())
-        current_snapshot = snapshot_provider()
-        topics_summary = {}
-        for topic in sorted(set(current_snapshot.names) | set(counts)):
-            bucket = counts.get(topic)
-            topics_summary[topic] = (
-                dict(bucket) if bucket is not None
-                else {state: 0 for state in TASK_STATUSES}
-            )
-        return web.json_response({
-            'active_tasks': active_tasks,
-            **status_details(),
-            'resources': runtime.resource_snapshot(),
-            'topics_summary': topics_summary,
-        })
+        _, latest, boundary_ids, activities = await runtime.task_activities()
+        initial_status = await build_status(runtime)
+        if closing:
+            raise WorkflowError('RUNTIME_CLOSED')
+        response = web.StreamResponse(headers={'Content-Type': 'text/event-stream',
+                                               'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no'})
+        handler = asyncio.current_task()
+        streams.add(handler)
+        try:
+            await response.prepare(request)
+            last_status = initial_status
+            tracked_active = set()
+            last_sent = {}
+            initial_tasks = []
+            for activity in activities:
+                summary = _activity_summary(activity)
+                initial_tasks.append(summary)
+                if activity.status not in TERMINAL_STATUSES:
+                    tracked_active.add(activity.task_id)
+                    last_sent[activity.task_id] = summary
+            boundary_at = latest
+            boundary_seen = set(boundary_ids)
+            await response.write(_frame('snapshot', {'tasks': initial_tasks, 'status': last_status}))
+            last_write = asyncio.get_running_loop().time()
+            while request.transport is not None and not request.transport.is_closing():
+                await asyncio.sleep(POLL_SECONDS)
+                _, latest, _, activities = await runtime.task_activities(
+                    tracked_ids=tuple(sorted(tracked_active)),
+                    since_accepted_at=boundary_at if boundary_at is not None else '',
+                )
+                wrote = False
+                for activity in activities:
+                    if (activity.task_id in boundary_seen and activity.task_id not in tracked_active
+                            and activity.status in TERMINAL_STATUSES):
+                        continue
+                    summary = _activity_summary(activity)
+                    if last_sent.get(activity.task_id) != summary:
+                        await response.write(_frame('task_update', summary))
+                        last_write = asyncio.get_running_loop().time()
+                        wrote = True
+                    if activity.status in TERMINAL_STATUSES:
+                        tracked_active.discard(activity.task_id)
+                        last_sent.pop(activity.task_id, None)
+                    else:
+                        tracked_active.add(activity.task_id)
+                        last_sent[activity.task_id] = summary
+                if latest is not None and (boundary_at is None or latest > boundary_at):
+                    boundary_at = latest
+                    boundary_seen = {a.task_id for a in activities if a.accepted_at == boundary_at}
+                elif boundary_at is not None:
+                    boundary_seen.update(a.task_id for a in activities if a.accepted_at == boundary_at)
+                next_status = await build_status(runtime)
+                if next_status != last_status:
+                    await response.write(_frame('status_update', next_status))
+                    last_status = next_status
+                    last_write = asyncio.get_running_loop().time()
+                    wrote = True
+                if not wrote:
+                    now = asyncio.get_running_loop().time()
+                    if now - last_write >= HEARTBEAT_SECONDS:
+                        await response.write(b': heartbeat\n\n')
+                        last_write = now
+            await response.write_eof()
+        except WorkflowError as error:
+            try:
+                await response.write(_frame('error', {'error': error.code}))
+                await response.write_eof()
+            except ConnectionError:
+                pass
+        except ConnectionError:
+            pass
+        finally:
+            streams.discard(handler)
+        return response
 
     async def stream(request):
         view, after_seq, limit = _event_parameters(request, stream=True)
@@ -169,5 +261,5 @@ def install_observability(app, runtime_key, status_details, snapshot_provider):
 
     app.on_shutdown.append(shutdown)
     app.add_routes([web.get('/tasks', list_tasks), web.get('/tasks/{id}/events', events),
-                    web.get('/tasks/{id}/stream', stream), web.get('/status', status),
-                    web.get('/topics/{topic}/graph', topic_graph)])
+                    web.get('/tasks/{id}/stream', stream), web.get('/stream', global_stream),
+                    web.get('/status', status), web.get('/topics/{topic}/graph', topic_graph)])

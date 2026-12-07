@@ -49,6 +49,37 @@
         "docs/specs/task-execution.md": "5825ceecbcd97a28d5bbaadf6f6d659919a80c9de4c7434095d446c21683a7d4"
       },
       "reason": "OBS-01: 核对本次仅新增只读水位快照（dispatch.snapshot/runtime.resource_snapshot）、只读主题定义查询（runtime.topic_definition）与分 Topic 状态计数（reader.topic_status_counts），未改变工作流领域概念、任务状态机、节点执行语义或分层依赖；HTTP 拓扑与水位契约已同步至 deployment.md 与 resource-limits.md。"
+    },
+    {
+      "rule": "workflow-examples",
+      "base": "f1eb03bd5735f031f1a0bd559a39cd27950bac92",
+      "sources": {
+        "examples/verify_workflows_end_to_end.py": "1db59a2b10522faac9558283ec4f2b8689de964684dc69628c364bf2add50138"
+      },
+      "documents": {
+        "docs/specs/agent-workflow-usage.md": "7c0ed163e8c30bdccb7bc557f0e7f3def4ed8b90ac6e732b574e6d230095b0a5",
+        "docs/specs/task-execution.md": "debd1f35fc6269260861c7cfff9df25aa8b1f22fb5e367a73c674bff1fa2fd2f"
+      },
+      "reason": "OBS-02: 仅更新端到端示例 verify_workflows_end_to_end.py 中 fault-report 节点失败断言为细化后的 reason='model_error' 并校验 failure_category='agent_runtime'，示例命令、输出模式与故障隔离场景均未改变；agent-workflow-usage.md 仍准确，细化枚举已同步至 task-execution.md。"
+    },
+    {
+      "rule": "workflow-runtime",
+      "base": "f1eb03bd5735f031f1a0bd559a39cd27950bac92",
+      "sources": {
+        "tests/workflows/test_09_contain_node_failures.py": "24af42731268ac9abe104b0dd11a597a9ca454180ce7cbadace81c3c9477e4d9",
+        "workflow_runtime/__init__.py": "4b291b097b9bac27c1c3a8664a00719d37daca3c047466e6876fd9d6cee91be6",
+        "workflow_runtime/agent_binding.py": "1d3400fd50772158953daa02709620930622a194a83025ded8ae83bab277768e",
+        "workflow_runtime/contracts.py": "25fcd9e889fd62d9c6ec61590c6674845b9885cd7881c4bb07e1a5a890eea6c2",
+        "workflow_runtime/evidence.py": "e5e9e15d35ab3602f783bd0706b134e0e8078a1b972110410ea1f5aa1a32e5c9",
+        "workflow_runtime/runtime.py": "dd8284d5330cf465a679a05bb440279a9c1d6158b7e786edde80e7bc4e19df4a",
+        "workflow_runtime/sqlite_store.py": "01d33df045b9d14f3f0d009322d61f83ad94bd40b97ff7d718b8e2a3b06022cd"
+      },
+      "documents": {
+        "docs/architecture/task-runtime.md": "5f9db49ea9aba8888ab1e885fd40dcda81f533ae226ebd84a248bc107b6c8699",
+        "docs/domains/workflow.md": "54d839ccc5aded9b6203df802db2c8e26eed315ee63044cc8cc5b184df9782b9",
+        "docs/specs/task-execution.md": "debd1f35fc6269260861c7cfff9df25aa8b1f22fb5e367a73c674bff1fa2fd2f"
+      },
+      "reason": "OBS-02: 核对变基至 OBS-01(f1eb03b) 后分层与模块职责未新增包、未改变跨层依赖或 SQLite user_version=1；仅在既有运行层模块补充 5 层故障归因映射、NODE_FAILED(stage=agent) 安全 reason 细化与只读 task_activities 摘要查询。task-runtime.md 与 workflow.md 均已指向 task-execution.md 作为精确规范主源且仍准确。"
     }
   ]
 }

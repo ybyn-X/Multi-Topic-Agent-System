@@ -10,7 +10,10 @@ import json
 from pathlib import Path
 import sqlite3
 
-from .contracts import EventPage, EventRecord, NodeRecord, StoreUnavailable, TaskPage, TaskRecord, TaskSummary, WorkflowError
+from .contracts import (
+    EventPage, EventRecord, NodeRecord, StoreUnavailable, TaskActivity, TaskPage, TaskRecord, TaskSummary,
+    WorkflowError, classify_failure,
+)
 
 DATABASE = 'workflows.sqlite3'
 TASK_STATUSES = ('accepted', 'running', 'succeeded', 'failed', 'interrupted', 'cancelled')
@@ -206,6 +209,75 @@ class WorkflowReader:
     async def topic_status_counts(self) -> dict[str, dict[str, int]]:
         """Count committed tasks by topic and status in one read-only snapshot."""
         return await asyncio.to_thread(self._topic_status_counts)
+
+    def _task_activities(self, tracked_ids: tuple[str, ...], since_accepted_at: str | None):
+        clauses = ["status IN ('accepted','running')"]
+        parameters: list[str] = []
+        if tracked_ids:
+            placeholders = ','.join('?' for _ in tracked_ids)
+            clauses.append(f'task_id IN ({placeholders})')
+            parameters.extend(tracked_ids)
+        if since_accepted_at is not None:
+            clauses.append('accepted_at>=?')
+            parameters.append(since_accepted_at)
+        where = ' OR '.join(clauses)
+        with self._snapshot() as db:
+            active_count = db.execute("SELECT COUNT(*) FROM tasks WHERE status IN ('accepted','running')").fetchone()[0]
+            latest = db.execute('SELECT MAX(accepted_at) FROM tasks').fetchone()[0]
+            boundary_ids = (
+                frozenset(row[0] for row in db.execute('SELECT task_id FROM tasks WHERE accepted_at=?', (latest,)))
+                if latest is not None else frozenset()
+            )
+            rows = db.execute(
+                'SELECT task_id,topic,status,accepted_at,started_at,ended_at,failure,evaluation_status'
+                f' FROM tasks WHERE {where} ORDER BY accepted_at DESC,task_id DESC',
+                parameters,
+            ).fetchall()
+            task_ids = [row['task_id'] for row in rows]
+            running_nodes: dict[str, list[str]] = {}
+            node_times: dict[str, list[str]] = {}
+            for start in range(0, len(task_ids), 500):
+                chunk = task_ids[start:start + 500]
+                placeholders = ','.join('?' for _ in chunk)
+                node_rows = db.execute(
+                    f'SELECT task_id,node_key,status,started_at,ended_at FROM node_runs WHERE task_id IN ({placeholders})'
+                    ' ORDER BY node_key',
+                    chunk,
+                ).fetchall()
+                for node_row in node_rows:
+                    tid = node_row['task_id']
+                    if node_row['status'] == 'running':
+                        running_nodes.setdefault(tid, []).append(node_row['node_key'])
+                    for ts in (node_row['started_at'], node_row['ended_at']):
+                        if ts is not None:
+                            node_times.setdefault(tid, []).append(ts)
+        activities = []
+        for row in rows:
+            tid = row['task_id']
+            failure = json.loads(row['failure']) if row['failure'] is not None else None
+            code = failure.get('code') if isinstance(failure, dict) else None
+            category = classify_failure(code, status=row['status'])
+            timestamps = [ts for ts in (row['accepted_at'], row['started_at'], row['ended_at'], *node_times.get(tid, ())) if ts]
+            activities.append(TaskActivity(
+                task_id=tid,
+                topic=row['topic'],
+                status=row['status'],
+                accepted_at=row['accepted_at'],
+                active_node_keys=tuple(running_nodes.get(tid, ())),
+                failure_code=code,
+                failure_category=category,
+                updated_at=max(timestamps),
+            ))
+        return active_count, latest, boundary_ids, tuple(activities)
+
+    async def task_activities(
+        self,
+        *,
+        tracked_ids: tuple[str, ...] = (),
+        since_accepted_at: str | None = None,
+    ) -> tuple[int, str | None, frozenset[str], tuple[TaskActivity, ...]]:
+        """Read lightweight task activity summaries for global observation streams."""
+        return await asyncio.to_thread(self._task_activities, tuple(tracked_ids), since_accepted_at)
 
     def _events(self, task_id, view, after_seq, limit):
         if view not in ('program', 'model') or type(limit) is not int or not 1 <= limit <= 500:

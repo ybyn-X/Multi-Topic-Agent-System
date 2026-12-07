@@ -106,8 +106,9 @@ def verify_report(label: str, task_id: str, snapshot: ReportSnapshot, probes: Re
                                  'detail': 'empty report label: token=[REDACTED]'}
         assert probes.client_errors == [(label, 'confirm', seen.call_ref, seen.payload['text'])]
         assert seen.payload['text'] == GUIDANCE and error.seq < seen.seq < terminal.seq
-        assert record.failure == terminal.payload == {'code': 'NODE_FAILED', 'stage': 'agent', 'reason': 'RuntimeError',
+        assert record.failure == terminal.payload == {'code': 'NODE_FAILED', 'stage': 'agent', 'reason': 'model_error',
                                                      'node_key': 'save', 'node_run_id': nodes['save'].node_run_id}
+        assert record.failure_category == 'agent_runtime'
         late, = [e for e in program if e.kind == 'work.finished' and e.node_run_id == nodes['digest'].node_run_id]
         assert late.seq > terminal.seq and late.payload['status'] == 'succeeded'
     else:

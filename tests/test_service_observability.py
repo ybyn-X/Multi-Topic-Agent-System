@@ -160,7 +160,7 @@ def test_http_lists_events_and_status_preserve_reader_results(service):
     async def scenario():
         async with service() as (app, client, settings):
             runtime = app[RUNTIME]
-            for path in ('/tasks', '/status', '/tasks/missing/events', '/tasks/missing/stream'):
+            for path in ('/tasks', '/status', '/stream', '/tasks/missing/events', '/tasks/missing/stream'):
                 assert (await client.get(path)).status == 401
             initial = await (await client.get('/status', headers=AUTH)).json()
             assert initial['active_tasks'] == 0 and initial['agent_count'] == initial['topic_count'] == 2
@@ -222,7 +222,7 @@ def test_http_lists_events_and_status_preserve_reader_results(service):
                          '/tasks/missing/events?view=bad', '/tasks/a/events?after_seq=-1',
                          '/tasks/a/events?after_seq=9223372036854775808', '/tasks/a/events?limit=501',
                          '/tasks/a/events?limit=1.5', '/tasks/a/stream?view=bad', '/tasks/a/stream?limit=0',
-                         '/tasks/a/stream?after_seq=1&after_seq=2', '/status?unknown=1'):
+                         '/tasks/a/stream?after_seq=1&after_seq=2', '/status?unknown=1', '/stream?unknown=1'):
                 response = await client.get(path, headers=AUTH)
                 assert response.status == 400, path
                 assert await response.json() == {'error': 'INVALID_PAGE'}
@@ -446,4 +446,182 @@ def test_status_reports_live_io_watermarks_without_blocking_execution(service, m
                 assert drained['topics_summary']['shipping']['succeeded'] == 2
             finally:
                 release_first.set()
+    asyncio.run(scenario())
+
+
+def test_global_stream_snapshot_multi_topic_updates_and_no_payload_leak(service, monkeypatch):
+    from tests.test_deployment import SnapshotModel
+
+    async def scenario():
+        entered_cancel, release_cancel = asyncio.Event(), asyncio.Event()
+        entered_ok, release_ok = asyncio.Event(), asyncio.Event()
+        secret_input = 'top-secret-user-prompt-body'
+        secret_error = 'private-upstream-stack-secret'
+
+        async def controlled_generate(self, messages, **kwargs):
+            text = messages[-1].content
+            if 'fail-now' in text:
+                raise RuntimeError(secret_error)
+            if 'hold-cancel' in text:
+                entered_cancel.set()
+                await release_cancel.wait()
+            if 'hold-ok' in text:
+                entered_ok.set()
+                await release_ok.wait()
+            return self._generate(messages)
+
+        monkeypatch.setattr(SnapshotModel, '_agenerate', controlled_generate)
+        async with service() as (app, client, _):
+            runtime = app[RUNTIME]
+            # Seed a pre-existing active task before connecting to /stream
+            pre = await accepted(runtime, 'pre-active', 'shipping')
+            # Connect to GET /stream
+            response = await client.get('/stream', headers=AUTH)
+            assert response.status == 200 and response.content_type == 'text/event-stream'
+            try:
+                snap = await frame(response)
+                assert snap['event'] == 'snapshot'
+                assert [t['task_id'] for t in snap['data']['tasks']] == ['pre-active']
+                assert snap['data']['status']['active_tasks'] == 1
+                assert snap['data']['status']['revision'] == 1
+
+                # Submit 3 concurrent tasks across different topics:
+                # 1) shipping -> succeeds, 2) general -> fails (model_error / agent_runtime), 3) general -> cancelled (guardrail_eval)
+                ok_res = await (await client.post('/tasks', headers=AUTH,
+                                                  json={'text': f'hold-ok {secret_input}', 'topic': 'shipping'})).json()
+                fail_res = await (await client.post('/tasks', headers=AUTH,
+                                                    json={'text': f'fail-now {secret_input}', 'topic': 'general'})).json()
+                can_res = await (await client.post('/tasks', headers=AUTH,
+                                                   json={'text': f'hold-cancel {secret_input}', 'topic': 'general'})).json()
+                ok_id, fail_id, can_id = ok_res['task_id'], fail_res['task_id'], can_res['task_id']
+
+                await asyncio.wait_for(entered_ok.wait(), 5)
+                await asyncio.wait_for(entered_cancel.wait(), 5)
+                await runtime.wait(fail_id)
+                await client.post(f'/tasks/{can_id}/cancel', headers=AUTH)
+                release_ok.set()
+                await runtime.wait(ok_id)
+                await runtime.lifecycle.start_task(pre)
+                await runtime.lifecycle.end_task(pre, 'succeeded', result={'answer': 'pre-done'})
+
+                # Trigger a reload so status_update also reflects revision change
+                assert (await client.post('/admin/reload', headers=AUTH)).status == 200
+
+                expected_keys = {'task_id', 'topic', 'status', 'active_node_keys',
+                                 'failure_code', 'failure_category', 'updated_at'}
+                seen_updates: dict[str, list[dict]] = {}
+                status_updates = []
+                heartbeat_seen = False
+
+                async with asyncio.timeout(5):
+                    while not (
+                        heartbeat_seen
+                        and any(u['status'] == 'succeeded' for u in seen_updates.get(ok_id, ()))
+                        and any(u['status'] == 'failed' for u in seen_updates.get(fail_id, ()))
+                        and any(u['status'] == 'cancelled' for u in seen_updates.get(can_id, ()))
+                        and any(u['status'] == 'succeeded' for u in seen_updates.get('pre-active', ()))
+                        and any(s['revision'] == 2 for s in status_updates)
+                    ):
+                        item = await frame(response)
+                        assert item is not None
+                        serialized = json.dumps(item)
+                        assert secret_input not in serialized
+                        assert secret_error not in serialized
+                        assert 'local-observe-token' not in serialized
+                        if item == {'comment': 'heartbeat'}:
+                            heartbeat_seen = True
+                        elif item['event'] == 'task_update':
+                            data = item['data']
+                            assert set(data.keys()) == expected_keys
+                            seen_updates.setdefault(data['task_id'], []).append(data)
+                        elif item['event'] == 'status_update':
+                            status_updates.append(item['data'])
+
+                fail_terminal = [u for u in seen_updates[fail_id] if u['status'] == 'failed'][-1]
+                assert fail_terminal['topic'] == 'general'
+                assert fail_terminal['failure_code'] == 'NODE_FAILED'
+                assert fail_terminal['failure_category'] == 'agent_runtime'
+                assert fail_terminal['active_node_keys'] == []
+
+                can_terminal = [u for u in seen_updates[can_id] if u['status'] == 'cancelled'][-1]
+                assert can_terminal['topic'] == 'general'
+                assert can_terminal['failure_code'] is None
+                assert can_terminal['failure_category'] == 'guardrail_eval'
+                assert can_terminal['active_node_keys'] == []
+
+                ok_terminal = [u for u in seen_updates[ok_id] if u['status'] == 'succeeded'][-1]
+                assert ok_terminal['topic'] == 'shipping'
+                assert ok_terminal['failure_code'] is None
+                assert ok_terminal['failure_category'] is None
+
+                # Verify GET /tasks/{id} exposes failure_category backward-compatibly
+                fail_http = await (await client.get(f'/tasks/{fail_id}', headers=AUTH)).json()
+                assert fail_http['failure']['code'] == 'NODE_FAILED'
+                assert fail_http['failure']['stage'] == 'agent'
+                assert fail_http['failure']['reason'] == 'model_error'
+                assert fail_http['failure_category'] == 'agent_runtime'
+
+                can_http = await (await client.get(f'/tasks/{can_id}', headers=AUTH)).json()
+                assert can_http['status'] == 'cancelled' and can_http['failure_category'] == 'guardrail_eval'
+            finally:
+                release_ok.set()
+                release_cancel.set()
+                response.close()
+            await wait_stream_cleanup(app)
+    asyncio.run(scenario())
+
+
+def test_global_stream_disconnect_storage_error_and_shutdown_cleanup(service, monkeypatch):
+    async def scenario():
+        async with service() as (app, client, _):
+            runtime = app[RUNTIME]
+            # 1. Idle heartbeat + client disconnect cleanup
+            response = await client.get('/stream', headers=AUTH)
+            assert (await frame(response))['event'] == 'snapshot'
+            assert await frame(response) == {'comment': 'heartbeat'}
+            response.close()
+            await wait_stream_cleanup(app)
+
+            # 2. Storage error after headers sent -> SSE error frame; before headers -> HTTP 503
+            read_activities = runtime.task_activities
+            calls = 0
+
+            async def failing_activities(*args, **kwargs):
+                nonlocal calls
+                calls += 1
+                if calls > 1:
+                    raise StoreUnavailable() from RuntimeError('private-global-secret')
+                return await read_activities(*args, **kwargs)
+
+            monkeypatch.setattr(runtime, 'task_activities', failing_activities)
+            response = await client.get('/stream', headers=AUTH)
+            frames = await all_frames(response)
+            assert response.status == 200
+            assert frames[-1] == {'event': 'error', 'data': {'error': 'STORE_UNAVAILABLE'}}
+            assert 'private-global-secret' not in json.dumps(frames)
+            await wait_stream_cleanup(app)
+
+            response = await client.get('/stream', headers=AUTH)
+            assert response.status == 503 and await response.json() == {'error': 'STORE_UNAVAILABLE'}
+
+            # 3. Shutdown cancels active global stream blocked on slow client
+            monkeypatch.setattr(runtime, 'task_activities', read_activities)
+            blocked = asyncio.Event()
+            write = web.StreamResponse.write
+
+            async def slow_write(self, data):
+                if b'event: task_update' in data:
+                    blocked.set()
+                    await asyncio.Future()
+                return await write(self, data)
+
+            monkeypatch.setattr(web.StreamResponse, 'write', slow_write)
+            response = await client.get('/stream', headers=AUTH)
+            assert (await frame(response))['event'] == 'snapshot'
+            await accepted(runtime, 'trigger-slow')
+            await asyncio.wait_for(blocked.wait(), 5)
+            assert app[observability.STREAM_TASKS]
+            await asyncio.wait_for(app.shutdown(), 2)
+            assert not app[observability.STREAM_TASKS]
+            response.close()
     asyncio.run(scenario())

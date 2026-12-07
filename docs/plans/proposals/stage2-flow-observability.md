@@ -170,3 +170,23 @@
   - `python scripts/check_doc_sync.py --source task_service/topology.py --expect-doc docs/specs/deployment.md`：PASS（归属 `single-host-deployment` -> `docs/specs/deployment.md`）。
   - `python scripts/check_doc_sync.py --base main`：PASS。
   - `python scripts/check_knowledge.py check --require-git`：PASS（刷新快照并提交后复验通过）。
+
+---
+
+## OBS-02 执行回执
+
+- **执行分支与工作树**：`task/OBS-02`（独立 worktree `项目-OBS-02`，已 rebase 至 `main` `f1eb03b`）
+- **交付摘要**：
+  1. **5 层故障归因规范与 `NODE_FAILED(stage=agent)` 安全 `reason` 细化**：
+     - 在 [contracts.py](../../../workflow_runtime/contracts.py) 与 [workflow_runtime/__init__.py](../../../workflow_runtime/__init__.py) 新增 `FAILURE_CATEGORIES`、`AGENT_FAILURE_REASONS` 与 `classify_failure(code=None, *, status=None, evaluation_status=None)`，完整覆盖 `orchestration`、`resource`、`agent_runtime`、`storage_host`、`guardrail_eval` 五层及 `SRV-04` 新增失败码/终态；在 `TaskRecord` 向后兼容派生暴露 `failure_category`（不改变既有 `failure` 字典与 SQLite `user_version=1`）。
+     - 在 [evidence.py](../../../workflow_runtime/evidence.py)、[agent_binding.py](../../../workflow_runtime/agent_binding.py) 与 [runtime.py](../../../workflow_runtime/runtime.py) 细化 `NODE_FAILED (stage=agent)` 的公开安全 `reason` 为 `model_error`、`assembly_error`、`tool_error`、`framework_error`，不泄露原始异常文本或敏感凭据。
+  2. **服务级全局摘要 SSE（`GET /stream`）**：
+     - 在 [sqlite_store.py](../../../workflow_runtime/sqlite_store.py) 新增只读 `task_activities` 轻量摘要查询（不读取产物、节点输出或完整事件正文）；在 [observability.py](../../../task_service/observability.py) 注册 Bearer 鉴权的 `GET /stream`，建连发送 `snapshot`（活跃任务摘要 + `GET /status` 概览，含 `OBS-01` 的 `resources` 与 `topics_summary`），增量推送 `task_update` 与 `status_update`，空闲 15 秒发送 `: heartbeat`，复用既有 `STREAM_TASKS` 断连清理与服务关闭取消机制。
+  3. **测试与文档同步**：
+     - [test_09_contain_node_failures.py](../../../tests/workflows/test_09_contain_node_failures.py) 覆盖 5 层故障归因映射、5 类运行态故障场景与 `stage=agent` 四类安全 `reason` 脱敏验证；[test_service_observability.py](../../../tests/test_service_observability.py) 覆盖 `GET /stream` 鉴权、参数校验、多 Topic 并发实时推送、无正文/密钥泄露、心跳、存储错误与断连/关闭零协程泄漏；同步更新 [verify_workflows_end_to_end.py](../../../examples/verify_workflows_end_to_end.py)。
+     - 同步更新 [task-execution.md](../../specs/task-execution.md)、[deployment.md](../../specs/deployment.md)、[event-query.md](../../specs/event-query.md)、[resource-limits.md](../../specs/resource-limits.md) 并在 [documentation-reviews.json](../../architecture/documentation-reviews.json) 登记 scoped review。
+- **实跑门禁结果**：
+  - `python -m pytest -q`：**354 passed, 12 subtests passed**（变基至 `f1eb03b` 后与 `OBS-01` 联合门禁全通过）
+  - `python -m unittest tests.test_check_knowledge tests.test_doc_sync -v`：**39 tests OK**
+  - `python scripts/check_doc_sync.py --base main`：**PASS**
+  - `python scripts/check_knowledge.py record` + `check --require-git`：**PASS**

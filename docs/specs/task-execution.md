@@ -11,7 +11,7 @@
 | data_dir | 本地数据目录，必要时由宿主创建；同一目录同时只允许一个写宿主 |
 | limits | None 或 RuntimeLimits，省略时不启用该资源限额配置 |
 | policies | None 或 RuntimePolicies，可提供 config_dir、model_factory、sensitive_values 及 TASK-004 的执行保护参数 |
-| `async with open_reader(data_dir)` | 获取只读查询入口，提供 get、events、list_tasks 与 active_task_count，不创建任务、不抢写锁、不触发恢复；存储可用性在实际查询时检查 |
+| `async with open_reader(data_dir)` | 获取只读查询入口，提供 get、events、list_tasks、active_task_count 与 task_activities，不创建任务、不抢写锁、不触发恢复；存储可用性在实际查询时检查 |
 
 正常关闭先停止新受理，等待已受理执行、评估和资源工作收尾，再释放宿主所有权。不应通过删除锁文件接管正在运行的宿主。
 
@@ -48,6 +48,7 @@
 | `await runtime.events(...)` / `await reader.events(...)` | 返回 EventPage，参数、字段和错误见事件查询规范 |
 | `await reader.list_tasks(*, status=None, topic=None, limit=50, cursor=None)` | 返回 TaskPage；宿主继承同一只读接口，分页规则见下文 |
 | `await reader.active_task_count()` | 返回同一只读快照中 accepted 与 running 任务总数；不包含终态后仍在进行的评估 |
+| `await reader.task_activities(*, tracked_ids=(), since_accepted_at=None)` | 返回轻量活跃/增量任务活动摘要（`TaskActivity`），供服务级全局摘要流增量推送，不读取任务产物、节点输出或事件正文 |
 
 TaskRecord 的字段如下：
 
@@ -59,6 +60,7 @@ TaskRecord 的字段如下：
 | started_at、ended_at | 开始／结束时间字符串，尚未发生时为 None |
 | result | 成功时的主题 final_output 产物，可为任意受支持的 JSON 值；不能仅靠 result 是否为 None 判断成功 |
 | failure | 失败详情 dict 或 None；使用 code 判断失败类别 |
+| failure_category | 5 层故障归因字符串或 None（派生自 `failure.code` 或 `interrupted`/`cancelled` 终态，见 TASK-006）；不改变 SQLite schema |
 | evaluation_status | 独立的评估状态，取值见 TASK-008 |
 | evaluation_receipt | 脱敏后的评估文本或 None |
 | nodes | NodeRecord 元组，包含已经开始过的节点记录，不把未执行节点伪造为成功 |
@@ -136,7 +138,30 @@ accepted | running → interrupted（宿主接管时）
 
 无效主题定义、资源容量或 Agent 组件声明可能分别抛出 ValueError、AgentConfigurationError；它们不是任务已受理后的失败记录。
 
-普通 NODE_FAILED 包含 node_run_id、node_key、stage（input、agent 或 output）及公开的 reason 类别，不直接保存原异常文本。BINDING_ERROR 提供绑定定位，资源错误提供对应工作信息；不要假定所有 failure 都有相同字段。
+普通 NODE_FAILED 包含 node_run_id、node_key、stage（input、agent 或 output）及公开的 reason 类别，不直接保存原异常文本。当 `stage=agent` 时，`reason` 统一收敛为公开安全枚举：
+
+| `NODE_FAILED (stage=agent)` 的 `reason` | 含义 |
+| --- | --- |
+| `model_error` | 模型上游调用或工具绑定失败 |
+| `assembly_error` | 节点内 `model_factory` 或 `AgentFactory` 组件组装失败 |
+| `tool_error` | 工具执行期间未被 `handle_tool_error` 捕获的异常 |
+| `framework_error` | Agent 图执行期除模型与工具调用之外的框架内部错误 |
+
+`stage=input` 与 `stage=output` 继续保留受限的内置异常类名映射（`TimeoutError`、`OSError`、`ValueError`、`TypeError`、`LookupError`、`RuntimeError` 或 `UnhandledException`）。BINDING_ERROR 提供绑定定位，资源错误提供对应工作信息；不要假定所有 failure 都有相同字段。
+
+### 5 层故障归因分类
+
+运行库导出 `classify_failure(code=None, *, status=None, evaluation_status=None)` 与 `FAILURE_CATEGORIES`，并在 `TaskRecord.failure_category` 及全局观测摘要中向后兼容暴露稳定归因层：
+
+| `failure_category` | 覆盖的失败码与终态 |
+| --- | --- |
+| `orchestration` | `BINDING_ERROR`、`WORKFLOW_FAILED` |
+| `resource` | `RESOURCE_BUSY`、`CPU_WORKER_LOST`、`CPU_UNAVAILABLE` |
+| `agent_runtime` | `NODE_FAILED` |
+| `storage_host` | `STORE_UNAVAILABLE`、`STORE_IN_USE`、`UNSUPPORTED_STORE_VERSION`、宿主接管终态 `interrupted` |
+| `guardrail_eval` | `TASK_TIMEOUT`、`NODE_TIMEOUT`、`RECURSION_LIMIT_EXCEEDED`、`TOKEN_BUDGET_EXCEEDED`、`TASK_CANCELLED`、主动取消终态 `cancelled`、`EVALUATION_FAILED` |
+
+成功任务若仅独立终点评估失败（`evaluation_status=error`），其执行终态仍保持 `succeeded` 且 `TaskRecord.failure_category` 保持 `None`；调用 `classify_failure('EVALUATION_FAILED')` 或显式传入 `evaluation_status='error'` 返回 `guardrail_eval`。
 
 工具可恢复错误经过对应中间件反馈后，Agent 可以继续执行并成功；未处理的节点失败阻止依赖它的后续执行。已发生的文件写入等副作用不自动回滚，也不通过自动重试重复执行。任务失败不等于此前没有发生外部操作。
 
@@ -176,6 +201,7 @@ get 可以在评估 pending 时返回执行终态；wait 等待本宿主的评�
 | TASK-005 输入绑定 | 模型只收到声明的上游产物，关联留在本任务 | [test_actual_model_receives_only_bound_summary_and_lineage_is_task_local](../../tests/workflows/test_04_bind_declared_outputs.py) |
 | TASK-005 多分支 | 仅选中的分支执行，最后一个依赖完成后汇合一次 | [test_only_selected_models_enter_and_join_once_after_last_commit](../../tests/workflows/test_05_join_selected_branches.py) |
 | TASK-006 工具纠错、节点失败和迟到分支 | 可恢复错误可继续；致命错误不污染同伴任务或重写终态 | [test_tool_correction_fatal_node_and_late_sibling_are_session_local](../../tests/workflows/test_09_contain_node_failures.py) |
+| TASK-006 5 层故障归因与 `stage=agent` 安全枚举 | 5 类层级归因准确，可区分模型、组装、工具与框架故障且不泄露敏感异常 | [test_five_layer_runtime_scenarios_assign_failure_category](../../tests/workflows/test_09_contain_node_failures.py)、[test_agent_stage_failure_reasons_distinguish_origins_without_leaking_secrets](../../tests/workflows/test_09_contain_node_failures.py) |
 | TASK-007 崩溃与接管 | 只读不恢复，写宿主标记中断且不重放 | [test_crash_read_only_then_takeover_without_replay](../../tests/workflows/test_02_recover_without_resume.py) |
 | TASK-008 评估尚未结束 | get 返回已提交执行结果，wait 等回执，评估只执行一次 | [test_committed_snapshot_only_winner_evaluates_and_wait_drains](../../tests/workflows/test_10_record_terminal_evaluation.py) |
 | TASK-008 插件抛错或返回错误类型 | 评估 error，原执行终态保持 | [test_plugin_errors_preserve_execution_and_do_not_log_private_details](../../tests/workflows/test_10_record_terminal_evaluation.py) |
