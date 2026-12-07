@@ -83,6 +83,8 @@ CI 不生成复核记录，也不刷新快照。即使有人只刷新了全局�
 
 只读任务列表回归 `tests/workflows/test_12_list_tasks.py` 归属任务执行及运行层通用说明。
 
+前端观测工作台 `frontend/*` 独立归属[任务流观测前端规范](../specs/observatory-ui.md)，不含生产 Python 文件，不改变后端分层清单。
+
 现有映射覆盖组装、工具与中间件、运行层、示例和工程配置，并将资源调度、事件采集与各自的规范关联。Agent 配置与组件变更需要复核[组装规范](../specs/agent-contract.md)；资源实现及测试关联[资源限制](../specs/resource-limits.md)，事件实现及测试关联[事件查询](../specs/event-query.md)。共享的任务契约仍由[任务执行规范](../specs/task-execution.md)维护。新模块、新配置和新测试必须登记；仅刷新快照不能豁免映射。
 
 知识检查 CI 运行两个标准库测试模块。运行测试 CI 通过 pytest 执行架构结构测试、行为测试和离线端到端门禁。变更[分层清单](import-layers.toml)或结构测试时，文档映射要求复核[依赖规则和扩展方式](task-runtime.md#验证与依据)。Spec 条款编号与测试场景之间的对应关系仍由内容审查核实。

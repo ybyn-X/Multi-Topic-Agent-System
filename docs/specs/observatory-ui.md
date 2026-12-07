@@ -1,0 +1,50 @@
+# 任务流实时观测前端工作台规范
+
+适用于 `frontend/` 工程实现的任务流观测控制台（阶段二 `UI-01` MVP）。后端 HTTP 与 SSE 契约见[单机生产部署](deployment.md#deploy-006-任务观测与-sse)，任务状态与失败码见[任务执行规范](task-execution.md)，事件与调度计时见[事件查询规范](event-query.md)与[资源限制规范](resource-limits.md)。
+
+> **实施状态**：当前已完成 `UI-01` MVP（纯前端工程 + 本地模拟服务 + Vite 开发代理）；`OBS-01` 静态拓扑、`OBS-02` 全局流与 `UI-02` 的 `aiohttp` 静态托管集成尚未合入，前端已预留向后兼容适配器。
+
+## UI-001 通信与安全边界
+
+- 服务地址与 Bearer 令牌仅保存在页面内存，不写入 `localStorage`、`sessionStorage`、Cookie 或 URL Query，也不输出至控制台日志。
+- 所有受保护请求与 `GET /tasks/{id}/stream` SSE 连接均通过 `fetch` 流式客户端携带 `Authorization: Bearer <token>` 请求头发送；断线后使用 `Last-Event-ID` 携带已收到的最大 `workflow` 事件序号续传，并对重复 `seq` 去重。
+- 收到 `terminal` 帧时正常关闭流；收到 HTTP `400` / `401` / `403` / `404` 时停止重试并展示安全错误提示；网络抖动、5xx 或服务端 `error` 帧按指数退避重连。
+- 开发期通过 [vite.config.ts](../../frontend/vite.config.ts) 将 `/health`、`/agents`、`/topics`、`/tasks`、`/status`、`/stream`、`/admin` 代理至本机 `task_service`（默认 `http://127.0.0.1:8765`，可用环境变量 `TASK_SERVICE_URL` 覆盖）。
+- `frontend/` 不得包含任何生产 `.py` 文件，不改变 Python 分层清单。
+
+## UI-002 三层观测视图
+
+- **L1 多主题 × 多并发全局态势**：
+  - 顶部展示 `active_tasks`、`agent_count`、`topic_count`、`revision`、`reload_at`、`last_reload`、I/O 限额及告警任务计数；后端提供 `StatusOverview.resources` 时自动切换为实时 I/O 与 CPU 水位条。
+  - 左侧按 Topic 分组展示并发任务泳道与卡片；存在 `failed` / `interrupted` 任务时红闪/琥珀标记并置顶泳道与卡片，同时展示故障归因角标。
+- **L2 任务级 DAG 实时链路图**：
+  - 使用 React Flow 与 `@dagrejs/dagre` 自动布局渲染任务节点与依赖边；在 `OBS-01` 静态拓扑合入前，依据 `TaskRecord.nodes`、`node.started.parent_run_ids` 与 `workflow.edge` 动态构图，并预留 `TopologySource` 适配器接口。
+  - 节点按状态区分：`running` 流动边与呼吸高亮、`succeeded` 绿态与耗时徽章、`failed` 红框脉冲与归因标签、`interrupted` 琥珀斜纹、`skipped` 灰态虚线与 `workflow.edge` 选路依据。依据 `TASK-007`，任务终态为 `interrupted` / `cancelled` / `failed` 时，历史仍为 `running` 的节点不显示为仍在执行。
+- **L3 节点诊断抽屉**：
+  - 点击节点侧滑展开，展示节点身份（`node_key`、`node_run_id`、`parent_run_ids`、状态、耗时及匹配的 `GET /agents` 安全摘要）、5 层故障归因卡、选路依据及按 `work_id` / `round_id` / `call_ref` 归并的执行甘特（区分 `queue_ns` 排队与 `execution_ns` 执行）。
+
+## UI-003 5 层故障归因与脱敏展示
+
+前端将任务失败码、终态与异常事件映射为稳定 5 层归因（若后端在 `OBS-02` 提供 `failure_category` 则优先采用）：
+
+| 归因层 | 覆盖失败码与事件 |
+| --- | --- |
+| `orchestration` | `BINDING_ERROR`、`WORKFLOW_FAILED`、`workflow.edge_error` |
+| `resource` | `RESOURCE_BUSY`、`CPU_WORKER_LOST`、`CPU_UNAVAILABLE`、`work.rejected` |
+| `agent_runtime` | `NODE_FAILED`（按 `stage=input\|agent\|output` 与 `reason`）、`tool.error` |
+| `storage_host` | `STORE_UNAVAILABLE`、`interrupted`、`task.interrupted`、`evaluation.interrupted` |
+| `guardrail_eval` | `TASK_TIMEOUT`、`NODE_TIMEOUT`、`RECURSION_LIMIT_EXCEEDED`、`TOKEN_BUDGET_EXCEEDED`、`cancelled`、`EVALUATION_FAILED`、`evaluation.error` |
+
+故障详情仅渲染白名单内的安全定位字段（如 `node_key`、`node_run_id`、`stage`、`reason`、`resource`、`work_id`、`input_name`、`source_node`、`field` 等），不渲染未声明字段、提示词正文、凭据或原始异常堆栈。
+
+## 验收依据
+
+| 条款与场景 | 操作与预期结果 | 测试入口 |
+| --- | --- | --- |
+| UI-001 SSE 解析与断点续传 | 任意分块切分、`Last-Event-ID` 续传、重复 `seq` 去重、`401` 不重试、令牌不进 URL | [sse.test.ts](../../frontend/src/test/sse.test.ts)、[client.test.ts](../../frontend/src/test/client.test.ts) |
+| UI-002 L1 分组置顶与渐进兼容 | 异常 Topic 与 `failed`/`interrupted` 任务置顶，兼容 `io_limits` 与 `OBS-01` 实时水位 | [overview.test.ts](../../frontend/src/test/overview.test.ts) |
+| UI-002 L2 动态 DAG 与静态骨架 | `workflow.edge` 选路与未命中分支、`interrupted` 历史节点修正、静态拓扑合并 | [graph.test.ts](../../frontend/src/test/graph.test.ts) |
+| UI-002 L3 调度甘特时间轴 | 按 `work_id`/`call_ref`/`round_id` 拆分 `queue_ns` 与 `execution_ns` | [timeline.test.ts](../../frontend/src/test/timeline.test.ts) |
+| UI-003 5 层归因与脱敏 | 覆盖 `RESOURCE_BUSY`、`BINDING_ERROR`、`NODE_FAILED(stage=agent)`、`interrupted` 并过滤未声明敏感字段 | [attribution.test.ts](../../frontend/src/test/attribution.test.ts) |
+
+完整前端门禁：`npm --prefix frontend run typecheck`、`npm --prefix frontend run test`、`npm --prefix frontend run build`。离线联调可使用内置模拟服务 `npm --prefix frontend run mock`（见 [frontend/README.md](../../frontend/README.md)）。
