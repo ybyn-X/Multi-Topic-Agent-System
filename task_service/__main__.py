@@ -2,6 +2,7 @@
 import argparse
 from contextlib import ExitStack
 from dataclasses import asdict
+from datetime import datetime, timezone
 import hmac
 import logging
 import os
@@ -14,6 +15,7 @@ from workflow_runtime import (
     InputBinding, NodeSpec, RuntimeLimits, RuntimePolicies, WorkflowDefinition,
     WorkflowError, WorkflowRuntime, open_runtime,
 )
+from .observability import install_observability
 from .registry import prepare_snapshot
 from .reload_boundary import read_settings, restart_required
 from .routing import RouteError, select_route
@@ -47,6 +49,7 @@ def application(settings_path):
     ))
     workspace_dir = state_dir / "workspaces"
     snapshot = None
+    last_reload = {"at": None, "status": "not_requested"}
     lifetime = ExitStack()
 
     async def host(app):
@@ -71,7 +74,7 @@ def application(settings_path):
         try:
             return await handler(request)
         except WorkflowError as error:
-            status = 404 if error.code == "TASK_NOT_FOUND" else 503
+            status = 400 if error.code == "INVALID_PAGE" else 404 if error.code == "TASK_NOT_FOUND" else 503
             return web.json_response({"error": error.code}, status=status)
 
     async def health(request):
@@ -122,7 +125,8 @@ def application(settings_path):
                                   "revision": snapshot.revision})
 
     async def reload_agents(request):
-        nonlocal snapshot
+        nonlocal snapshot, last_reload
+        attempted_at = datetime.now(timezone.utc).isoformat()
         # No await between preparing, validating and publishing the pair. Requests
         # on this app's loop see either complete version; failures publish nothing.
         with ExitStack() as candidate_lifetime:
@@ -134,21 +138,30 @@ def application(settings_path):
                 request.app[RUNTIME].sync_topics([agent_topic(name) for name in candidate.names],
                                                  config_dir=candidate.config_dir)
             except Exception:
+                last_reload = {"at": attempted_at, "status": "failed"}
                 # Parser and plugin exceptions may contain credentials or file contents.
                 return web.json_response({"reloaded": False, "error": "RELOAD_REJECTED",
                                           "detail": "Invalid service, Agent or route configuration; previous revision retained.",
                                           "revision": snapshot.revision}, status=400)
             lifetime.enter_context(candidate_lifetime.pop_all())
             snapshot = candidate
+            last_reload = {"at": attempted_at, "status": "succeeded"}
         return web.json_response({"reloaded": True, "agents": snapshot.names, "reload_at": snapshot.reload_at,
                                   "revision": snapshot.revision,
                                   "restart_required": restart_required(settings, candidate_settings)})
+
+    def status_details():
+        return {"agent_count": len(snapshot.agents), "topic_count": len(snapshot.names),
+                "revision": snapshot.revision, "reload_at": snapshot.reload_at,
+                "last_reload": last_reload,
+                "io_limits": {"active": settings.io_active_limit, "queued": settings.io_queue_limit}}
 
     app = web.Application(middlewares=[authenticate], client_max_size=64 * 1024)
     app.cleanup_ctx.append(host)
     app.add_routes([web.get("/health", health), web.post("/tasks", submit), web.get("/tasks/{id}", get_task),
                     web.get("/agents", get_agents), web.get("/topics", get_topics),
                     web.post("/admin/reload", reload_agents)])
+    install_observability(app, RUNTIME, status_details)
     return app, settings.port
 
 

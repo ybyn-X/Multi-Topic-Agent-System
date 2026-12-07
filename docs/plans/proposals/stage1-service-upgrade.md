@@ -137,6 +137,40 @@
   2. `GET /tasks/{id}/events?view=program` 与 `view=model` 返回与 `WorkflowReader.events()` 一致的事件与游标；非法参数返回 400，未知任务返回 404。
   3. 订阅 `GET /tasks/{id}/stream` 在任务运行期间收到增量事件，任务完成后收到终态事件并关闭流，无悬挂协程泄漏。
 
+#### SRV-03 执行回执（2026-12-07）
+
+适用工作区：`task/SRV-03`，接手基准 `main` `b7b4d55`；执行代理 `/root/srv03`，独立工作树 `D:/Codex/home/worktrees/srv-03/Multi-Topic-Agent-System`。职责是保存与查询和服务发布，沿用[运行架构](../../architecture/task-runtime.md#职责与范围)的依赖方向。实现、规范、本回执与审核快照同提交保存；尚未合入 main。
+
+| 原约定 | 交付与验证 |
+| --- | --- |
+| 只读任务列表 | WorkflowReader.list_tasks 返回 TaskPage/TaskSummary，按 accepted_at、task_id 倒序进行 keyset 分页；状态、历史主题筛选及游标筛选绑定通过。长中文主题使用固定长度筛选指纹，原样继续翻页成功；非法与 UTF-8 无效游标拒绝为 INVALID_PAGE |
+| HTTP 列表及事件 | GET /tasks、/tasks/{id}/events 使用 Bearer 鉴权，分页结果与读取器逐字段一致；重复或非法参数 400、未知任务 404。只读测试验证未完成状态不被恢复且 SQLite user_version 仍为 1 |
+| SSE 运行中与终态 | 两视图运行中收到新增事件；after_seq、Last-Event-ID 恢复及显式游标优先通过。succeeded/failed/interrupted 均先读完 510 条多页事件再发送 terminal 并关闭；model 视图以持久状态判终。JSON 代理字符在事件 payload 和终态结果中可逆保留 |
+| 流生命周期与错误 | 心跳、断连清理、服务关闭取消被慢客户端阻塞的写入通过；响应头发送后的存储失败通过安全 error 帧结束，发送前仍返回 HTTP 503，不泄露底层异常 |
+| 服务概览 | active_tasks 计已提交 accepted/running；注册数量、成功配置版本、最后重载尝试状态及启动 I/O 配置均正确。坏配置重载只更新失败尝试状态，保留成功版本和配置 |
+
+实际验证使用独立 Python 3.12 虚拟环境，依赖只读复用已约束的项目环境；`-I` 导入路径确认指向本工作树。`python -m pip install -c constraints.txt --no-build-isolation --no-deps -e ".[production]"` 与 `pip check` 通过；构建时临时目录设为本树 build/tmp，测试前恢复原 TEMP/TMP。
+
+- 最终 `python -m pytest -q --junitxml=build/srv03-contracts-delivery.xml`：**296 项、12 个子测试通过，0 跳过，109.35 秒**。日志为本地 `build/srv03-pytest-delivery.log`；JUnit 核实生产架构扫描和离线端到端各实际执行 1 项，0 失败。两条 Pydantic 序列化警告来自既有并发隔离测试。专项 31 项另行通过。
+- `check_doc_sync.py --base main`、`--base HEAD` 及新服务模块、任务列表回归的承接规范断言通过；复核了部署、任务、事件、架构与领域说明。未新增依赖、顶层生产包、跨层导入方向或 SQLite 版本。
+- 独立代理复核发现 SSE 代理字符编码和长中文主题游标两个边界，均先实际复现失败再修复；回归证据分别在 `build/srv03-sse-unicode-red.log` 与 `build/srv03-long-topic-red.log`，最终完整门禁包含修复。首轮安装 TEMP/TMP 误延续到测试时，22 项知识相关测试因样本位于父 Git 目录内失败，1 项启动器测试因实例目录在源码内失败；原始 23 失败、272 通过回执保存在 `build/srv03-pytest.log`，未修改测试契约规避。
+
+验收使用本机模型替身，没有调用真实远端模型。SSE 是已提交事件的轮询流，不提供逐 Token 输出，也不等待执行终态后的可选评估；精确协议见[部署规范](../../specs/deployment.md#deploy-006-任务观测与-sse)。SRV-04 的取消终态与 Token 策略仍待开发者决定。
+
+---
+
+#### SRV-02 / SRV-03 集成回执（2026-12-07）
+
+集成分支：`codex/stage1-routing-observability`，基准 `main` `b7b4d55`。两项分别由独立代理在 `task/SRV-02`（`5963ce8`）与 `task/SRV-03`（`dd64a94`）交付；主会话核对共享服务入口，保留完整的选路、原子重载、重载状态与观测注册语义，部署规范按 DEPLOY-005 / DEPLOY-006 并存。没有新增依赖、SQLite schema 版本或跨层导入方向。
+
+- [组合 HTTP 验收](../../../tests/test_service_integration.py)在旧基线因缺少 GET /tasks 实际失败，在集成后通过。测试在受理暂停时建立 SSE，随后移除旧 Agent 并更新规则，核对旧路由回执、旧 Agent 结果与完整流式事件；再核对失败重载的状态、仍生效的新规则和被移除主题的历史查询。
+- 最终项目虚拟环境 editable 安装及 `pip check` 通过。安装临时目录使用项目 `build/tmp`，测试在新的 shell 中使用系统临时目录。
+- `python -m pytest -q --junitxml=build/srv02-srv03-contracts.xml`：319 项、12 个子测试通过，0 跳过，113.93 秒。日志为本地 `build/srv02-srv03-integration.log`；JUnit 确认架构扫描与离线端到端实际执行。两条 Pydantic 序列化警告来自既有并发隔离测试。
+- 独立代理复核确认 Unicode SSE 与长主题游标两项缺陷已修复，最终合并没有遗漏；其余生产文件及独立测试与各自已验证工作树内容一致。文档影响检查、新文件承接归属及 143 个相对链接目标核验通过。
+- 外部 `codex review` 未完成：CLI 工具遇到 Windows 进程身份错误，无法读取源码；后备的完整源码输入动作被自动审批拒绝，理由是未授权向该外部服务发送代码。本次审查证据是已明确授权的本聊天独立代理复核，不能记为 CLI 自动审查通过。
+
+本地交付包含实现、规范、验收证据和合并后的知识快照；尚未推送或合入 main。SRV-04 保持待安排，其前置合并及两项行为决定仍未满足。
+
 ---
 
 ### SRV-04：执行保护（任务取消、超时、最大步数与 Token 用量采集）

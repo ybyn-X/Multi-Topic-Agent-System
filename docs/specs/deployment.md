@@ -150,6 +150,36 @@ regex = '订单[0-9]+'
 
 未知目标、重复 ID、无效表达式、非法字段或文件在采集校验期间继续变化会拒绝整次启动或重载。重载返回统一的安全错误摘要，保留旧路由表、Agent 配置和 revision；删除被规则引用的 Agent 时必须同步修改相关规则。默认 routes.toml 删除后成功重载会恢复无规则状态；显式 routes_file 缺失会拒绝重载。[路由回归测试](../../tests/test_service_routing.py)覆盖匹配顺序、显式优先、错误回退、规则文件变化与在途版本隔离。
 
+## DEPLOY-006 任务观测与 SSE
+
+以下接口均使用相同的 Bearer 鉴权。没有有效令牌返回 401；未知任务返回 404。查询参数非法、重复或包含未知字段返回 HTTP 400 `INVALID_PAGE`；读取存储失败返回 503 `STORE_UNAVAILABLE`。参数中的整数使用非负十进制字符串。
+
+| 接口 | 参数与响应 |
+| --- | --- |
+| `GET /tasks` | 可选 status、topic、limit（默认 50，1..200）、cursor。返回 `{tasks: [...], next_cursor: string或null}`。摘要字段、倒序、筛选和游标约束见[任务列表](task-execution.md#任务列表) |
+| `GET /tasks/{id}/events` | 可选 view（默认 program，可选 model）、after_seq（默认 0）、limit（默认 100，1..500）。直接返回读取器的 `{events: [...], next_after_seq: 整数}`，不改变事件内容及序号；[事件分页约束](event-query.md#event-001-查询与分页) |
+| `GET /tasks/{id}/stream` | 接受与 events 相同的查询参数，以 `text/event-stream` 推送下表事件。未传 after_seq 时可用 Last-Event-ID 请求头恢复；显式 after_seq 优先 |
+| `GET /status` | 无查询参数。返回 active_tasks、agent_count、topic_count、revision、reload_at、last_reload、io_limits，含义见下文 |
+
+SSE 使用 UTF-8，每帧以空行分隔，JSON 位于单行 `data:`。它是已提交事件的增量流；需要逐 Token 内容时不能据此假定模型支持该能力。
+
+| SSE event | data 与含义 |
+| --- | --- |
+| `snapshot` | `{task: TaskRecord, next_after_seq: 请求游标}`，连接建立后首先返回当前状态快照；TaskRecord 与 GET /tasks/{id} 相同 |
+| `workflow` | 一条完整 EventRecord；`id:` 为其 seq，按选定视图逐页递增；不重写事件类型 kind |
+| `terminal` | `{task: TaskRecord, next_after_seq: 已发送的最后游标}`；确认 succeeded、failed 或 interrupted 后，读完该视图的已提交尾页再发送并关闭连接。model 视图没有任务生命周期事件时仍会正常结束 |
+| `error` | `{error: 安全错误码}`；已发送响应头后存储读取失败以此结束，不再改写 HTTP 状态或输出底层异常 |
+
+服务每 0.25 秒检查新状态和事件，空闲 15 秒发送 `: heartbeat` 注释保活。客户端断开会结束该连接的轮询；服务关闭会取消活动流，包括等慢客户端写出的请求。每个流直接读取持久事件，没有另建事件缓存或常驻订阅任务。客户端重连须保留任务、视图和最后收到的 workflow id；终态连接可以直接恢复读到 terminal。执行终态之后的可选评估不属于本流等待范围；服务当前注册的单节点主题未配置评估器。
+
+`active_tasks` 是某次只读快照中 accepted/running 的任务总数；不计终态后的评估。`agent_count`、`topic_count`、`revision` 来自当前生效配置；`reload_at` 为最近成功快照的 UTC 时间（含启动快照）。`last_reload` 为 `{at, status}`：启动时是 `{at: null, status: "not_requested"}`，每次管理重载后记录尝试时间和 succeeded/failed；失败不改变 revision、reload_at 或注册表。`io_limits` 为 `{active, queued}`，报告启动时实际采用的 I/O 配置，重载中修改这两项仍需重启。概览不返回配置路径、提示词、输入正文或凭据。
+
+沿用上文的 `$base` 与 `$headers`，列表调用可用 `Invoke-RestMethod "$base/tasks?status=running&limit=20" -Headers $headers`；事件调用可用 `Invoke-RestMethod "$base/tasks/$($job.task_id)/events?view=program" -Headers $headers`。浏览器原生 EventSource 无法直接设置本接口所需的 Authorization 头，应用应使用支持请求头的流式 HTTP 客户端。
+
+[观测回归测试](../../tests/test_service_observability.py)验证 HTTP 与读取器结果一致、鉴权及参数错误、两视图增量与断点恢复、三终态跨页排空、心跳断连、存储失败及关闭时的清理。
+
+[组合验收](../../tests/test_service_integration.py)覆盖受理期间移除路由目标并重载：旧任务的路由回执、状态与完整 SSE 事件保持一致，新提交使用新规则；重载失败后服务概览和旧规则继续可用。
+
 ## Linux 常驻运行和升级
 
 仓库附带 [systemd 单元](../../deploy/agent-workflow.service)。下面是 Ubuntu 首次部署的完整路径。从包含安装器的检出根目录以部署者账号执行。系统需具备 Python 3.12 的 venv 模块。
@@ -182,6 +212,6 @@ systemctl status agent-workflow
 curl --fail http://127.0.0.1:8765/health
 ```
 
-服务日志通过 `journalctl -u agent-workflow` 查看。监听范围为本机，令牌持有者可提交任务并查询已知任务号。对公网开放或按用户划分访问权限需要另设接入策略。
+服务日志通过 `journalctl -u agent-workflow` 查看。监听范围为本机，令牌持有者可提交任务、列出已有任务并查询其状态与事件。对公网开放或按用户划分访问权限需要另设接入策略。
 
 升级时先将新提交安装到另一个发布目录，检查 `REVISION`，停旧服务后备份完整的 `state_dir` 与部署配置。切换启动路径（systemd 使用 `current`），用相同配置启动并查询升级前的一个成功任务。回退前确认新旧版本的数据兼容性；如需恢复备份，先停服务并保留切换后新产生的数据。任务记录和工作文件应按业务保留期处理。

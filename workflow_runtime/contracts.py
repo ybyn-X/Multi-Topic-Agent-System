@@ -52,6 +52,23 @@ class TaskRecord:
 
 
 @dataclass(frozen=True)
+class TaskSummary:
+    task_id: str
+    topic: str
+    status: str
+    accepted_at: str
+    started_at: str | None
+    ended_at: str | None
+    evaluation_status: str
+
+
+@dataclass(frozen=True)
+class TaskPage:
+    tasks: tuple[TaskSummary, ...]
+    next_cursor: str | None
+
+
+@dataclass(frozen=True)
 class EventRecord:
     task_id: str
     seq: int

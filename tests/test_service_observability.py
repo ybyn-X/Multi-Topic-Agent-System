@@ -1,0 +1,298 @@
+"""Exercise authenticated observation over real HTTP and a live SQLite host."""
+import asyncio
+from contextlib import asynccontextmanager
+from dataclasses import asdict
+import json
+
+from aiohttp import web
+from aiohttp.test_utils import TestClient, TestServer
+import pytest
+
+from task_service.__main__ import RUNTIME, application
+from task_service import observability
+from tests.test_deployment import write_agent
+from workflow_runtime.contracts import StoreUnavailable
+from workflow_runtime.journal import Event, RunContext
+
+
+AUTH = {'Authorization': 'Bearer local-observe-token'}
+
+
+@pytest.fixture
+def service(tmp_path, monkeypatch):
+    config = tmp_path / 'config'
+    write_agent(config, 'shipping')
+    write_agent(config, 'general')
+    settings = tmp_path / 'service.toml'
+    settings.write_text('agent="shipping"\nconfig_dir="config"\nstate_dir="state"\n', encoding='utf-8')
+    monkeypatch.setenv('TASK_API_TOKEN', 'local-observe-token')
+    monkeypatch.setattr(observability, 'POLL_SECONDS', 0.01)
+    monkeypatch.setattr(observability, 'HEARTBEAT_SECONDS', 0.03)
+
+    @asynccontextmanager
+    async def start():
+        app, _ = application(settings)
+        async with TestClient(TestServer(app)) as client:
+            yield app, client, settings
+
+    return start
+
+
+async def frame(response):
+    lines = []
+    while True:
+        line = await asyncio.wait_for(response.content.readline(), 5)
+        if not line:
+            return None
+        if line == b'\n':
+            if not lines:
+                continue
+            fields = dict(line.split(':', 1) for line in lines)
+            if '' in fields:
+                return {'comment': fields[''].strip()}
+            result = {'event': fields['event'].strip(), 'data': json.loads(fields['data'])}
+            if 'id' in fields:
+                result['id'] = int(fields['id'])
+            return result
+        lines.append(line.decode().rstrip('\n'))
+
+
+async def all_frames(response):
+    frames = []
+    while (item := await frame(response)) is not None:
+        if 'event' in item:
+            frames.append(item)
+    return frames
+
+
+async def accepted(runtime, task_id='probe', topic='shipping'):
+    ctx = RunContext(task_id)
+    await runtime.lifecycle.accept(ctx, topic)
+    return ctx
+
+
+async def wait_stream_cleanup(app):
+    async with asyncio.timeout(2):
+        while app[observability.STREAM_TASKS]:
+            await asyncio.sleep(0.01)
+
+
+def test_http_lists_events_and_status_preserve_reader_results(service):
+    async def scenario():
+        async with service() as (app, client, settings):
+            runtime = app[RUNTIME]
+            for path in ('/tasks', '/status', '/tasks/missing/events', '/tasks/missing/stream'):
+                assert (await client.get(path)).status == 401
+            initial = await (await client.get('/status', headers=AUTH)).json()
+            assert initial['active_tasks'] == 0 and initial['agent_count'] == initial['topic_count'] == 2
+            assert initial['revision'] == 1 and initial['reload_at']
+            assert initial['last_reload'] == {'at': None, 'status': 'not_requested'}
+            assert initial['io_limits'] == {'active': 4, 'queued': 8}
+            a = await accepted(runtime, 'a')
+            b = await accepted(runtime, 'b', 'general')
+            await runtime.lifecycle.start_task(b)
+            c = await accepted(runtime, 'c')
+            await runtime.lifecycle.start_task(c)
+            await runtime.lifecycle.end_task(c, 'failed', failure={'code': 'TEST_FAILURE'})
+            await runtime.journal.emit(a, Event('sample', {'answer': 'safe'}, model=True))
+            listing = await (await client.get('/tasks?limit=2', headers=AUTH)).json()
+            assert listing == json.loads(json.dumps(asdict(await runtime.list_tasks(limit=2))))
+            assert listing['next_cursor']
+            second = await (await client.get('/tasks', params={'limit': '2', 'cursor': listing['next_cursor']}, headers=AUTH)).json()
+            assert [t['task_id'] for t in listing['tasks'] + second['tasks']] == ['c', 'b', 'a']
+            for view in ('program', 'model'):
+                for after_seq in (0, 1, 100):
+                    query = {'view': view, 'after_seq': str(after_seq), 'limit': '1'}
+                    response = await client.get('/tasks/a/events', params=query, headers=AUTH)
+                    assert response.status == 200
+                    expected = asdict(await runtime.events('a', view=view, after_seq=after_seq, limit=1))
+                    assert await response.json() == json.loads(json.dumps(expected))
+            filtered = await (await client.get('/tasks?topic=shipping&status=accepted&limit=2', headers=AUTH)).json()
+            assert [t['task_id'] for t in filtered['tasks']] == ['a']
+            current = await (await client.get('/status', headers=AUTH)).json()
+            assert current['active_tasks'] == 2
+            settings.write_text(settings.read_text() + 'io_active_limit=1\n', encoding='utf-8')
+            assert (await client.post('/admin/reload', headers=AUTH)).status == 200
+            reloaded = await (await client.get('/status', headers=AUTH)).json()
+            assert reloaded['last_reload']['status'] == 'succeeded' and reloaded['last_reload']['at']
+            assert reloaded['revision'] == 2 and reloaded['io_limits'] == initial['io_limits']
+            settings.write_text('private-secret = [', encoding='utf-8')
+            assert (await client.post('/admin/reload', headers=AUTH)).status == 400
+            rejected = await (await client.get('/status', headers=AUTH)).json()
+            assert rejected['last_reload']['status'] == 'failed' and rejected['last_reload']['at']
+            assert rejected['reload_at'] == reloaded['reload_at'] and rejected['revision'] == 2
+            assert 'private-secret' not in json.dumps(rejected)
+            assert 'local-observe-token' not in json.dumps(rejected)
+            for path in ('/tasks/missing/events', '/tasks/missing/stream'):
+                assert (await client.get(path, headers=AUTH)).status == 404
+            for path in ('/tasks?limit=0', '/tasks?limit=201', '/tasks?status=cancelled', '/tasks?topic=',
+                         '/tasks?cursor=broken', '/tasks?limit=2&limit=3', '/tasks?unexpected=1',
+                         '/tasks/missing/events?view=bad', '/tasks/a/events?after_seq=-1',
+                         '/tasks/a/events?after_seq=9223372036854775808', '/tasks/a/events?limit=501',
+                         '/tasks/a/events?limit=1.5', '/tasks/a/stream?view=bad', '/tasks/a/stream?limit=0',
+                         '/tasks/a/stream?after_seq=1&after_seq=2', '/status?unknown=1'):
+                response = await client.get(path, headers=AUTH)
+                assert response.status == 400, path
+                assert await response.json() == {'error': 'INVALID_PAGE'}
+            assert (await client.get('/tasks/a/stream', headers={**AUTH, 'Last-Event-ID': 'bad'})).status == 400
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize('view', ['program', 'model'])
+def test_live_stream_incremental_events_terminal_and_resume(service, monkeypatch, view):
+    async def scenario():
+        async with service() as (app, client, _):
+            runtime = app[RUNTIME]
+            ready, release = asyncio.Event(), asyncio.Event()
+            end_task = runtime.lifecycle.end_task
+
+            async def pause_finish(*args, **kwargs):
+                ready.set()
+                await asyncio.wait_for(release.wait(), 10)
+                return await end_task(*args, **kwargs)
+
+            monkeypatch.setattr(runtime.lifecycle, 'end_task', pause_finish)
+            response = await client.post('/tasks', json={'text': 'hello'}, headers=AUTH)
+            handle = await response.json()
+            task_id = handle['task_id']
+            try:
+                await asyncio.wait_for(ready.wait(), 5)
+                response = await client.get(f'/tasks/{task_id}/stream?view={view}&limit=2', headers=AUTH)
+                assert response.status == 200 and response.content_type == 'text/event-stream'
+                snapshot = await frame(response)
+                assert snapshot['event'] == 'snapshot' and snapshot['data']['task']['status'] == 'running'
+                await runtime.journal.emit(RunContext(task_id), Event('probe.incremental', {'n': 1}, model=True))
+                seen = []
+                while True:
+                    item = await frame(response)
+                    if item.get('event') == 'workflow':
+                        seen.append(item)
+                        if item['data']['kind'] == 'probe.incremental':
+                            break
+                release.set()
+                tail = await all_frames(response)
+                seen.extend(item for item in tail if item['event'] == 'workflow')
+                assert tail[-1]['event'] == 'terminal'
+                assert tail[-1]['data']['task']['status'] == 'succeeded'
+                record = await runtime.wait(task_id)
+                expected = (await runtime.events(task_id, view=view, limit=500)).events
+                assert [item['data'] for item in seen] == [asdict(event) for event in expected]
+                assert [item['id'] for item in seen] == [event.seq for event in expected]
+                assert tail[-1]['data']['next_after_seq'] == expected[-1].seq
+                assert tail[-1]['data']['task']['result'] == record.result
+                await wait_stream_cleanup(app)
+                resumed = await client.get(f'/tasks/{task_id}/stream?view={view}&limit=1',
+                                           headers={**AUTH, 'Last-Event-ID': str(expected[0].seq)})
+                replay = await all_frames(resumed)
+                assert replay[0]['event'] == 'snapshot' and replay[-1]['event'] == 'terminal'
+                assert [item['data'] for item in replay if item['event'] == 'workflow'] == [asdict(e) for e in expected[1:]]
+                override = await client.get(f'/tasks/{task_id}/stream?view={view}&after_seq={expected[-1].seq}',
+                                           headers={**AUTH, 'Last-Event-ID': 'invalid-but-overridden'})
+                assert [item['event'] for item in await all_frames(override)] == ['snapshot', 'terminal']
+            finally:
+                release.set()
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize('terminal', ['succeeded', 'failed', 'interrupted'])
+def test_terminal_stream_drains_every_page(service, terminal):
+    async def scenario():
+        async with service() as (app, client, _):
+            runtime = app[RUNTIME]
+            ctx = await accepted(runtime)
+            await runtime.lifecycle.start_task(ctx)
+            await runtime.journal.emit(ctx, Event('sample'), *(Event('sample') for _ in range(505)))
+            await runtime.journal.emit(ctx, Event('escaped-unicode', {'value': '\ud800'}))
+            result = {'value': '\ud800'} if terminal == 'succeeded' else None
+            await runtime.lifecycle.end_task(ctx, terminal, result=result)
+            response = await client.get('/tasks/probe/stream?limit=200', headers=AUTH)
+            frames = await all_frames(response)
+            assert frames[0]['event'] == 'snapshot'
+            assert frames[-1]['event'] == 'terminal' and frames[-1]['data']['task']['status'] == terminal
+            seen = [item for item in frames if item['event'] == 'workflow']
+            assert len(seen) == 510 and [item['id'] for item in seen] == list(range(1, 511))
+            assert seen[-2]['data']['payload'] == {'value': '\ud800'}
+            assert frames[-1]['data']['task']['result'] == result
+            assert seen[-1]['data']['kind'] == 'task.' + terminal
+            assert frames[-1]['data']['next_after_seq'] == 510
+            await wait_stream_cleanup(app)
+    asyncio.run(scenario())
+
+
+def test_stream_heartbeat_disconnect_and_prepared_storage_error(service, monkeypatch):
+    async def scenario():
+        async with service() as (app, client, _):
+            runtime = app[RUNTIME]
+            await accepted(runtime)
+            response = await client.get('/tasks/probe/stream?after_seq=1', headers=AUTH)
+            assert (await frame(response))['event'] == 'snapshot'
+            assert await frame(response) == {'comment': 'heartbeat'}
+            response.close()
+            await wait_stream_cleanup(app)
+            read_events = runtime.events
+            calls = 0
+
+            async def failing_events(*args, **kwargs):
+                nonlocal calls
+                calls += 1
+                if calls > 1:
+                    raise StoreUnavailable() from RuntimeError('private-secret')
+                return await read_events(*args, **kwargs)
+
+            monkeypatch.setattr(runtime, 'events', failing_events)
+            response = await client.get('/tasks/probe/stream', headers=AUTH)
+            frames = await all_frames(response)
+            assert response.status == 200
+            assert frames[-1] == {'event': 'error', 'data': {'error': 'STORE_UNAVAILABLE'}}
+            assert 'private-secret' not in json.dumps(frames)
+            await wait_stream_cleanup(app)
+            # A failure before headers are sent still uses the normal HTTP error.
+            response = await client.get('/tasks/probe/stream', headers=AUTH)
+            assert response.status == 503 and await response.json() == {'error': 'STORE_UNAVAILABLE'}
+    asyncio.run(scenario())
+
+
+def test_shutdown_cancels_stream_blocked_on_slow_client(service, monkeypatch):
+    async def scenario():
+        async with service() as (app, client, _):
+            await accepted(app[RUNTIME])
+            blocked = asyncio.Event()
+            write = web.StreamResponse.write
+
+            async def slow_write(self, data):
+                if b'event: workflow' in data:
+                    blocked.set()
+                    await asyncio.Future()
+                return await write(self, data)
+
+            monkeypatch.setattr(web.StreamResponse, 'write', slow_write)
+            response = await client.get('/tasks/probe/stream', headers=AUTH)
+            assert (await frame(response))['event'] == 'snapshot'
+            await asyncio.wait_for(blocked.wait(), 5)
+            assert app[observability.STREAM_TASKS]
+            await asyncio.wait_for(app.shutdown(), 2)
+            assert not app[observability.STREAM_TASKS]
+            response.close()
+    asyncio.run(scenario())
+
+
+def test_long_unicode_topic_cursor_roundtrips_in_reader_and_http(service):
+    async def scenario():
+        async with service() as (app, client, _):
+            runtime = app[RUNTIME]
+            topic = '中' * 500
+            await accepted(runtime, 'long-a', topic)
+            await accepted(runtime, 'long-b', topic)
+            first = await runtime.list_tasks(topic=topic, limit=1)
+            assert first.next_cursor
+            second = await runtime.list_tasks(topic=topic, limit=1, cursor=first.next_cursor)
+            assert [t.task_id for t in first.tasks + second.tasks] == ['long-b', 'long-a']
+            assert second.next_cursor is None
+            response = await client.get('/tasks', params={'topic': topic, 'limit': '1'}, headers=AUTH)
+            assert response.status == 200
+            page = await response.json()
+            response = await client.get('/tasks', params={'topic': topic, 'limit': '1',
+                'cursor': page['next_cursor']}, headers=AUTH)
+            assert response.status == 200
+            assert [t['task_id'] for t in (await response.json())['tasks']] == ['long-a']
+    asyncio.run(scenario())

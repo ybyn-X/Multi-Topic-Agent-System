@@ -11,7 +11,7 @@
 | data_dir | 本地数据目录，必要时由宿主创建；同一目录同时只允许一个写宿主 |
 | limits | None 或 RuntimeLimits，省略时不启用该资源限额配置 |
 | policies | None 或 RuntimePolicies；可提供 config_dir、离线模型工厂 model_factory、脱敏字面值 sensitive_values |
-| `async with open_reader(data_dir)` | 获取只读查询入口，仅提供 get 与 events，不创建任务、不抢写锁、不触发恢复；存储可用性在实际查询时检查 |
+| `async with open_reader(data_dir)` | 获取只读查询入口，提供 get、events、list_tasks 与 active_task_count，不创建任务、不抢写锁、不触发恢复；存储可用性在实际查询时检查 |
 
 正常关闭先停止新受理，等待已受理执行、评估和资源工作收尾，再释放宿主所有权。不应通过删除锁文件接管正在运行的宿主。
 
@@ -45,6 +45,8 @@
 | `await runtime.get(task_id)` / `await reader.get(task_id)` | 返回已提交的 TaskRecord 快照，不等待执行或评估完成 |
 | `await runtime.wait(task_id)` | 等待该宿主仍在执行的任务及已配置评估收尾，再读取 TaskRecord；对没有当前执行工作的已有记录直接读取，不启动重跑 |
 | `await runtime.events(...)` / `await reader.events(...)` | 返回 EventPage，参数、字段和错误见事件查询规范 |
+| `await reader.list_tasks(*, status=None, topic=None, limit=50, cursor=None)` | 返回 TaskPage；宿主继承同一只读接口，分页规则见下文 |
+| `await reader.active_task_count()` | 返回同一只读快照中 accepted 与 running 任务总数；不包含终态后仍在进行的评估 |
 
 TaskRecord 的字段如下：
 
@@ -61,6 +63,16 @@ TaskRecord 的字段如下：
 | nodes | NodeRecord 元组，包含已经开始过的节点记录，不把未执行节点伪造为成功 |
 
 NodeRecord 包含 task_id、node_run_id、node_key、parent_run_ids、status、started_at、ended_at 和 output。parent_run_ids 表示实际父节点执行标识；output 为声明的 JSON 对象或 None。节点运行记录不能代替任务终态。
+
+### 任务列表
+
+`list_tasks` 按 `accepted_at DESC, task_id DESC` 返回已提交任务摘要。同一受理时间使用任务号倒序打破并列；`status` 可按 TASK-004 的单个状态精确筛选，`topic` 为非空 UTF-8 字符串，按保存的主题精确筛选，不要求该主题当前仍已注册。省略筛选条件表示全部；未知主题返回空页。
+
+`limit` 是 1..200 的整数（不接受 bool），默认 50。TaskPage 包含 `tasks: tuple[TaskSummary, ...]` 和 `next_cursor: str | None`。TaskSummary 只含 task_id、topic、status、accepted_at、started_at、ended_at、evaluation_status，不含任务结果、节点输出或输入正文。需要详情时再调用 get。
+
+有后续记录时返回不透明游标，下页传原游标及相同的 status/topic；页长可变。无后续记录时 next_cursor 为 None。游标绑定筛选条件与最后一条记录的排序位置；损坏游标、筛选不一致、无效状态或页长均报 INVALID_PAGE。每一页单独读取当前已提交快照；翻页期间新受理且排在游标之前的任务不会挤入后续页，状态变化仍可能使记录加入或离开筛选结果。分页不承诺跨请求冻结整个任务集合。
+
+这些查询只打开 SQLite 只读连接，不获取写宿主锁、不恢复旧任务、不升级 schema；当前仍使用 user_version=1。HTTP 列表与服务概览见[部署规范](deployment.md#deploy-006-任务观测与-sse)。
 
 ## TASK-004 执行状态
 
@@ -96,7 +108,7 @@ accepted | running → interrupted（宿主接管时）
 | submit 抛错 | RUNTIME_CLOSED | 宿主已关闭受理 |
 | submit 抛错 | UNKNOWN_TOPIC / INVALID_INPUT / INVALID_WORKSPACE | 受理前校验失败，不创建该任务 |
 | get、wait、events 抛错 | TASK_NOT_FOUND | 查询不到该任务；events 的分页参数还须先合法 |
-| events 抛错 | INVALID_PAGE | 视图、游标或页长非法 |
+| events、list_tasks 抛错 | INVALID_PAGE | 视图、筛选、游标或页长非法 |
 | 打开写宿主时抛错 | STORE_IN_USE | 同目录已有写宿主 |
 | 打开写存储时抛错 | UNSUPPORTED_STORE_VERSION | 数据库版本不受支持，不自动降级或重建 |
 | 提交、执行收尾或查询抛错 | STORE_UNAVAILABLE | 存储操作未可靠完成，不确认未提交的受理或终态 |
@@ -142,6 +154,7 @@ get 可以在评估 pending 时返回执行终态；wait 等待本宿主的评�
 | TASK-002 模型被阻塞 | submit 已返回 task_id，独立读者可查运行状态；放行后重开读取器取得同一结果 | [test_submit_before_model_release_and_read_after_reopen](../../tests/workflows/test_01_submit_and_read_task.py) |
 | TASK-002 主题、输入或工作区无效 | 抛出对应错误，任务和事件表没有该次记录 | [test_rejects_before_acceptance](../../tests/workflows/test_01_submit_and_read_task.py) |
 | TASK-002 相同输入再次提交 | 两个不同任务号，记录互不串用 | [test_distinct_ids_and_scoped_exclusive_pagination](../../tests/workflows/test_01_submit_and_read_task.py) |
+| TASK-003 任务列表 | 同时刻排序稳定、过滤及游标绑定正确；翻页间插入新任务不重复旧页，只读查询保留未完成状态且 schema 不变 | [test_readonly_task_pages_filters_ties_and_concurrent_insert](../../tests/workflows/test_12_list_tasks.py) |
 | TASK-004 受理／成功事务无法提交 | 不返回虚假受理，不暴露未提交成功 | [test_refused_acceptance_commit_has_no_handle_or_rows](../../tests/workflows/test_01_submit_and_read_task.py)、[test_refused_success_commit_readers_see_previous_state_and_events](../../tests/workflows/test_01_submit_and_read_task.py) |
 | TASK-005 输入绑定 | 模型只收到声明的上游产物，关联留在本任务 | [test_actual_model_receives_only_bound_summary_and_lineage_is_task_local](../../tests/workflows/test_04_bind_declared_outputs.py) |
 | TASK-005 多分支 | 仅选中的分支执行，最后一个依赖完成后汇合一次 | [test_only_selected_models_enter_and_join_once_after_last_commit](../../tests/workflows/test_05_join_selected_branches.py) |

@@ -105,7 +105,8 @@
         "tests/workflows/test_04_bind_declared_outputs.py",
         "tests/workflows/test_05_join_selected_branches.py",
         "tests/workflows/test_09_contain_node_failures.py",
-        "tests/workflows/test_11_verify_workflows_end_to_end.py"
+        "tests/workflows/test_11_verify_workflows_end_to_end.py",
+        "tests/workflows/test_12_list_tasks.py"
       ],
       "also_review": [
         "workflow_runtime/*",
