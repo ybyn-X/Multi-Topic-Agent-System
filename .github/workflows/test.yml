@@ -8,6 +8,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       run_tests: ${{ steps.filter.outputs.run_tests }}
+      run_frontend: ${{ steps.filter.outputs.run_frontend }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -25,6 +26,7 @@ jobs:
           event = os.environ["EVENT_NAME"]
           if event == "workflow_dispatch":
               run_tests = True
+              run_frontend = True
           else:
               base = os.environ["PR_BASE_SHA"] if event == "pull_request" else os.environ["PUSH_BEFORE_SHA"]
               reachable = bool(base) and set(base) != {"0"} and subprocess.run(
@@ -35,15 +37,18 @@ jobs:
                   base = probe.stdout.strip() if probe.returncode == 0 else ""
               if not base:
                   run_tests = True
+                  run_frontend = True
               else:
                   diff = subprocess.run(["git", "diff", "--name-only", f"{base}..HEAD"], check=True, capture_output=True, text=True)
                   files = [line.strip() for line in diff.stdout.splitlines() if line.strip()]
                   ignored = lambda p: p.startswith("docs/plans/") or p == "docs/architecture/knowledge-baseline.json"
                   run_tests = any(not ignored(path) for path in files) if files else False
+                  run_frontend = any(path.startswith("frontend/") or path == ".github/workflows/test.yml" for path in files)
 
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
               fh.write(f"run_tests={'true' if run_tests else 'false'}\n")
-          print(f"run_tests={'true' if run_tests else 'false'}")
+              fh.write(f"run_frontend={'true' if run_frontend else 'false'}\n")
+          print(f"run_tests={'true' if run_tests else 'false'} run_frontend={'true' if run_frontend else 'false'}")
           PY
 
   contracts:
@@ -96,3 +101,36 @@ jobs:
           python -B "$source_dir/deploy/install.py" --revision "$GITHUB_SHA" --target "$root/release"
           test "$(cat "$root/release/REVISION")" = "$GITHUB_SHA"
           DEPLOY_TEST_PYTHON="$root/release/venv/bin/python" python -B -m pytest -q -s -p no:cacheprovider "$source_dir/tests/test_deployment.py"
+
+  frontend:
+    needs: changes
+    runs-on: ubuntu-latest
+    steps:
+      - name: Skip frontend checks when frontend/ is unchanged
+        if: needs.changes.outputs.run_frontend != 'true'
+        run: echo "No frontend/ or workflow changes detected; skipping frontend checks."
+      - uses: actions/checkout@v4
+        if: needs.changes.outputs.run_frontend == 'true'
+      - uses: actions/setup-node@v4
+        if: needs.changes.outputs.run_frontend == 'true'
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: frontend/package-lock.json
+      - name: Ensure no production Python files exist under frontend/
+        if: needs.changes.outputs.run_frontend == 'true'
+        shell: bash
+        run: |
+          py_files=$(find frontend -path frontend/node_modules -prune -o -name '*.py' -print)
+          if [ -n "$py_files" ]; then
+            echo "Unexpected .py files under frontend/:"
+            echo "$py_files"
+            exit 1
+          fi
+      - name: Install frontend dependencies and run gates
+        if: needs.changes.outputs.run_frontend == 'true'
+        run: |
+          npm --prefix frontend ci
+          npm --prefix frontend run typecheck
+          npm --prefix frontend run test
+          npm --prefix frontend run build

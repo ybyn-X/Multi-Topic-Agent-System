@@ -4,15 +4,14 @@
 
 | 文档 | 内容 |
 | --- | --- |
-| [当前进度表](current.md) | 活跃任务看板（`待开始`、`进行中`、`待验证`、`待安排 / 阻塞`），会话交接唯一进度入口 |
+| [任务看板入口](current.md) | 指向 GitHub Issues 动态看板、标签约定与 `gh issue list` 接手入口（不再在 Git 中维护动态状态表） |
 | [变更方案模板](proposals/TEMPLATE.md) | 跨模块与复杂任务的通用方案模板（契约、依赖、写域与验收门禁） |
-| [阶段一执行方案](proposals/stage1-service-upgrade.md) | 生产服务层升级（`SRV-01` ~ `SRV-04`）的契约、依赖、写域与验收回执 |
 | [阶段二执行方案](proposals/stage2-flow-observability.md) | 多主题 Agent 链路实时观测面（`UI-01`、`OBS-01`、`OBS-02`、`UI-02`、`OBS-03`）的契约、分层归因与并行排期 |
-| [历史资料索引](archive/README.md) | 已结束工作的复现依据、原始回执和旧任务卡 |
+| [历史资料索引](archive/README.md) | 已结束工作的复现依据、结项方案（含[阶段一执行方案](archive/stage1-service-upgrade.md)）、冻结的 2026-12 归档与旧任务卡 |
 
 ## 跨会话接手
 
-**定位任务。** 从 [AGENTS.md](../../AGENTS.md) 进入[当前进度表](current.md)，可用 `rg -F "发布与 CI" docs/plans/current.md` 或 `rg -F "| REL-01 " docs/plans/current.md` 定位。跨职责任务主责在前；未登记时以当前需求为准。
+**定位任务。** 从 [AGENTS.md](../../AGENTS.md) 进入[任务看板入口](current.md)，运行 `gh issue list --state open` 或 `gh issue list --state open --label status:ready` 定位活跃任务 Issue；未建 Issue 但收到明确新需求时直接建 Issue 或按当前需求推进。
 
 | 职责 | 覆盖范围 |
 | --- | --- |
@@ -23,21 +22,21 @@
 | 开发流程 | 项目知识、架构约束、检查器与跨会话交接 |
 | 发布与 CI | 可发布提交、远端运行、合并检查与独立环境部署 |
 
-**核实真值。** 接手前用 `git status --short --branch`、`git log -3 --oneline`、`git diff HEAD -- <路径>` 及 `??` 新文件核对现状。真值优先级：**代码与行为以源码和测试为准，是否已合入 `main` 以 `git log main` 为准，仓库外配置未实时查询一律标「待核验」，`current.md` 仅作待办与并行调度看板**。若「待验证」项经 `git log main` 确认已合入，接手会话顺手迁入 `archive/`；记录落后先补正，证据缺失标「待验证」并写明重验命令；「阻塞 / 待安排」项仅在依赖满足或获安排后推进。
+**核实真值。** 接手前用 `git status --short --branch`、`git log -3 --oneline`、`git diff HEAD -- <路径>` 及 `??` 新文件核对现状。真值优先级：**代码与行为以源码和测试为准，是否已合入 `main` 以 `git log main` 为准，仓库外配置未实时查询一律标「待核验」，GitHub Issues 仅作任务调度与状态跟踪**。`status:blocked` 项仅在依赖满足或开发者拍板后推进。
 
-**过程落笔与并行协作。** 开工登记稳定编号、职责、范围与执行位置（会话或工作树）；完成验收步、启动长测试前（先写命令与输出位置）、遇阻或交接时更新原行。多会话修改 `current.md` 写回前须重读最新内容且只改自己行；跨工作树接手依赖可见提交或显式移交的补丁与证据。
+**过程落笔与并行协作。** 认领 `status:ready` Issue 时可将其标签切换为 `status:in-progress`（遇阻切回 `status:blocked` 并评论原因），不在 Git 的 `current.md` 中写动态流水，避免并行分支冲突；跨工作树接手依赖可见提交或显式移交的补丁与证据。
 
 ## 方案文档与并行交付规范
 
-- **规划落 `main`，实现走独立分支**：复杂或跨模块方案按[模板](proposals/TEMPLATE.md)写入 `proposals/`，在 `current.md` 登记状态、依赖、分支与锚点，经 `docs/<主题>` PR 合入 `main`。执行者从 `main` 切 `task/<任务编号>` 实施（并行任务各用独立 `git worktree`）；小型单模块改动直接写进 `current.md` 行内。
-- **依赖与写域决定并行**：前置依赖已合入 `main` 且写域无冲突的任务可同时标为 `待开始` 并行；否则保持 `待安排`，不得提前推进。
+- **规划落 `main`，实现走独立分支**：复杂或跨模块方案按[模板](proposals/TEMPLATE.md)写入 `proposals/`，为拆分出的可执行任务创建 GitHub Issue（标 `status:ready` 或 `status:blocked`），经 `docs/<主题>` PR 合入 `main`。执行者从 `main` 切 `task/<任务编号>` 实施（并行任务各用独立 `git worktree`）。
+- **依赖与写域决定并行**：前置依赖已合入 `main` 且写域无冲突的任务可同时标为 `status:ready` 并行；否则保持 `status:blocked`，不得提前推进。
 - **方案粒度**：写清目标与边界、适用版本（日期 + SHA 或工作区指纹）、依赖、写域、外部契约、越界停止条件与可观察验收例；不写死私有函数拆分，也不重复抄写现行 Spec 或架构说明。
-- **共享文件收口**：单任务在 `task/<任务编号>` 直接建 PR；同批并行任务自检后可在集成分支合并、统一解决 `current.md` 与 `docs/architecture/knowledge-baseline.json` 冲突并跑联合门禁再建 PR。分批合入时，后合入者先 `git rebase main` 再运行 `python scripts/check_knowledge.py record` 刷新快照。
+- **共享文件收口**：单任务在 `task/<任务编号>` 直接建 PR；同批并行任务自检后可在集成分支合并、统一解决 `docs/architecture/knowledge-baseline.json` 冲突并跑联合门禁再建 PR。分批合入时，后合入者先 `git rebase main`，**刷新快照前必须复核本分支新增或修改的文档中是否存在已被上游合入改变的前置状态或接口描述**，再运行 `python scripts/check_knowledge.py record`（自动清理已合入 `main` 的过期 review 记录并刷新快照）。
 - **三段式闭环（自动推 PR + 异步复审 + 人工终审）**：
-  1. **执行者自动推 PR 停机**：边界已定任务在独立分支自动完成「实施与本地门禁 → 更新 `current.md` 为 `待验证`（附实跑命令与结果）并刷新快照 → `commit` → 提交后校验（`check_knowledge.py check --require-git`、`check_doc_sync.py --base main`）→ `push` 远端同名分支 → 创建 PR（附门禁证据）」后停机。
-  2. **远端 CI + 独立复审者 PR 异步把关**：代码、架构或跨模块 PR 由 CI 与独立复审者基于固定 commit SHA、PR diff、锁定契约与门禁证据核验。发现缺陷打回执行者在原分支重修重验，不代改业务代码自签；遇越界交开发者拍板；通过后可在 PR 分支补一笔纯文档提交将该行迁入 `archive/`（记 PR 号、验收 SHA 与回执，不虚构 `main` 合并 SHA）。纯计划文档 PR（仅 `docs/plans/**` 与伴随快照）走 CI 快车道，不强制代码复审。
-  3. **唯一人工终审红线**：严禁代理直接 `push main`、自行 `merge PR` 或自行标 `已完成`。开发者负责越界决策、仓库外配置，并在 `CI 全绿 + 独立复审通过`（纯计划为 CI 通过）后合并 PR 并签发 `已完成`。
-- **结项沉淀**：合入 `main` 后，稳定对外契约沉淀至 `docs/specs/`，架构取舍记入 `docs/architecture/adr/`，方案文档移入 `archive/`。
+  1. **执行者自动推 PR 停机**：边界已定任务在独立分支自动完成「实施与本地门禁 → 刷新快照（`check_knowledge.py record`）→ `commit` → 提交后校验（`check_knowledge.py check --require-git`、`check_doc_sync.py --base main`）→ `push` 远端同名分支 → 创建 PR（**PR 正文写明 `Closes #<Issue号>` 及唯一详细执行回执**，含契约对照、改动范围与实跑门禁证据；**不再向共享 `proposals/*.md` 文末追加回执**）」后停机。
+  2. **远端 CI + 独立复审者 PR 异步把关**：代码、架构或跨模块 PR 由 CI 与独立复审者基于固定 commit SHA、PR diff、PR 回执与锁定契约核验。发现缺陷打回执行者在原分支重修重验，不代改业务代码自签；遇越界交开发者拍板。纯计划文档 PR（仅 `docs/plans/**` 与伴随快照）走 CI 快车道，不强制代码复审。
+  3. **唯一人工终审红线与自动关单**：严禁代理直接 `push main`、自行 `merge PR` 或自行关闭未合并任务的 Issue。开发者在 `CI 全绿 + 独立复审通过`（纯计划为 CI 通过）后合并 PR，由 GitHub 依据 `Closes #<Issue号>` 自动关单归档，不再手工搬运 `current.md` 与 `archive/completed-*.md`。
+- **结项沉淀**：专题全部任务合入 `main` 后，稳定对外契约沉淀至 `docs/specs/`，架构取舍记入 `docs/architecture/adr/`，结项方案文档移入 `archive/`。
 
 ## 任务边界与交付对照
 

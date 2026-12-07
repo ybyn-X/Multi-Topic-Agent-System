@@ -13,6 +13,7 @@ import sys
 
 BASELINE = "docs/architecture/knowledge-baseline.json"
 LEGACY_BASELINE = "architecture/knowledge-baseline.json"
+REVIEWS = "docs/architecture/documentation-reviews.json"
 ADR_DIR = "docs/architecture/adr"
 SKIP_DIRS = {".git", "__pycache__", ".venv", "venv", "node_modules"}
 TRANSITIONS = {
@@ -227,11 +228,68 @@ def check(root, require_git=False):
     return f"PASS: {mode}{context}; {len(files)} files, {len(adrs)} ADRs. Semantic review remains required."
 
 
+def _main_watermark(root):
+    bases = []
+    for ref in ("refs/heads/main", "refs/remotes/origin/main"):
+        resolved = git(root, "rev-parse", "--verify", "--quiet", ref)
+        if not resolved or resolved.returncode:
+            continue
+        merged = git(root, "merge-base", "HEAD", ref)
+        if merged and not merged.returncode:
+            sha = merged.stdout.decode().strip()
+            if sha and sha not in bases:
+                bases.append(sha)
+    if not bases:
+        return None
+    watermark = bases[0]
+    for candidate in bases[1:]:
+        is_anc = git(root, "merge-base", "--is-ancestor", watermark, candidate)
+        if is_anc and not is_anc.returncode:
+            watermark = candidate
+    return watermark
+
+
+def prune_expired_reviews(root, versioned):
+    """Drop review entries whose base is a strict ancestor of HEAD's main watermark."""
+    if not versioned:
+        return 0
+    path = root / REVIEWS
+    if not path.is_file():
+        return 0
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return 0
+    if not isinstance(data, dict) or data.get("schema_version") != 1:
+        return 0
+    reviews = data.get("reviews")
+    if not isinstance(reviews, list) or not reviews:
+        return 0
+    watermark = _main_watermark(root)
+    if not watermark:
+        return 0
+    kept = []
+    pruned = 0
+    for item in reviews:
+        base = item.get("base") if isinstance(item, dict) else None
+        if isinstance(base, str) and base and base != watermark:
+            is_anc = git(root, "merge-base", "--is-ancestor", base, watermark)
+            if is_anc and not is_anc.returncode:
+                pruned += 1
+                continue
+        kept.append(item)
+    if pruned:
+        data["reviews"] = kept
+        path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
+    return pruned
+
+
 def record(root, note):
     if not note.strip():
         raise Invalid("A substantive review note is required.")
     versioned = git_root(root)
     saved = baseline(root, required=False)
+    pruned = prune_expired_reviews(root, versioned)
     files = snapshot(root, versioned)
     adrs = read_adrs(root, files)
     protect_history(adrs, saved)
@@ -249,7 +307,8 @@ def record(root, note):
     path = root / BASELINE
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
-    return f"RECORDED: {len(files)} files, {len(adrs)} ADRs. Run check before committing."
+    suffix = f" Pruned {pruned} expired review(s)." if pruned else ""
+    return f"RECORDED: {len(files)} files, {len(adrs)} ADRs.{suffix} Run check before committing."
 
 
 def main():

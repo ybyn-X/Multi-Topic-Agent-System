@@ -45,7 +45,7 @@
 
 ## 4. 交付门禁
 
-每个任务交付前须在独立分支实际执行并将结果写回[当前进度表](../current.md)：
+每个任务交付前须在独立分支实际执行门禁，并将完整执行回执写入 PR 正文（附 `Closes #<Issue号>`）：
 
 ```powershell
 python -m pytest -q
@@ -53,4 +53,4 @@ python scripts/check_doc_sync.py --base main
 python scripts/check_knowledge.py check
 ```
 
-完成语义复核后执行 `python scripts/check_knowledge.py record --note "<任务编号>: <核对内容与实际结果>"`，确认 `check_knowledge.py check` 通过后再提交。并行分支合入 `main` 时，后合入者先 `rebase main` 并重新刷新知识快照。
+完成语义复核后执行 `python scripts/check_knowledge.py record --note "<任务编号>: <核对内容与实际结果>"`（自动清理已合入 `main` 的过期 review 记录），确认 `check_knowledge.py check` 通过后再提交。并行分支合入 `main` 时，后合入者先 `rebase main`、复核文档语义后再刷新知识快照。详细执行回执（契约对照、改动文件、越界核对与完整门禁输出）统一写入 **PR 正文**，不再追加至本方案文件末尾。

@@ -49,7 +49,7 @@ ADR 解释为什么做出决策，代码、配置和实际运行结果说明当�
 1. 开始时执行 `python scripts/check_knowledge.py check`，知道当前基线是否可信。
 2. 修改代码时同时检查业务文档、产品规范、执行计划；涉及架构决策变化时新增 ADR。
 3. 跑与变化有关的验收，以及 `python scripts/check_doc_sync.py --base HEAD`；核对文档里的路径、行为和示例，将证据写入相关文档或 ADR。已提交变更应选择父提交或 PR 基准。
-4. 运行下列命令记录已经完成的审核。`--note` 应写明本次核对了什么及其结果，不能仅写“更新快照”。
+4. 运行下列命令记录已经完成的审核。`--note` 应写明本次核对了什么及其结果，不能仅写“更新快照”。若仓库存在 `main` / `origin/main` 分支，`record` 会自动清理 [复核记录](documentation-reviews.json) 中 `base` 已严格早于当前分支 `main` 水位的过期条目，并在清理后计算快照哈希。
 
 ```powershell
 python scripts/check_knowledge.py record --note "填写本次实际核对的内容与验收结果"

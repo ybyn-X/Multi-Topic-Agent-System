@@ -6,7 +6,7 @@
 
 - `check`：检查工作区与审核快照；通过退出码为 0，快照缺失或漂移为 1。
 - `check --require-git`：还要求 Git 根目录、已提交快照及干净工作区。
-- `record --note <审核说明>`：记录已经完成的审核，不能代替内容审核；缺少必需参数时退出码为 2。
+- `record --note <审核说明>`：记录已经完成的审核，不能代替内容审核；缺少必需参数时退出码为 2。在包含 `main` 或 `origin/main` 的 Git 仓库中，会自动清理 `docs/architecture/documentation-reviews.json` 中 `base` 严格早于当前 `HEAD` 与 `main` 共同祖先的过期复核条目。
 - `--root <路径>`：放在子命令之前，用于指定被检查的项目。
 
 ## 可执行示例

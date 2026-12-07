@@ -4,10 +4,10 @@
 
 ## 新会话接手
 
-1. 先读 `main` 上的[当前进度表](docs/plans/current.md)定位任务行（前置依赖、分支、证据、下一步）；未登记但收到明确新需求时直接登记开工。
-2. 用 `git status --short --branch`、`git log -3 --oneline` 核对工作区，记录落后先补正。认领 `待开始` 从 `main` 切 `task/<任务编号>`（并行用独立 `git worktree`），按链接的 `proposals/` 契约、越界条件与门禁交付；不推进前置未满足的 `待安排`；多候选未指定时按依赖确认分工或问用户。
-3. 关键节点（步骤完成、长测试前、阻塞、交接）及时更新原行并注明执行会话/工作树与交接第一步。边界已定的任务在独立分支（`task/<任务编号>` 或 `docs/<主题>`）自动走完「实施与门禁 → 标 `待验证` 并记快照 → `commit` → 提交后校验 → `push` → 建 PR」后停机，不再停在本地未提交状态反复请示。
-4. **红线**：严禁直接 `push main`、自行合并 PR 或自行签发 `已完成`。三段式闭环与 PR 复审规则见[方案文档与并行交付规范](docs/plans/README.md#方案文档与并行交付规范)。
+1. 运行 `gh issue list --state open`（或访问[任务看板入口](docs/plans/current.md)）定位活跃任务 Issue（前置依赖、标签、方案链接）；未建 Issue 但收到明确新需求时直接建 Issue 或按需求开工。
+2. 用 `git status --short --branch`、`git log -3 --oneline` 核对工作区。认领 `status:ready` Issue 从 `main` 切 `task/<任务编号>`（并行用独立 `git worktree`），按链接的 `proposals/` 契约、越界条件与门禁交付；不推进 `status:blocked` 项；多候选未指定时按依赖确认分工或问用户。
+3. 边界已定的任务在独立分支（`task/<任务编号>` 或 `docs/<主题>`）自动走完「实施与门禁 → 刷新快照 → `commit` → 提交后校验 → `push` → 建 PR（正文写 `Closes #<Issue号>` 与完整执行回执）」后停机，不再停在本地未提交状态反复请示，也不在 Git 中手工维护动态进度表。
+4. **红线**：严禁直接 `push main`、自行合并 PR 或自行关闭未合并任务的 Issue。三段式闭环与 PR 复审规则见[方案文档与并行交付规范](docs/plans/README.md#方案文档与并行交付规范)。
 
 ## 阅读入口
 
