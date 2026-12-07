@@ -1,14 +1,14 @@
 {
   "schema_version": 1,
   "review": {
-    "at_utc": "2026-12-07T08:17:02+00:00",
-    "note": "chore(workflow): archive ENG-06, remove resolved branch-protection blocker, codify truth-source and review-archive rules, and switch test.yml to path-filter job",
-    "git_head_at_review": "ebb2678a51727ab79d3144a3120084d2218f602f"
+    "at_utc": "2026-12-07T08:36:36+00:00",
+    "note": "ci-fix: 在 knowledge-check 与 test 工作流中为不可达的 push before SHA 增加父提交回退，同步更新 repository-workflow.md",
+    "git_head_at_review": "53aa79b8ce7ebef24c7a68ab04c087503446a6f6"
   },
   "files": {
     ".gitattributes": "d60f352d0db1404c70afb4bb8b2ca3fd1c610572aa40720e8a0b7baa7885418c",
-    ".github/workflows/knowledge-check.yml": "0e8bcb180d5a09b831644b12d29c2be541816c4784251d9d337b79554f5265b6",
-    ".github/workflows/test.yml": "2a0d53d7ca3928aa066ebc85bb3c808b00197c44b9683e9821e9ff85a2b02ec0",
+    ".github/workflows/knowledge-check.yml": "05bc54e08805b74bdc89a22bd8053017b6ec4feb26d87e018010339407c8bedf",
+    ".github/workflows/test.yml": "e4beabf02260d7a6c6a36456492918c96b3099fbeeda8130334c0383e9b198e2",
     ".gitignore": "c82d3a6b9dacf35970453f770253fbce0f04e81a80b50f3eadf5d51c84873c0e",
     "AGENTS.md": "5d0461d595f939762483502e9d65391f2e286cea27ea6e2f8a24e4116a9eb4f1",
     "README.md": "efc09489ee1e6af391f02e2fea6f944b0345a2581264a078c9ab61cbb3f2a2c0",
@@ -49,7 +49,7 @@
     "docs/architecture/documentation-sync.md": "baada8d501ef7b41920a0e79cca84a2f556d0193aa9d5772ba39d2cb21d05d94",
     "docs/architecture/import-layers.toml": "fe45814bee206656565e24cafb137c33c92039b3ba61078984fedb4483b9739c",
     "docs/architecture/knowledge-lifecycle.md": "0ee0e6eecb9b15732c4398faedf29f768c94b47479f6487d4e8e3758c342d31d",
-    "docs/architecture/repository-workflow.md": "e5ec08c0fbbbe790ccca131692b7f1b38f363f96ff43609227fff654400267b7",
+    "docs/architecture/repository-workflow.md": "05ab6e6a8e0c18c82ef1dbe139cb88afdeaad4e9680931b56a3116a877a22583",
     "docs/architecture/task-runtime.md": "9fb123eccfe022c3bebc08342527657f770c56a2cf76b0b902eaf8f14ad87d3f",
     "docs/domains/README.md": "181bf882c96cbc54011dc71fa0ba83168b671fb68693362ed0c28bd8cf6f3be7",
     "docs/domains/workflow.md": "fdc591c47c1cc885176fe5b1a89acbccee0ceb6a3a68bad099eda9964d79c689",
