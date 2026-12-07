@@ -160,7 +160,8 @@ regex = '订单[0-9]+'
 | `GET /tasks` | 可选 status、topic、limit（默认 50，1..200）、cursor。返回 `{tasks: [...], next_cursor: string或null}`。摘要字段、倒序、筛选和游标约束见[任务列表](task-execution.md#任务列表) |
 | `GET /tasks/{id}/events` | 可选 view（默认 program，可选 model）、after_seq（默认 0）、limit（默认 100，1..500）。直接返回读取器的 `{events: [...], next_after_seq: 整数}`，不改变事件内容及序号；[事件分页约束](event-query.md#event-001-查询与分页) |
 | `GET /tasks/{id}/stream` | 接受与 events 相同的查询参数，以 `text/event-stream` 推送下表事件。未传 after_seq 时可用 Last-Event-ID 请求头恢复；显式 after_seq 优先 |
-| `GET /status` | 无查询参数。返回 active_tasks、agent_count、topic_count、revision、reload_at、last_reload、io_limits，含义见下文 |
+| `GET /topics/{topic}/graph` | 无查询参数。未知主题返回 404 `UNKNOWN_TOPIC`；非法或多余查询参数返回 400 `INVALID_PAGE`。返回静态拓扑与节点身份摘要 `{topic, revision, requires_workspace, input_fields, nodes, edges}`，含义见下文 |
+| `GET /status` | 无查询参数。返回 active_tasks、agent_count、topic_count、revision、reload_at、last_reload、io_limits、resources、topics_summary，含义见下文 |
 
 SSE 使用 UTF-8，每帧以空行分隔，JSON 位于单行 `data:`。它是已提交事件的增量流；需要逐 Token 内容时不能据此假定模型支持该能力。
 
@@ -173,11 +174,13 @@ SSE 使用 UTF-8，每帧以空行分隔，JSON 位于单行 `data:`。它是已
 
 服务每 0.25 秒检查新状态和事件，空闲 15 秒发送 `: heartbeat` 注释保活。客户端断开会结束该连接的轮询；服务关闭会取消活动流，包括等慢客户端写出的请求。每个流直接读取持久事件，没有另建事件缓存或常驻订阅任务。客户端重连须保留任务、视图和最后收到的 workflow id；终态连接可以直接恢复读到 terminal。执行终态之后的可选评估不属于本流等待范围；服务当前注册的单节点主题未配置评估器。
 
-`active_tasks` 是某次只读快照中 accepted/running 的任务总数；不计终态后的评估。`agent_count`、`topic_count`、`revision` 来自当前生效配置；`reload_at` 为最近成功快照的 UTC 时间（含启动快照）。`last_reload` 为 `{at, status}`：启动时是 `{at: null, status: "not_requested"}`，每次管理重载后记录尝试时间和 succeeded/failed；失败不改变 revision、reload_at 或注册表。`io_limits` 为 `{active, queued}`，报告启动时实际采用的 I/O 配置，重载中修改这两项仍需重启。概览不返回配置路径、提示词、输入正文或凭据。
+`active_tasks` 是某次只读快照中 accepted/running 的任务总数；不计终态后的评估。`agent_count`、`topic_count`、`revision` 来自当前生效配置；`reload_at` 为最近成功快照的 UTC 时间（含启动快照）。`last_reload` 为 `{at, status}`：启动时是 `{at: null, status: "not_requested"}`，每次管理重载后记录尝试时间和 succeeded/failed；失败不改变 revision、reload_at 或注册表。`io_limits` 为 `{active, queued}`，报告启动时实际采用的 I/O 配置，重载中修改这两项仍需重启。`resources` 为 `{io, cpu}` 只读瞬时容量水位，每项含 `active`、`queued`、`active_limit`、`queue_limit`，读取不抢调度锁、不阻塞任务推进。`topics_summary` 在同一次 SQLite 只读快照中按 `topic` 聚合当前状态计数（含 `accepted`、`running`、`succeeded`、`failed`、`interrupted`、`cancelled`，已注册但尚无任务的主题计为全 0）。概览不返回配置路径、提示词、输入正文或凭据。
+
+`GET /topics/{topic}/graph` 返回已注册主题的静态拓扑与节点身份摘要：`input_fields` 为输入字段名到类型名字符串的映射；`nodes` 每项含 `node_key`、`agent_name`、`agent_summary`（复用 `AgentFactory.describe()` 的安全白名单字段：`model_ref`、`tools`、`deferred_tools`、`middleware`、`skills`）、`input_bindings`（`[{name, field, source_node}]`）与 `output_fields`；`edges` 每项含 `source`、`target` 与布尔值 `conditional`。接口由 [topology.py](../../task_service/topology.py) 序列化，不返回 Python 可调用对象、提示词正文、原始 metadata 或凭据；热重载后 `revision` 与摘要同步更新。
 
 沿用上文的 `$base` 与 `$headers`，列表调用可用 `Invoke-RestMethod "$base/tasks?status=running&limit=20" -Headers $headers`；事件调用可用 `Invoke-RestMethod "$base/tasks/$($job.task_id)/events?view=program" -Headers $headers`。浏览器原生 EventSource 无法直接设置本接口所需的 Authorization 头，应用应使用支持请求头的流式 HTTP 客户端。
 
-[观测回归测试](../../tests/test_service_observability.py)验证 HTTP 与读取器结果一致、鉴权及参数错误、两视图增量与断点恢复、三终态跨页排空、心跳断连、存储失败及关闭时的清理。
+[观测回归测试](../../tests/test_service_observability.py)验证 HTTP 与读取器结果一致、鉴权及参数错误、实时 I/O 水位与分 Topic 统计、两视图增量与断点恢复、四终态跨页排空、心跳断连、存储失败及关闭时的清理；[拓扑回归测试](../../tests/test_service_topology.py)验证静态拓扑序列化、多节点 DAG 与条件边、热重载同步、404/400 及敏感字段脱敏。
 
 [组合验收](../../tests/test_service_integration.py)覆盖受理期间移除路由目标并重载：旧任务的路由回执、状态与完整 SSE 事件保持一致，新提交使用新规则；重载失败后服务概览和旧规则继续可用。
 

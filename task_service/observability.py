@@ -5,7 +5,10 @@ import json
 
 from aiohttp import web
 
+from agent_factory import AgentFactory
 from workflow_runtime import WorkflowError
+from workflow_runtime.sqlite_store import TASK_STATUSES
+from .topology import describe_topic_graph
 
 
 POLL_SECONDS = 0.25
@@ -46,7 +49,7 @@ def _frame(kind, data, seq=None):
             + '\n\n').encode('utf-8')
 
 
-def install_observability(app, runtime_key, status_details):
+def install_observability(app, runtime_key, status_details, snapshot_provider):
     """Register read handlers; caller owns the runtime and in-memory reload state."""
     streams = app[STREAM_TASKS] = set()
     closing = False
@@ -64,10 +67,45 @@ def install_observability(app, runtime_key, status_details):
                                                      after_seq=after_seq, limit=limit)
         return web.json_response(asdict(page))
 
+    async def topic_graph(request):
+        _parameters(request, set())
+        topic = request.match_info['topic']
+        runtime = request.app[runtime_key]
+        try:
+            definition = runtime.topic_definition(topic)
+        except WorkflowError as error:
+            if error.code == 'UNKNOWN_TOPIC':
+                return web.json_response({'error': 'UNKNOWN_TOPIC'}, status=404)
+            raise
+        current_snapshot = snapshot_provider()
+        agent_summaries = {agent['name']: agent for agent in current_snapshot.agents}
+        graph = describe_topic_graph(
+            definition,
+            revision=current_snapshot.revision,
+            agent_summaries=agent_summaries,
+            factory=AgentFactory(config_dir=current_snapshot.config_dir),
+        )
+        return web.json_response(graph)
+
     async def status(request):
         _parameters(request, set())
-        active_tasks = await request.app[runtime_key].active_task_count()
-        return web.json_response({'active_tasks': active_tasks, **status_details()})
+        runtime = request.app[runtime_key]
+        counts = await runtime.topic_status_counts()
+        active_tasks = sum(bucket['accepted'] + bucket['running'] for bucket in counts.values())
+        current_snapshot = snapshot_provider()
+        topics_summary = {}
+        for topic in sorted(set(current_snapshot.names) | set(counts)):
+            bucket = counts.get(topic)
+            topics_summary[topic] = (
+                dict(bucket) if bucket is not None
+                else {state: 0 for state in TASK_STATUSES}
+            )
+        return web.json_response({
+            'active_tasks': active_tasks,
+            **status_details(),
+            'resources': runtime.resource_snapshot(),
+            'topics_summary': topics_summary,
+        })
 
     async def stream(request):
         view, after_seq, limit = _event_parameters(request, stream=True)
@@ -131,4 +169,5 @@ def install_observability(app, runtime_key, status_details):
 
     app.on_shutdown.append(shutdown)
     app.add_routes([web.get('/tasks', list_tasks), web.get('/tasks/{id}/events', events),
-                    web.get('/tasks/{id}/stream', stream), web.get('/status', status)])
+                    web.get('/tasks/{id}/stream', stream), web.get('/status', status),
+                    web.get('/topics/{topic}/graph', topic_graph)])

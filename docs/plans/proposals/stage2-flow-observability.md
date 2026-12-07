@@ -153,3 +153,20 @@
   python scripts/check_knowledge.py check
   ```
   同时确认 `frontend/` 内无生产 `.py` 文件、`pytest -q tests/test_architecture_boundaries.py` 通过。并行分支合入 `main` 时，后合入者先 `rebase main` 并重新刷新知识快照。
+
+---
+
+## OBS-01 执行回执
+
+- **执行分支与工作树**：`task/OBS-01`（独立工作树 `项目-OBS-01`，基于 `main` `4fbba0a`）。
+- **核心改动**：
+  - `task_service/topology.py`（新模块）：实现 `safe_agent_summary()` 与 `describe_topic_graph()`，白名单输出 `AgentFactory.describe()` 安全摘要（`model_ref`、`tools`、`deferred_tools`、`middleware`、`skills`）与静态节点/边拓扑，严禁返回 Python 可调用对象、提示词正文、原始 `metadata` 或凭据。
+  - `workflow_runtime/dispatch.py`、`workflow_runtime/runtime.py`、`workflow_runtime/sqlite_store.py`：新增 `_BoundedDispatch.snapshot()`、`WorkflowRuntime.resource_snapshot()`、`WorkflowRuntime.topic_definition()` 及 `WorkflowReader.topic_status_counts()`，提供只读瞬时容量水位（不抢调度锁阻塞执行）与单次只读快照的分 Topic 状态聚合。
+  - `task_service/observability.py`、`task_service/__main__.py`：新增 Bearer 鉴权路由 `GET /topics/{topic}/graph`（未知主题 404 `UNKNOWN_TOPIC`、非法/多余参数 400 `INVALID_PAGE`，随热重载同步更新 `revision` 与摘要），并在 `GET /status` 中向后兼容新增 `resources` 与 `topics_summary`。
+  - 测试与文档：新增 `tests/test_service_topology.py`，扩充 `tests/test_service_observability.py`；同步更新 `docs/specs/deployment.md`、`docs/specs/resource-limits.md` 与 `docs/architecture/documentation-reviews.json`。
+- **越界核对**：未新增 Python 跨层导入或顶层包，未修改 `constraints.txt` / `pyproject.toml` / `import-layers.toml`，未升级 SQLite `user_version`，未触碰 `frontend/`。
+- **实跑门禁结果**：
+  - `python -m pytest -q`：349 passed, 12 subtests passed（含架构边界、部署、端到端与新增拓扑/水位测试）。
+  - `python scripts/check_doc_sync.py --source task_service/topology.py --expect-doc docs/specs/deployment.md`：PASS（归属 `single-host-deployment` -> `docs/specs/deployment.md`）。
+  - `python scripts/check_doc_sync.py --base main`：PASS。
+  - `python scripts/check_knowledge.py check --require-git`：PASS（刷新快照并提交后复验通过）。

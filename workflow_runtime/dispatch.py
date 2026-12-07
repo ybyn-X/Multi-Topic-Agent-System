@@ -66,6 +66,15 @@ class _BoundedDispatch:
         self._inflight: set[asyncio.Task] = set()
         self._unreported_writes: set[str] = set()
 
+    def snapshot(self) -> dict[str, int]:
+        """Return an instantaneous read-only capacity snapshot without blocking dispatch."""
+        return {
+            'active': self._active,
+            'queued': len(self._waiters),
+            'active_limit': self.active_limit,
+            'queue_limit': self.queue_limit,
+        }
+
     def _release(self):
         if self._waiters:
             # Transfer the reservation itself; a new arrival cannot jump this waiter.

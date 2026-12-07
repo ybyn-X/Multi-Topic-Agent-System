@@ -22,6 +22,33 @@
         "docs/specs/resource-limits.md": "aec0f1b725b2e6c7b1fd0812ec48b97277285109f6148baa29899754bb992192"
       },
       "reason": "SRV-01: 核对 sync_topics 仅更换主题及配置读取位置，IODispatch/CPUDispatch 始终由启动 limits 构造，重载不重建调度器或改变准入、排队、计时和排空行为。resource-limits.md 的 RESOURCE-001..004 仍准确；启动字段提示由部署规范维护。"
+    },
+    {
+      "rule": "workflow-events",
+      "base": "4fbba0a9a25496409b0bcd7cb425d221604ce9ce",
+      "sources": {
+        "workflow_runtime/runtime.py": "b6c7d95405a0a9843bf1b2c5a1129f9dafdeb118073f5e27561cd9b4f160cb3f",
+        "workflow_runtime/sqlite_store.py": "129744305a225ecc31ed4c31558b8bc6cc98dbe83f7c436bd37e64fc493d662f"
+      },
+      "documents": {
+        "docs/specs/event-query.md": "29ee7e71af6927837bae90cbb1dc124a103f8be1518a14c82fbded10d2cae8c6"
+      },
+      "reason": "OBS-01: 核对 runtime.py 新增的只读 topic_definition/resource_snapshot 与 sqlite_store.py 新增的只读 topic_status_counts 均不修改 SQLite schema、Journal 写入、EventRecord 结构或 program/model 两视图分页与脱敏策略，event-query.md 仍准确。"
+    },
+    {
+      "rule": "workflow-runtime",
+      "base": "4fbba0a9a25496409b0bcd7cb425d221604ce9ce",
+      "sources": {
+        "workflow_runtime/dispatch.py": "bb10dfe58e324d5f592228a541a6f48a56960f0b559f70a19e63792dcee7b537",
+        "workflow_runtime/runtime.py": "b6c7d95405a0a9843bf1b2c5a1129f9dafdeb118073f5e27561cd9b4f160cb3f",
+        "workflow_runtime/sqlite_store.py": "129744305a225ecc31ed4c31558b8bc6cc98dbe83f7c436bd37e64fc493d662f"
+      },
+      "documents": {
+        "docs/architecture/task-runtime.md": "5f9db49ea9aba8888ab1e885fd40dcda81f533ae226ebd84a248bc107b6c8699",
+        "docs/domains/workflow.md": "54d839ccc5aded9b6203df802db2c8e26eed315ee63044cc8cc5b184df9782b9",
+        "docs/specs/task-execution.md": "5825ceecbcd97a28d5bbaadf6f6d659919a80c9de4c7434095d446c21683a7d4"
+      },
+      "reason": "OBS-01: 核对本次仅新增只读水位快照（dispatch.snapshot/runtime.resource_snapshot）、只读主题定义查询（runtime.topic_definition）与分 Topic 状态计数（reader.topic_status_counts），未改变工作流领域概念、任务状态机、节点执行语义或分层依赖；HTTP 拓扑与水位契约已同步至 deployment.md 与 resource-limits.md。"
     }
   ]
 }

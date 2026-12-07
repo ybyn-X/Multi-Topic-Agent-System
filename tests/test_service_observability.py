@@ -167,6 +167,13 @@ def test_http_lists_events_and_status_preserve_reader_results(service):
             assert initial['revision'] == 1 and initial['reload_at']
             assert initial['last_reload'] == {'at': None, 'status': 'not_requested'}
             assert initial['io_limits'] == {'active': 4, 'queued': 8}
+            assert initial['resources'] == {
+                'io': {'active': 0, 'queued': 0, 'active_limit': 4, 'queue_limit': 8},
+                'cpu': {'active': 0, 'queued': 0, 'active_limit': 1, 'queue_limit': 0},
+            }
+            zero_bucket = {'accepted': 0, 'running': 0, 'succeeded': 0,
+                           'failed': 0, 'interrupted': 0, 'cancelled': 0}
+            assert initial['topics_summary'] == {'general': zero_bucket, 'shipping': zero_bucket}
             a = await accepted(runtime, 'a')
             b = await accepted(runtime, 'b', 'general')
             await runtime.lifecycle.start_task(b)
@@ -190,6 +197,12 @@ def test_http_lists_events_and_status_preserve_reader_results(service):
             assert [t['task_id'] for t in filtered['tasks']] == ['a']
             current = await (await client.get('/status', headers=AUTH)).json()
             assert current['active_tasks'] == 2
+            assert current['topics_summary'] == {
+                'general': {'accepted': 0, 'running': 1, 'succeeded': 0,
+                            'failed': 0, 'interrupted': 0, 'cancelled': 0},
+                'shipping': {'accepted': 1, 'running': 0, 'succeeded': 0,
+                             'failed': 1, 'interrupted': 0, 'cancelled': 0},
+            }
             settings.write_text(settings.read_text() + 'io_active_limit=1\n', encoding='utf-8')
             assert (await client.post('/admin/reload', headers=AUTH)).status == 200
             reloaded = await (await client.get('/status', headers=AUTH)).json()
@@ -374,4 +387,63 @@ def test_long_unicode_topic_cursor_roundtrips_in_reader_and_http(service):
                 'cursor': page['next_cursor']}, headers=AUTH)
             assert response.status == 200
             assert [t['task_id'] for t in (await response.json())['tasks']] == ['long-a']
+    asyncio.run(scenario())
+
+
+def test_status_reports_live_io_watermarks_without_blocking_execution(service, monkeypatch):
+    from tests.test_deployment import SnapshotModel
+
+    async def scenario():
+        first_entered = asyncio.Event()
+        release_first = asyncio.Event()
+
+        async def generate(self, messages, **kwargs):
+            if messages[-1].content == 'hold-slot':
+                first_entered.set()
+                await asyncio.wait_for(release_first.wait(), 5)
+            return self._generate(messages)
+
+        monkeypatch.setattr(SnapshotModel, '_agenerate', generate)
+
+        async with service('io_active_limit=1\nio_queue_limit=1\n') as (app, client, _):
+            runtime = app[RUNTIME]
+            first = await (await client.post('/tasks', headers=AUTH, json={'text': 'hold-slot'})).json()
+            try:
+                await asyncio.wait_for(first_entered.wait(), 5)
+                second = await (await client.post('/tasks', headers=AUTH, json={'text': 'wait-in-queue'})).json()
+
+                # Wait until the second task has entered the I/O waiter queue.
+                async with asyncio.timeout(5):
+                    while True:
+                        snapshot = await (await client.get('/status', headers=AUTH)).json()
+                        if snapshot['resources']['io']['queued'] == 1:
+                            break
+                        await asyncio.sleep(0.01)
+
+                assert snapshot['resources'] == {
+                    'io': {'active': 1, 'queued': 1, 'active_limit': 1, 'queue_limit': 1},
+                    'cpu': {'active': 0, 'queued': 0, 'active_limit': 1, 'queue_limit': 0},
+                }
+                assert snapshot['topics_summary']['shipping']['running'] == 2
+                assert snapshot['active_tasks'] == 2
+
+                # Concurrent /status reads must succeed immediately without blocking dispatch.
+                probes = await asyncio.gather(*(client.get('/status', headers=AUTH) for _ in range(5)))
+                for probe in probes:
+                    assert probe.status == 200
+                    data = await probe.json()
+                    assert data['resources']['io']['active'] == 1
+                    assert data['resources']['io']['queued'] == 1
+
+                release_first.set()
+                r1 = await runtime.wait(first['task_id'])
+                r2 = await runtime.wait(second['task_id'])
+                assert r1.status == 'succeeded' and r2.status == 'succeeded'
+
+                drained = await (await client.get('/status', headers=AUTH)).json()
+                assert drained['active_tasks'] == 0
+                assert drained['resources']['io'] == {'active': 0, 'queued': 0, 'active_limit': 1, 'queue_limit': 1}
+                assert drained['topics_summary']['shipping']['succeeded'] == 2
+            finally:
+                release_first.set()
     asyncio.run(scenario())
