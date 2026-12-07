@@ -1,9 +1,9 @@
 {
   "schema_version": 1,
   "review": {
-    "at_utc": "2026-12-07T04:19:46+00:00",
-    "note": "SRV-01: rebased onto main (dc66ba1) with ENG-05 workflow rules and updated review base",
-    "git_head_at_review": "dc66ba1e2d7cb93d281752db8454923368e13e4d"
+    "at_utc": "2026-12-07T04:30:23+00:00",
+    "note": "SRV-01: independent review passed (264 passed, 12 subtests); mark SRV-01 done and open SRV-02/SRV-03",
+    "git_head_at_review": "cc45a6a8a45c9ff0126d97c62d25f891a1ffb3e6"
   },
   "files": {
     ".gitattributes": "d60f352d0db1404c70afb4bb8b2ca3fd1c610572aa40720e8a0b7baa7885418c",
@@ -70,7 +70,7 @@
     "docs/plans/archive/migration-v1.json": "b82f50e4c85b4b309f37700f0893c81593dc6eded475d03366c2be4253597720",
     "docs/plans/archive/migration-v1.md": "51e78530c46aa0c7dde0bfcb3fc0cec46e1b9e47e30d4fed4bf062e0e9d2adad",
     "docs/plans/archive/migration-validation.json": "f0c93634fbc0eaf42b6169b1ca42023d90fffb9bd8e34330ebb707201c3c039c",
-    "docs/plans/current.md": "2724c0fc0fbef8f5545ea9cac3fba994c2d9e4f84f198506373927e83011df45",
+    "docs/plans/current.md": "5823a0b7ced2f809df9e0fc7ed6d6a0adb2fb1f87998b694c9f95a78f3df32b7",
     "docs/plans/proposals/TEMPLATE.md": "99113337c15715e742fb5e8d6f1e1ef04d8e65a20ac97b93ebc44dcda811dea9",
     "docs/plans/proposals/stage1-service-upgrade.md": "fc90edd8b1b47be7332e2db720b8e42d1b7e1452ce3a754a71a851caceb240f5",
     "docs/specs/README.md": "4f666fe0b453a6de105d4d4828589175efc64d0f96aec46a16560e0581baee4d",
