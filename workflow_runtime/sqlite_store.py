@@ -128,7 +128,7 @@ class WorkflowReader:
         return await asyncio.to_thread(self._get, task_id)
 
     def _list_tasks(self, status, topic, limit, cursor):
-        if (status is not None and status not in ('accepted', 'running', 'succeeded', 'failed', 'interrupted')
+        if (status is not None and status not in ('accepted', 'running', 'succeeded', 'failed', 'interrupted', 'cancelled')
                 or topic is not None and (not isinstance(topic, str) or not topic.strip())
                 or type(limit) is not int or not 1 <= limit <= 200):
             raise WorkflowError('INVALID_PAGE')

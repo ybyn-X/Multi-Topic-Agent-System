@@ -142,6 +142,8 @@
       "id": "workflow-resources",
       "sources": [
         "workflow_runtime/resources/*",
+        "workflow_runtime/protection.py",
+        "tests/workflows/test_13_execution_protection.py",
         "tests/workflows/resources/*",
         "workflow_runtime/runtime.py",
         "workflow_runtime/dispatch.py",
@@ -158,6 +160,8 @@
       "id": "workflow-events",
       "sources": [
         "workflow_runtime/events/*",
+        "workflow_runtime/protection.py",
+        "tests/workflows/test_13_execution_protection.py",
         "tests/workflows/events/*",
         "workflow_runtime/runtime.py",
         "workflow_runtime/definition.py",

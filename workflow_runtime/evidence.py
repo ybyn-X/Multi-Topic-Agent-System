@@ -96,13 +96,16 @@ class GenerationAdmission:
 class GenerationLimiter(BaseRateLimiter):
     """LangChain acquires the configured limiter after cache lookup, before generation."""
 
-    def __init__(self, limiter: BaseRateLimiter | None, current: ContextVar[GenerationAdmission | None]):
+    def __init__(self, limiter: BaseRateLimiter | None, current: ContextVar[GenerationAdmission | None], guard):
         self.limiter = limiter
         self.current = current
+        self.guard = guard
 
     def _record(self, acquired: bool) -> bool:
         admission = self.current.get()
         if admission is not None:
+            if self.guard is not None:
+                self.guard.check()
             admission.entered = acquired
         return acquired
 
@@ -120,7 +123,8 @@ class ObservedModel:
 
 
 class ModelEvidenceBoundary(AgentMiddleware):
-    def __init__(self):
+    def __init__(self, guard=None):
+        self.guard = guard
         self.admission: ContextVar[GenerationAdmission | None] = ContextVar('generation_admission', default=None)
         self._observed: dict[int, ObservedModel] = {}
         self._lock = Lock()
@@ -132,7 +136,7 @@ class ModelEvidenceBoundary(AgentMiddleware):
         with self._lock:
             observed = self._observed.get(id(model))
             if observed is None:
-                observed = ObservedModel(GenerationLimiter(model.rate_limiter, self.admission))
+                observed = ObservedModel(GenerationLimiter(model.rate_limiter, self.admission, self.guard))
                 self._observed[id(model)] = observed
                 model.rate_limiter = observed.limiter
             observed.users += 1
@@ -234,11 +238,12 @@ class NodeEvidence(AsyncCallbackHandler):
     run_inline = True  # The calling model and its post-cache limiter must inherit this request marker.
     raise_error = True  # Never confirm a run on the strength of an uncommitted observation.
 
-    def __init__(self, context: RunContext, journal: Journal, redactor: EvidenceRedactor):
+    def __init__(self, context: RunContext, journal: Journal, redactor: EvidenceRedactor, guard=None):
         self.context = context
         self.journal = journal
         self.redactor = redactor
-        self.boundary = ModelEvidenceBoundary()
+        self.guard = guard
+        self.boundary = ModelEvidenceBoundary(guard)
         self.handled_errors = HandledToolErrors(self)
         self._tools: dict[UUID, tuple[str, str]] = {}
         self._rounds = count(1)
@@ -324,6 +329,8 @@ class NodeEvidence(AsyncCallbackHandler):
                         self._call_rounds[call['id']] = round_id
                 if not request.admission.entered:
                     continue
+                if self.guard is not None:
+                    await self.guard.record_usage(self.context, self.journal, message.usage_metadata, round_id)
                 for text in _text_parts(message):
                     if match := _PLAN.search(self.redactor.text(text)):
                         await self._model_output('model.plan', {'summary': match[1][:256]}, round_id)

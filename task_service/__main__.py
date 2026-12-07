@@ -44,9 +44,11 @@ def application(settings_path):
         raise ValueError("Set TASK_API_TOKEN to a non-empty printable ASCII token without spaces")
     authorization = f"Bearer {token}".encode()
     limits = RuntimeLimits(settings.io_active_limit, settings.io_queue_limit)
-    policies = RuntimePolicies(sensitive_values=tuple(
-        value for value in (token, os.environ.get("OPENAI_API_KEY")) if value
-    ))
+    policies = RuntimePolicies(
+        task_timeout_seconds=settings.task_timeout_seconds, node_timeout_seconds=settings.node_timeout_seconds,
+        recursion_limit=settings.recursion_limit, max_tokens=settings.max_tokens,
+        sensitive_values=tuple(value for value in (token, os.environ.get("OPENAI_API_KEY")) if value),
+    )
     workspace_dir = state_dir / "workspaces"
     snapshot = None
     last_reload = {"at": None, "status": "not_requested"}
@@ -117,6 +119,10 @@ def application(settings_path):
         record = await request.app[RUNTIME].get(request.match_info["id"])
         return web.json_response(asdict(record))
 
+    async def cancel_task(request):
+        record = await request.app[RUNTIME].cancel(request.match_info['id'])
+        return web.json_response(asdict(record))
+
     async def get_agents(request):
         return web.json_response({"agents": snapshot.agents, "revision": snapshot.revision})
 
@@ -159,6 +165,7 @@ def application(settings_path):
     app = web.Application(middlewares=[authenticate], client_max_size=64 * 1024)
     app.cleanup_ctx.append(host)
     app.add_routes([web.get("/health", health), web.post("/tasks", submit), web.get("/tasks/{id}", get_task),
+                    web.post("/tasks/{id}/cancel", cancel_task),
                     web.get("/agents", get_agents), web.get("/topics", get_topics),
                     web.post("/admin/reload", reload_agents)])
     install_observability(app, RUNTIME, status_details)

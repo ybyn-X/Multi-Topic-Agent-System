@@ -7,6 +7,8 @@ from pathlib import Path
 from threading import RLock
 from uuid import uuid4
 
+from langgraph.errors import GraphRecursionError
+
 from .agent_binding import invoke_agent, load_node_definitions, needs_workspace
 from .bindings import BindingError, declared_output
 from .compiler import GraphContext, compile_workflow
@@ -17,7 +19,8 @@ from .evaluation import evaluate_terminal, recover_evaluations
 from .evidence import EvidenceRedactor
 from .host import open_host_store
 from .journal import Event, Journal, RunContext
-from .lifecycle import Lifecycle
+from .lifecycle import Lifecycle, TerminalAlreadyFixed
+from .protection import ExecutionGuard, ProtectionFailure, deadline_after, time_limit
 from .sqlite_store import WorkflowReader
 
 
@@ -38,6 +41,8 @@ class WorkflowRuntime(WorkflowReader):
         self._topics = {}
         self.sync_topics(definitions)
         self._pending: dict[str, asyncio.Task] = {}
+        self._controls = {}
+        self._cancellations: dict[str, tuple[asyncio.Task, asyncio.Event]] = {}
         self._uncommitted: dict[str, str | None] = {}
         self._admissions: set[asyncio.Task] = set()
         self.cpu = CPUDispatch(limits, self.journal) if limits is not None else None
@@ -90,8 +95,16 @@ class WorkflowRuntime(WorkflowReader):
 
         async def admit():
             ctx = RunContext(uuid4().hex)
-            await self.lifecycle.accept(ctx, topic, evaluate=definition.evaluator is not None)
-            job = asyncio.create_task(self._execute(ctx, definition, graph, agents, inputs, workspace))
+            guard = ExecutionGuard(policies.max_tokens)
+            self._controls[ctx.task_id] = guard, definition
+            try:
+                await self.lifecycle.accept(ctx, topic, evaluate=definition.evaluator is not None)
+            except BaseException:
+                self._controls.pop(ctx.task_id, None)
+                raise
+            deadline = deadline_after(policies.task_timeout_seconds)
+            job = asyncio.create_task(self._execute(ctx, definition, graph, agents, inputs, workspace,
+                                                   policies, guard, deadline))
             self._pending[ctx.task_id] = job
             job.add_done_callback(lambda completed: self._finished(ctx.task_id, completed))
             return TaskHandle(ctx.task_id, topic)
@@ -104,11 +117,53 @@ class WorkflowRuntime(WorkflowReader):
 
     def _finished(self, task_id, job):
         self._pending.pop(task_id)
+        self._controls.pop(task_id, None)
+        if job.cancelled():
+            return
         error = job.exception()
         if error is not None:
             self._uncommitted[task_id] = error.work_id if isinstance(error, DispatchStoreUnavailable) else None
 
-    async def _execute(self, ctx, definition, graph, agents, inputs, workspace):
+    async def cancel(self, task_id: str) -> TaskRecord:
+        record = await self.get(task_id)
+        if record.status not in ('accepted', 'running'):
+            return record
+        if task_id not in self._cancellations:
+            committed = asyncio.Event()
+            job = asyncio.create_task(self._cancel(task_id, committed))
+            self._cancellations[task_id] = job, committed
+            job.add_done_callback(lambda done: self._cancel_finished(task_id, done, committed))
+        job, committed = self._cancellations[task_id]
+        await committed.wait()
+        if job.done():
+            job.result()
+        return await self.get(task_id)
+
+    def _cancel_finished(self, task_id, job, committed):
+        self._cancellations.pop(task_id, None)
+        if not job.cancelled():
+            error = job.exception()
+            if committed.is_set() and error is not None:
+                self._uncommitted[task_id] = None  # Preserve a failed evaluation write for wait().
+        committed.set()
+
+    async def _cancel(self, task_id, committed):
+        control = self._controls.get(task_id)
+        ctx = RunContext(task_id)
+        won = await self.lifecycle.end_task(ctx, 'cancelled')
+        if won:
+            if control is not None:
+                control[0].stop()
+            job = self._pending.get(task_id)
+            if job is not None and not job.done():
+                job.cancel()
+            committed.set()  # wait() and close() also drain cleanup and optional evaluation.
+            if job is not None:
+                await asyncio.gather(job, return_exceptions=True)
+            if control is not None:
+                await self._evaluate(ctx, control[1])
+
+    async def _execute(self, ctx, definition, graph, agents, inputs, workspace, policies, guard, deadline):
         async def run_node(spec, prepare_input, parents, is_join):
             node = RunContext(ctx.task_id, uuid4().hex, spec.node_key)
             try:
@@ -121,18 +176,25 @@ class WorkflowRuntime(WorkflowReader):
         async def execute_node(node, spec, prepare_input, parents, is_join):
             await self.lifecycle.start_node(node, parents, is_join)
             try:
-                stage = 'input'
-                agent_input = prepare_input()
-                stage = 'agent'
-                state = await invoke_agent(agents[spec.node_key], agent_input, node,
-                                           self.journal, self.policies, workspace, self.io, self.cpu)
-                stage = 'output'
-                output = declared_output(spec, state)
-                encode_json(output)
+                async with time_limit(deadline_after(policies.node_timeout_seconds), 'NODE_TIMEOUT'):
+                    guard.check()
+                    stage = 'input'
+                    agent_input = prepare_input()
+                    stage = 'agent'
+                    state = await invoke_agent(agents[spec.node_key], agent_input, node,
+                                               self.journal, policies, workspace, self.io, self.cpu, guard)
+                    guard.check()
+                    stage = 'output'
+                    output = declared_output(spec, state)
+                    encode_json(output)
             except StoreUnavailable:
                 raise
             except Exception as exc:
                 await self.lifecycle.end_node(node, 'failed')
+                if isinstance(exc, GraphRecursionError):
+                    raise NodeFailure(node, 'RECURSION_LIMIT_EXCEEDED') from exc
+                if isinstance(exc, ProtectionFailure):
+                    raise NodeFailure(node, exc.code) from exc
                 if isinstance(exc, DispatchFailure):
                     raise NodeFailure(node, exc.code, **exc.details) from exc
                 if isinstance(exc, BindingError):
@@ -159,17 +221,26 @@ class WorkflowRuntime(WorkflowReader):
                 'source': edge.source, 'target': edge.target, 'reason_code': reason_code,
             }))
 
-        await self.lifecycle.start_task(ctx)
         try:
-            async with AsyncExitStack() as cancelled_nodes:
-                context = GraphContext(run_node, record_edge, record_edge_error)
-                state = await graph.ainvoke({'inputs': inputs}, context=context)
-            result = definition.final_output({key: node.output for key, node in state['completed'].items()})
-            encode_json(result)
+            await self.lifecycle.start_task(ctx)
+            async with time_limit(deadline, 'TASK_TIMEOUT'):
+                async with AsyncExitStack() as cancelled_nodes:
+                    context = GraphContext(run_node, record_edge, record_edge_error)
+                    config = {'recursion_limit': policies.recursion_limit} if policies.recursion_limit else None
+                    state = await graph.ainvoke({'inputs': inputs}, config=config, context=context)
+                guard.check()
+                result = definition.final_output({key: node.output for key, node in state['completed'].items()})
+                encode_json(result)
+        except TerminalAlreadyFixed:
+            return  # The cancel transaction won before this task or node could start.
         except StoreUnavailable:
             raise
         except NodeFailure as exc:
             await self._finish_task(ctx, definition, 'failed', failure=exc.failure)
+        except ProtectionFailure as exc:
+            await self._finish_task(ctx, definition, 'failed', failure={'code': exc.code})
+        except GraphRecursionError:
+            await self._finish_task(ctx, definition, 'failed', failure={'code': 'RECURSION_LIMIT_EXCEEDED'})
         except Exception:
             await self._finish_task(ctx, definition, 'failed', failure={'code': 'WORKFLOW_FAILED'})
         else:
@@ -177,7 +248,11 @@ class WorkflowRuntime(WorkflowReader):
 
     async def _finish_task(self, ctx, definition, status, *, result=None, failure=None):
         won = await self.lifecycle.end_task(ctx, status, result=result, failure=failure)
-        if won and definition.evaluator is not None:
+        if won:
+            await self._evaluate(ctx, definition)
+
+    async def _evaluate(self, ctx, definition):
+        if definition.evaluator is not None:
             await evaluate_terminal(definition.evaluator, await self.get(ctx.task_id), self.journal,
                                     EvidenceRedactor(self.policies.sensitive_values))
 
@@ -186,10 +261,16 @@ class WorkflowRuntime(WorkflowReader):
         if job is not None:
             try:
                 await asyncio.shield(job)
+            except asyncio.CancelledError:
+                if asyncio.current_task().cancelling() or not job.cancelled():
+                    raise  # Cancellation of the waiter never cancels the execution.
             except DispatchStoreUnavailable as exc:
                 self.io.write_error_reported(exc.work_id)
                 self.cpu.write_error_reported(exc.work_id)
                 raise
+        cancellation = self._cancellations.get(task_id)
+        if cancellation is not None:
+            await asyncio.shield(cancellation[0])
         if task_id in self._uncommitted:
             work_id = self._uncommitted[task_id]
             if work_id is not None:
@@ -203,6 +284,7 @@ class WorkflowRuntime(WorkflowReader):
             self._closed = True
         await asyncio.gather(*self._admissions, return_exceptions=True)
         await asyncio.gather(*self._pending.values(), return_exceptions=True)
+        await asyncio.gather(*(job for job, _ in self._cancellations.values()), return_exceptions=True)
         if self.io is not None:
             try:
                 await self.io.close()

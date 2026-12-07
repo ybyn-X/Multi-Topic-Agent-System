@@ -35,8 +35,11 @@ def _node_local_messages(inputs: dict[str, Any]) -> dict[str, Any]:
     return inputs
 
 
-async def invoke_agent(definition: AgentDefinition, inputs, context, journal, policies, workspace, io=None, cpu=None):
-    builder, config = model_hooks(context, journal, workspace, policies.sensitive_values, io, cpu)
+async def invoke_agent(definition: AgentDefinition, inputs, context, journal, policies, workspace, io=None, cpu=None,
+                       guard=None):
+    builder, config = model_hooks(context, journal, workspace, policies.sensitive_values, io, cpu, guard)
+    if policies.recursion_limit is not None:
+        config['recursion_limit'] = policies.recursion_limit
     model = policies.model_factory(definition.name) if policies.model_factory else None
     agent = AgentFactory(builder=builder).create_from_definition(definition, model_name=model)
     return await agent.ainvoke(_node_local_messages(inputs), config=config)

@@ -10,7 +10,7 @@ from workflow_runtime import WorkflowError
 
 POLL_SECONDS = 0.25
 HEARTBEAT_SECONDS = 15.0
-TERMINAL_STATUSES = frozenset({'succeeded', 'failed', 'interrupted'})
+TERMINAL_STATUSES = frozenset({'succeeded', 'failed', 'interrupted', 'cancelled'})
 STREAM_TASKS = web.AppKey('observation_stream_tasks', set)
 
 

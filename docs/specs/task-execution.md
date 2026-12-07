@@ -10,7 +10,7 @@
 | definitions | WorkflowDefinition 集合；主题名称不重复，节点、边、输入绑定及 Agent 声明需有效；无效注册在接受新任务前失败 |
 | data_dir | 本地数据目录，必要时由宿主创建；同一目录同时只允许一个写宿主 |
 | limits | None 或 RuntimeLimits，省略时不启用该资源限额配置 |
-| policies | None 或 RuntimePolicies；可提供 config_dir、离线模型工厂 model_factory、脱敏字面值 sensitive_values |
+| policies | None 或 RuntimePolicies，可提供 config_dir、model_factory、sensitive_values 及 TASK-004 的执行保护参数 |
 | `async with open_reader(data_dir)` | 获取只读查询入口，提供 get、events、list_tasks 与 active_task_count，不创建任务、不抢写锁、不触发恢复；存储可用性在实际查询时检查 |
 
 正常关闭先停止新受理，等待已受理执行、评估和资源工作收尾，再释放宿主所有权。不应通过删除锁文件接管正在运行的宿主。
@@ -44,6 +44,7 @@
 | --- | --- |
 | `await runtime.get(task_id)` / `await reader.get(task_id)` | 返回已提交的 TaskRecord 快照，不等待执行或评估完成 |
 | `await runtime.wait(task_id)` | 等待该宿主仍在执行的任务及已配置评估收尾，再读取 TaskRecord；对没有当前执行工作的已有记录直接读取，不启动重跑 |
+| `await runtime.cancel(task_id)` | 协作式取消已受理或运行中的任务，返回持久化的 TaskRecord。重复调用返回当前终态，未知任务报 TASK_NOT_FOUND |
 | `await runtime.events(...)` / `await reader.events(...)` | 返回 EventPage，参数、字段和错误见事件查询规范 |
 | `await reader.list_tasks(*, status=None, topic=None, limit=50, cursor=None)` | 返回 TaskPage；宿主继承同一只读接口，分页规则见下文 |
 | `await reader.active_task_count()` | 返回同一只读快照中 accepted 与 running 任务总数；不包含终态后仍在进行的评估 |
@@ -78,6 +79,7 @@ NodeRecord 包含 task_id、node_run_id、node_key、parent_run_ids、status、s
 
 ```text
 accepted → running → succeeded | failed
+accepted | running → cancelled（主动取消）
 accepted | running → interrupted（宿主接管时）
 ```
 
@@ -88,8 +90,22 @@ accepted | running → interrupted（宿主接管时）
 | succeeded | 声明的执行过程和最终产物已成功提交 |
 | failed | 已提交执行失败；读取 failure，不把已有中间产物视为最终成功 |
 | interrupted | 新宿主确认旧任务未完成；已有记录保留，但不会自动重跑 |
+| cancelled | 调用方取消了任务。result 和 failure 均为空，之前已完成的节点保留产物，取消时仍在运行的节点记为 cancelled |
 
 终态不能被迟到的分支结果覆盖。状态变化与对应事件一起提交；存储失败时，读取器只能看到最后一次已提交状态，不能把最后一条日志、部分产物或一次评估回执当作执行成功。
+
+取消与正常完成竞争时，以先提交的事务为准。取消方在同一事务中记录节点取消和任务取消，然后通知执行协程退出。调用方可立即查询终态，终点评估仍按 TASK-008 运行。已发生的外部操作保留，已启动的线程和进程按[资源限制](resource-limits.md#resource-002-准入等待与过载)收尾。
+
+以下 RuntimePolicies 参数默认均为 None。时限接受有限正秒数，步数与预算接受正整数，布尔值无效。
+
+| 参数 | 范围 | 触发后的 failure.code |
+| --- | --- | --- |
+| task_timeout_seconds | 自成功受理起，覆盖图调度、节点排队、执行和最终产物计算，终点评估在此时限之外运行 | TASK_TIMEOUT |
+| node_timeout_seconds | 单个节点自开始记录提交后，覆盖输入适配、等待资源、Agent 执行和产物提取 | NODE_TIMEOUT |
+| recursion_limit | 作为 LangGraph 的 recursion_limit 传给工作流图和每次节点 Agent 调用，各图分别计算执行步数 | RECURSION_LIMIT_EXCEEDED |
+| max_tokens | 同一任务各节点实际生成并上报的 total_tokens 之和，严格大于上限时停止后续调用 | TOKEN_BUDGET_EXCEEDED |
+
+时限在异步等待点执行取消。同步适配器占用宿主线程期间，宿主须等它返回才能处理超时。外部模型请求已发送后仍可能发生费用。Token 用量的来源与缺失行为见[事件规范](event-query.md#event-003-两种视图的含义)。
 
 ## TASK-005 节点、分支与隔离
 
@@ -132,7 +148,7 @@ accepted | running → interrupted（宿主接管时）
 
 ## TASK-008 可选终点评估
 
-主题可声明异步 evaluator，接收已提交的执行终态 TaskRecord 快照，返回可公开的字符串回执。评估不修改已提交的执行结果；只有赢得终态提交的收尾方调用一次。成功和失败任务都可以有评估。
+主题可声明异步 evaluator，接收已提交的执行终态 TaskRecord 快照，返回可公开的字符串回执。成功、失败和主动取消都由赢得终态提交的一方调用一次，评估状态独立保存。
 
 | evaluation_status | 含义 |
 | --- | --- |
@@ -156,6 +172,7 @@ get 可以在评估 pending 时返回执行终态；wait 等待本宿主的评�
 | TASK-002 相同输入再次提交 | 两个不同任务号，记录互不串用 | [test_distinct_ids_and_scoped_exclusive_pagination](../../tests/workflows/test_01_submit_and_read_task.py) |
 | TASK-003 任务列表 | 同时刻排序稳定、过滤及游标绑定正确；翻页间插入新任务不重复旧页，只读查询保留未完成状态且 schema 不变 | [test_readonly_task_pages_filters_ties_and_concurrent_insert](../../tests/workflows/test_12_list_tasks.py) |
 | TASK-004 受理／成功事务无法提交 | 不返回虚假受理，不暴露未提交成功 | [test_refused_acceptance_commit_has_no_handle_or_rows](../../tests/workflows/test_01_submit_and_read_task.py)、[test_refused_success_commit_readers_see_previous_state_and_events](../../tests/workflows/test_01_submit_and_read_task.py) |
+| TASK-004 并发取消和保护策略 | 取消提交一次，wait 等待评估，超时、超步数与超预算各有对应失败码，同伴按自身策略执行 | [执行保护回归](../../tests/workflows/test_13_execution_protection.py) |
 | TASK-005 输入绑定 | 模型只收到声明的上游产物，关联留在本任务 | [test_actual_model_receives_only_bound_summary_and_lineage_is_task_local](../../tests/workflows/test_04_bind_declared_outputs.py) |
 | TASK-005 多分支 | 仅选中的分支执行，最后一个依赖完成后汇合一次 | [test_only_selected_models_enter_and_join_once_after_last_commit](../../tests/workflows/test_05_join_selected_branches.py) |
 | TASK-006 工具纠错、节点失败和迟到分支 | 可恢复错误可继续；致命错误不污染同伴任务或重写终态 | [test_tool_correction_fatal_node_and_late_sibling_are_session_local](../../tests/workflows/test_09_contain_node_failures.py) |

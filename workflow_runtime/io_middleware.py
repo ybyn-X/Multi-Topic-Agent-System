@@ -51,20 +51,25 @@ class _AdmittedClientStep(_AsyncClientInvocation):
     """Forward the original input, kwargs and callback config without adding a trace run."""
 
     def __init__(self, client: Runnable, io: IODispatch, context: RunContext, path: tuple[int, ...],
-                 observe_generation: Callable[[], AbstractContextManager[None]]):
+                 observe_generation: Callable[[], AbstractContextManager[None]], guard=None):
         self.io = io
         self.context = context
         self.path = path
         self.blocking = _sync_model_leaf(client)
         self.observe_generation = observe_generation
         self.call = client.invoke if self.blocking else client.ainvoke
+        self.guard = guard
 
     async def ainvoke(self, input, config: RunnableConfig | None = None, **kwargs):
         def invoke():
+            if self.guard is not None:
+                self.guard.check()
             with self.observe_generation():
                 return self.call(input, config, **kwargs)
 
         async def ainvoke():
+            if self.guard is not None:
+                self.guard.check()
             with self.observe_generation():
                 return await self.call(input, config, **kwargs)
 
@@ -74,12 +79,14 @@ class _AdmittedClientStep(_AsyncClientInvocation):
 
 class IOMiddleware(AgentMiddleware):
     def __init__(self, io: IODispatch, context: RunContext, project_call_ref,
-                 observe_model: Callable[[BaseChatModel], AbstractContextManager[None]], cpu: CPUDispatch | None = None):
+                 observe_model: Callable[[BaseChatModel], AbstractContextManager[None]], cpu: CPUDispatch | None = None,
+                 guard=None):
         self.cpu = cpu
         self.io = io
         self.context = context
         self.project_call_ref = project_call_ref
         self.observe_model = observe_model
+        self.guard = guard
 
     def _admit_client_leaves(self, client: Runnable, model: BaseChatModel, path: tuple[int, ...] = ()) -> Runnable:
         # Containers keep their own config merging, callbacks and task coordination.
@@ -95,7 +102,7 @@ class IOMiddleware(AgentMiddleware):
             return client.model_copy(update={'steps__': branches})
 
         observed = client if isinstance(client, BaseChatModel) else model
-        return _AdmittedClientStep(client, self.io, self.context, path, partial(self.observe_model, observed))
+        return _AdmittedClientStep(client, self.io, self.context, path, partial(self.observe_model, observed), self.guard)
 
     async def awrap_model_call(self, request, handler):
         def after_binding(bind):
@@ -119,14 +126,18 @@ class IOMiddleware(AgentMiddleware):
                 raise RuntimeError('CPU tools require a workflow host with RuntimeLimits')
 
             async def compute(arguments):
-                return await self.cpu.run(self.context, ref, tool, arguments)
+                return await self.cpu.run(self.context, ref, tool, arguments, guard=self.guard)
 
             return await handler(request.override(tool=tool.model_copy(update={'coroutine': compute})))
         blocking = _sync_tool(tool)
         call = tool.invoke if blocking else tool.ainvoke
 
         async def invoke(*args, **kwargs):
-            return await self.io.run(self.context, 'tool', partial(call, *args, **kwargs), blocking=blocking, call_ref=ref)
+            def checked_call():
+                if self.guard is not None:
+                    self.guard.check()
+                return call(*args, **kwargs)
+            return await self.io.run(self.context, 'tool', checked_call, blocking=blocking, call_ref=ref)
 
         # Keep ToolNode's argument injection, validation and ToolMessage handling.
         return await handler(request.override(tool=tool.model_copy(update={'ainvoke': invoke})))

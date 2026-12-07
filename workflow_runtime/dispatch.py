@@ -199,11 +199,13 @@ class CPUDispatch(_BoundedDispatch):
         super().__init__(limits.cpu_active_limit, limits.cpu_queue_limit, journal)
         self._pool: ProcessPoolExecutor | None = None
 
-    async def run(self, ctx: RunContext, call_ref: str, tool: CPUKernelTool, arguments: dict):
+    async def run(self, ctx: RunContext, call_ref: str, tool: CPUKernelTool, arguments: dict, *, guard=None):
         arguments_json = tool.pack_arguments(arguments)
         fields = {'resource': 'cpu', 'stage': 'tool', 'mode': 'process'}
 
         async def invoke(measurement):
+            if guard is not None:
+                guard.check()
             phase = 'submit'
             try:
                 if self._pool is None:
