@@ -1,16 +1,16 @@
 {
   "schema_version": 1,
   "review": {
-    "at_utc": "2026-12-06T13:46:55+00:00",
-    "note": "复核 ENG-04 职责归属、单文件文档查询、历史映射兼容与 ADR-0007。临时 Git 拆分验证遗漏归属及不匹配规范报错，登记后独改单文件命中资源规范。Windows 完整 pytest 255 项与 10 个子测试通过，JUnit 核实架构扫描和离线端到端实际执行。",
-    "git_head_at_review": "9ab7eb87ded1ed2944a75d3f0f2c99113841a313"
+    "at_utc": "2026-12-07T03:19:04+00:00",
+    "note": "ENG-05: Add tool-agnostic proposal template and parallel task delivery rules",
+    "git_head_at_review": "0f9a328c3ec1acdd3ed2c0658d33ed51cecc7162"
   },
   "files": {
     ".gitattributes": "d60f352d0db1404c70afb4bb8b2ca3fd1c610572aa40720e8a0b7baa7885418c",
     ".github/workflows/knowledge-check.yml": "0e8bcb180d5a09b831644b12d29c2be541816c4784251d9d337b79554f5265b6",
     ".github/workflows/test.yml": "d25ffc412990e28f13c62ed7811f5457744b5f881e3945415d349a12ed042bd9",
     ".gitignore": "c82d3a6b9dacf35970453f770253fbce0f04e81a80b50f3eadf5d51c84873c0e",
-    "AGENTS.md": "2e89e09e146d25c3f857989a1f3f85c653a1ef033c929bdf949c7b6105ac21b5",
+    "AGENTS.md": "9e129055e35eae9b2cf3b5d0104082de697f749c9e8abf90143d181d32fd4a09",
     "README.md": "efc09489ee1e6af391f02e2fea6f944b0345a2581264a078c9ab61cbb3f2a2c0",
     "agent_factory/__init__.py": "f3efccb906f2a12487d8b7aa8cb909f0084034e3971e5a307194dc5a1a6419ee",
     "agent_factory/_loading.py": "e5de73f291d740b98c4ec44ba7254937f2111c2c4a2be1855ef0599b58b54ae0",
@@ -53,7 +53,7 @@
     "docs/architecture/task-runtime.md": "1466247f1e094bedb85cbb742eeacb17cade682a4b719c0c088f41c159f69cba",
     "docs/domains/README.md": "181bf882c96cbc54011dc71fa0ba83168b671fb68693362ed0c28bd8cf6f3be7",
     "docs/domains/workflow.md": "53571d3ce67a0cdabbd8f8f21bc1d1b8e7a3b5cddff81d13416f41e4e943ee2e",
-    "docs/plans/README.md": "c4d304d817808750a8bc2cca0e58b0e162a086fd264c7df5fa6abdf6a2e71077",
+    "docs/plans/README.md": "586bf19c88ac19744ac5fb05b6a0416ca9080c161bd84d35ef6be9ae5b37824e",
     "docs/plans/archive/README.md": "2b71a10d01471fd767639a467fecb10c7afd634a3eceef90753a8892d864df5e",
     "docs/plans/archive/architecture-boundaries-v1.md": "df67ae110f840c7cb85b67402abc2f482a38548291180137d633e467648b3084",
     "docs/plans/archive/concurrent-agent-workflows/01-submit-and-read-task.md": "efae6316547017b53fa02ec9a6762d47c2a6e16a233fed05ad8320cf12bf358f",
@@ -70,7 +70,8 @@
     "docs/plans/archive/migration-v1.json": "b82f50e4c85b4b309f37700f0893c81593dc6eded475d03366c2be4253597720",
     "docs/plans/archive/migration-v1.md": "51e78530c46aa0c7dde0bfcb3fc0cec46e1b9e47e30d4fed4bf062e0e9d2adad",
     "docs/plans/archive/migration-validation.json": "f0c93634fbc0eaf42b6169b1ca42023d90fffb9bd8e34330ebb707201c3c039c",
-    "docs/plans/current.md": "45cbd813588a8a95240857cedb8fc2d3d8342a1ab166ff7b926d2bc787b8838b",
+    "docs/plans/current.md": "a8c99f0765270844aec8ee0ec5f3c2cf564465f99e0abe115e60462c551af2cd",
+    "docs/plans/proposals/TEMPLATE.md": "99113337c15715e742fb5e8d6f1e1ef04d8e65a20ac97b93ebc44dcda811dea9",
     "docs/specs/README.md": "4f666fe0b453a6de105d4d4828589175efc64d0f96aec46a16560e0581baee4d",
     "docs/specs/agent-contract.md": "eeca57d2624e370ea5d4294b52f1ceca9756bca9e3149d257f0a128e56dc5bcb",
     "docs/specs/agent-workflow-usage.md": "7c0ed163e8c30bdccb7bc557f0e7f3def4ed8b90ac6e732b574e6d230095b0a5",

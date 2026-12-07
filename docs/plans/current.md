@@ -6,6 +6,7 @@
 
 | 职责 | 编号与目标 | 状态 | 最近已核实的进展和证据 | 下一步或解除阻塞的条件 |
 | --- | --- | --- | --- | --- |
+| 开发流程 | ENG-05 变更方案目录与并行交付规范 | 已完成 | 分支 `docs/task-proposal-workflow`（基准 `0f9a328`）。新增[变更方案模板](proposals/TEMPLATE.md)，在[AGENTS.md](../../AGENTS.md)与[计划规则](README.md#方案文档与并行交付规范)固化“规划落 main、独立分支 `task/<ID>` 并行、依赖与写域约束、共享快照收口”通用规范。`test_check_knowledge` 与 `test_doc_sync` 39 项测试全通过。 | 合并入 `main` 后，按新规范在 `main` 登记阶段一方案（`SRV-01`~`SRV-04`）。 |
 | 开发流程 | ENG-04 职责拆分后的文档复核 | 已完成 | 基准 `9ab7eb8`，交付分支 `codex/documentation-responsibilities`。在独立 Git 仓库复现拆分：遗漏归属时门禁失败，错归事件时单文件资源规范断言失败，正确登记后下一次仅改接收文件会触发资源规范和三份通用文档。[回归用例](../../tests/test_doc_sync.py) | 本地完整 pytest 通过 255 项及 10 个子测试。JUnit 确认架构扫描和离线端到端均执行，0 跳过。后续开发按[职责拆分与移交](../architecture/documentation-sync.md#职责拆分与移交)验收。 |
 | 开发流程 | ENG-03 显式跨层依赖许可 | 已完成 | 集成基准 `13b4bdc`。未登记新包和运行库反向导入服务层均报错。同步 DEP-02 时门禁报出 `deploy/start.py:85`，开发者确认许可部署层 → 服务层，反向仍失败。[回归用例](../../tests/test_architecture_boundaries.py)及全量 250 项、4 个子测试通过，0 跳过；JUnit 检查会拒绝架构扫描缺失或跳过。 | [PR #3](https://github.com/ybyn-X/Multi-Topic-Agent-System/pull/3) 提供分支改动及远端检查。合并由开发者决定。 |
 | 发布与 CI | DEP-02 一条命令启动常驻服务 | 已完成 | 独立工作树 `codex/one-command-service`，基准 `d7a7d96`。使用同版启动器在 Windows 空实例从 Git 安装并启动，启动命令退出后健康检查通过，重复启动复用 PID，停止后重启成功，源码检出干净。全量 242 项测试和 4 个子测试通过。[启动契约](../specs/deployment.md#一条命令启动) · [回归测试](../../tests/test_deployment.py) | 启动入口的交付与合并见 [PR #2](https://github.com/ybyn-X/Multi-Topic-Agent-System/pull/2)。验收覆盖服务生命周期，真实模型凭据由部署环境提供。 |
