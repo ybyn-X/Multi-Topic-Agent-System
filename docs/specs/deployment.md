@@ -1,6 +1,6 @@
 # 从只读仓库部署单机任务服务
 
-适合一台机器、一个可信调用方和一个由部署者指定的 Agent。进程监听 `127.0.0.1`，受理任务后立即返回任务号。自带样例使用 `shipping` 运费助手。部署需要 Git 读取权限、Python 3.12（含 venv 和 pip）、安装依赖的网络或内部包索引，以及模型服务凭据。程序以普通服务账号运行。
+适合一台机器、一个可信调用方和由部署者配置的一个或多个 Agent。进程监听 `127.0.0.1`，受理任务后立即返回任务号。自带样例使用 `shipping` 运费助手。部署需要 Git 读取权限、Python 3.12（含 venv 和 pip）、安装依赖的网络或内部包索引，以及模型服务凭据。程序以普通服务账号运行。
 
 ## DEPLOY-001 安装指定提交
 
@@ -66,7 +66,7 @@ Set-Location $instance
 | `GET /topics` | 返回 `topics` 名称数组、`default_topic` 及 `revision` |
 | `POST /admin/reload` | 无需正文；重读 service.toml 并扫描启动时的 config_dir。成功返回 `reloaded: true`、Agent 名称数组 `agents`、UTC 时间 `reload_at`、`revision` 和需重启的字段名数组 `restart_required` |
 
-`revision` 是当前进程内从 1 开始的递增版本号，每次成功重载加一；失败保持不变，进程重启后重新计数。校验所有 Agent 的配置、提示词、技能、组件组装及主题图之后，才一次切换主题、默认 Agent 和查询摘要。解析、组件或配置校验失败返回 HTTP 400、`reloaded: false`、`error: RELOAD_REJECTED`、固定的安全摘要及旧版本号，不返回底层异常文本。配置在采集或校验过程中继续变化也会拒绝本次重载；应完成文件编辑后再调用。
+`revision` 是当前进程内从 1 开始的递增版本号，每次成功重载加一；失败保持不变，进程重启后重新计数。校验所有 Agent 的配置、提示词、技能、组件组装、主题图及路由规则之后，才一次切换主题、默认 Agent、路由表和查询摘要。解析、组件或配置校验失败返回 HTTP 400、`reloaded: false`、`error: RELOAD_REJECTED`、固定的安全摘要及旧版本号，不返回底层异常文本。配置在采集或校验过程中继续变化也会拒绝本次重载；应完成文件编辑后再调用。
 
 | 配置边界 | 生效方式 |
 | --- | --- |
@@ -74,7 +74,7 @@ Set-Location $instance
 | service.toml 的 default_agent、agent | 成功重载后更换默认主题，default_agent 优先 |
 | port、state_dir、config_dir、io_active_limit、io_queue_limit | 仅启动时生效；合法修改会在成功重载响应的 restart_required 中列出，当前监听、路径、限额保持原值，config_dir 仍扫描启动时的目录 |
 | 写宿主锁与 SQLite 路径 | 由启动时的 state_dir 派生，不在重载中迁移或重开 |
-| 路由规则 | 预留给 SRV-02，当前不接受规则配置或 HTTP 显式选路字段 |
+| config_dir/routes.toml 或 service.toml 的 routes_file 指定文件 | 成功重载后切换规则；routes_file 本身可热重载，省略时仍使用启动 config_dir 下的 routes.toml |
 
 边界登记位于 [reload_boundary.py](../../task_service/reload_boundary.py)，测试要求每个服务设置字段都有归属。接口不会修改 service.toml。出现 startup-only 字段变更时，重启服务才会应用这些值；非法值仍会使整次重载失败。
 
@@ -88,11 +88,11 @@ Invoke-RestMethod "$base/admin/reload" -Method Post -Headers $headers
 Invoke-RestMethod "$base/topics" -Headers $headers
 ```
 
-当前 `POST /tasks` 仍只接受 `text`，使用生效的默认主题。Python 宿主可通过 `runtime.submit(topic, ...)` 提交任意已注册主题。[部署回归测试](../../tests/test_deployment.py)覆盖发现、新增和移除 Agent、在途版本隔离、坏配置保留旧版本、启动字段提示及错误响应不泄露配置内容。
+`POST /tasks` 支持下文的显式与规则路由。Python 宿主可通过 `runtime.submit(topic, ...)` 提交任意已注册主题。[部署回归测试](../../tests/test_deployment.py)覆盖发现、新增和移除 Agent、在途版本隔离、坏配置保留旧版本、启动字段提示及错误响应不泄露配置内容。
 
 ## DEPLOY-003 提交、查询和重启验收
 
-在同机第二个 PowerShell 终端运行以下命令，输入刚配置的服务令牌。客户端只提交任务文本；模型凭据、Agent 和文件路径由服务端决定。
+在同机第二个 PowerShell 终端运行以下命令，输入刚配置的服务令牌。客户端提交任务文本并可选择已注册的 Agent；模型凭据、可用 Agent 和文件路径由服务端配置。
 
 ```powershell
 $base = 'http://127.0.0.1:8765'
@@ -108,9 +108,77 @@ do {
 $record | Select-Object task_id,status,result,failure
 ```
 
-成功受理返回 HTTP 202、`task_id`、`topic`、`workspace`，响应头 `Location` 指向查询地址。无有效令牌返回 401，非 JSON 请求返回 415，正文超过 64 KiB 时返回 413。文本须为非空字符串且只接受 `text` 字段，格式错误返回 400，任务号不存在返回 404。每次有效提交都创建新任务，等待超时后沿用原任务号查询。样例订单在成功时应得到免运费的回答，执行异常时查看 `status` 和 `failure`。[状态及失败含义](task-execution.md)
+成功受理返回 HTTP 202、`task_id`、`topic`、`workspace` 和 `route`，响应头 `Location` 指向查询地址。无有效令牌返回 401，非 JSON 请求返回 415，正文超过 64 KiB 时返回 413。文本须为非空字符串，正文仅接受 `text`、可选 `agent` / `topic` 字段；格式错误返回 400，任务号不存在返回 404。每次有效提交都创建新任务，等待超时后沿用原任务号查询。样例订单在成功时应得到免运费的回答，执行异常时查看 `status` 和 `failure`。[状态及失败含义](task-execution.md)
 
 记下成功任务号与结果。用 Ctrl+C 正常停止前台进程，保持 `service.toml` 和数据目录，使用相同启动命令重开，在第二个终端再次查询原任务。验收条件是任务号、成功状态和结果均与重启前一致。强制中断时已经完成的任务仍可查询，尚未完成的任务由新宿主标为 `interrupted`。本仓库的[部署回归测试](../../tests/test_deployment.py)用本机模型接口替身调用真实运费工具，涵盖鉴权、提交及跨进程读回。
+
+## DEPLOY-005 显式选路与规则路由
+
+每次 `POST /tasks` 按以下顺序选路，目标始终是 `GET /topics` 列出的已注册主题：
+
+1. 正文含 `agent` 或 `topic` 时，直接使用该目标，例如 `{"text":"你好","agent":"general"}`。两字段同时存在时必须为相同的非空字符串；类型或空值错误返回 HTTP 400 `INVALID_ROUTE`，不同值返回 `CONFLICTING_ROUTE`，未知目标返回 `UNKNOWN_TOPIC`。无效选路不受理任务，也不创建任务工作目录。
+2. 未显式指定时，依次匹配已生效的规则，首次匹配即确定目标。
+3. 没有规则命中时使用默认 Agent。旧客户端只传 `text` 且无规则时行为不变。
+
+受理响应的 `route` 为 `{"mode":"explicit","topic":"general"}`、`{"mode":"default","topic":"shipping"}` 或 `{"mode":"rule","rule_id":"shipping-prefix","topic":"shipping"}`。路由依据绑定受理时的快照，受理期间重载或移除旧 Agent 不改变回执和在途执行版本。服务 INFO 日志记录任务号、mode、rule_id、target 和 revision，忽略输入文本、规则内容及底层异常；已知服务令牌和模型密钥在标识符中出现时也会遮蔽。
+
+默认读取启动配置目录的 `routes.toml`；文件不存在或规则为空表示无规则。也可在 `service.toml` 设置 `routes_file = "routing/custom.toml"`，路径相对 service.toml 所在目录解析，显式指定的文件必须可读。规则路径和内容可通过 `POST /admin/reload` 一起更新，无需重启。规则文件示例：
+
+```toml
+[[rules]]
+id = "urgent"
+priority = 20
+agent = "general"
+keywords = ["加急", "优先处理"]
+
+[[rules]]
+id = "shipping-prefix"
+priority = 10
+topic = "shipping"
+prefix = "运费"
+
+[[rules]]
+id = "order-number"
+priority = 0
+agent = "general"
+regex = '订单[0-9]+'
+```
+
+每条规则要求唯一 `id`（1..128 位 ASCII 字母、数字、下划线或连字符），目标 `agent` / `topic` 至少一项且同时出现时值须相同。`priority` 为整数、缺省 0，数值越大越先匹配，同值按文件声明顺序匹配。`prefix`、`keywords`、`regex` 恰选一种：前缀与关键词区分大小写，关键词列表中任一非空字符串包含于文本即命中；regex 使用预编译的 Python `re.search`，可用 Python 内联标志控制匹配，表达式必须为非空字符串。文件只接受 `rules` 数组，规则不接受未知字段。
+
+路由文件由可信部署者维护。当前正则匹配没有执行超时保障，部署者应避免对长文本产生大量回溯的表达式。服务正文仍受 64 KiB 限制。
+
+未知目标、重复 ID、无效表达式、非法字段或文件在采集校验期间继续变化会拒绝整次启动或重载。重载返回统一的安全错误摘要，保留旧路由表、Agent 配置和 revision；删除被规则引用的 Agent 时必须同步修改相关规则。默认 routes.toml 删除后成功重载会恢复无规则状态；显式 routes_file 缺失会拒绝重载。[路由回归测试](../../tests/test_service_routing.py)覆盖匹配顺序、显式优先、错误回退、规则文件变化与在途版本隔离。
+
+## DEPLOY-006 任务观测与 SSE
+
+以下接口均使用相同的 Bearer 鉴权。没有有效令牌返回 401；未知任务返回 404。查询参数非法、重复或包含未知字段返回 HTTP 400 `INVALID_PAGE`；读取存储失败返回 503 `STORE_UNAVAILABLE`。参数中的整数使用非负十进制字符串。
+
+| 接口 | 参数与响应 |
+| --- | --- |
+| `GET /tasks` | 可选 status、topic、limit（默认 50，1..200）、cursor。返回 `{tasks: [...], next_cursor: string或null}`。摘要字段、倒序、筛选和游标约束见[任务列表](task-execution.md#任务列表) |
+| `GET /tasks/{id}/events` | 可选 view（默认 program，可选 model）、after_seq（默认 0）、limit（默认 100，1..500）。直接返回读取器的 `{events: [...], next_after_seq: 整数}`，不改变事件内容及序号；[事件分页约束](event-query.md#event-001-查询与分页) |
+| `GET /tasks/{id}/stream` | 接受与 events 相同的查询参数，以 `text/event-stream` 推送下表事件。未传 after_seq 时可用 Last-Event-ID 请求头恢复；显式 after_seq 优先 |
+| `GET /status` | 无查询参数。返回 active_tasks、agent_count、topic_count、revision、reload_at、last_reload、io_limits，含义见下文 |
+
+SSE 使用 UTF-8，每帧以空行分隔，JSON 位于单行 `data:`。它是已提交事件的增量流；需要逐 Token 内容时不能据此假定模型支持该能力。
+
+| SSE event | data 与含义 |
+| --- | --- |
+| `snapshot` | `{task: TaskRecord, next_after_seq: 请求游标}`，连接建立后首先返回当前状态快照；TaskRecord 与 GET /tasks/{id} 相同 |
+| `workflow` | 一条完整 EventRecord；`id:` 为其 seq，按选定视图逐页递增；不重写事件类型 kind |
+| `terminal` | `{task: TaskRecord, next_after_seq: 已发送的最后游标}`；确认 succeeded、failed 或 interrupted 后，读完该视图的已提交尾页再发送并关闭连接。model 视图没有任务生命周期事件时仍会正常结束 |
+| `error` | `{error: 安全错误码}`；已发送响应头后存储读取失败以此结束，不再改写 HTTP 状态或输出底层异常 |
+
+服务每 0.25 秒检查新状态和事件，空闲 15 秒发送 `: heartbeat` 注释保活。客户端断开会结束该连接的轮询；服务关闭会取消活动流，包括等慢客户端写出的请求。每个流直接读取持久事件，没有另建事件缓存或常驻订阅任务。客户端重连须保留任务、视图和最后收到的 workflow id；终态连接可以直接恢复读到 terminal。执行终态之后的可选评估不属于本流等待范围；服务当前注册的单节点主题未配置评估器。
+
+`active_tasks` 是某次只读快照中 accepted/running 的任务总数；不计终态后的评估。`agent_count`、`topic_count`、`revision` 来自当前生效配置；`reload_at` 为最近成功快照的 UTC 时间（含启动快照）。`last_reload` 为 `{at, status}`：启动时是 `{at: null, status: "not_requested"}`，每次管理重载后记录尝试时间和 succeeded/failed；失败不改变 revision、reload_at 或注册表。`io_limits` 为 `{active, queued}`，报告启动时实际采用的 I/O 配置，重载中修改这两项仍需重启。概览不返回配置路径、提示词、输入正文或凭据。
+
+沿用上文的 `$base` 与 `$headers`，列表调用可用 `Invoke-RestMethod "$base/tasks?status=running&limit=20" -Headers $headers`；事件调用可用 `Invoke-RestMethod "$base/tasks/$($job.task_id)/events?view=program" -Headers $headers`。浏览器原生 EventSource 无法直接设置本接口所需的 Authorization 头，应用应使用支持请求头的流式 HTTP 客户端。
+
+[观测回归测试](../../tests/test_service_observability.py)验证 HTTP 与读取器结果一致、鉴权及参数错误、两视图增量与断点恢复、三终态跨页排空、心跳断连、存储失败及关闭时的清理。
+
+[组合验收](../../tests/test_service_integration.py)覆盖受理期间移除路由目标并重载：旧任务的路由回执、状态与完整 SSE 事件保持一致，新提交使用新规则；重载失败后服务概览和旧规则继续可用。
 
 ## Linux 常驻运行和升级
 
@@ -144,6 +212,6 @@ systemctl status agent-workflow
 curl --fail http://127.0.0.1:8765/health
 ```
 
-服务日志通过 `journalctl -u agent-workflow` 查看。监听范围为本机，令牌持有者可提交任务并查询已知任务号。对公网开放或按用户划分访问权限需要另设接入策略。
+服务日志通过 `journalctl -u agent-workflow` 查看。监听范围为本机，令牌持有者可提交任务、列出已有任务并查询其状态与事件。对公网开放或按用户划分访问权限需要另设接入策略。
 
 升级时先将新提交安装到另一个发布目录，检查 `REVISION`，停旧服务后备份完整的 `state_dir` 与部署配置。切换启动路径（systemd 使用 `current`），用相同配置启动并查询升级前的一个成功任务。回退前确认新旧版本的数据兼容性；如需恢复备份，先停服务并保留切换后新产生的数据。任务记录和工作文件应按业务保留期处理。

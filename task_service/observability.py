@@ -1,0 +1,134 @@
+"""Authenticated read-only HTTP queries and bounded, disconnect-aware SSE polling."""
+import asyncio
+from dataclasses import asdict
+import json
+
+from aiohttp import web
+
+from workflow_runtime import WorkflowError
+
+
+POLL_SECONDS = 0.25
+HEARTBEAT_SECONDS = 15.0
+TERMINAL_STATUSES = frozenset({'succeeded', 'failed', 'interrupted'})
+STREAM_TASKS = web.AppKey('observation_stream_tasks', set)
+
+
+def _parameters(request, allowed):
+    if any(key not in allowed or len(request.query.getall(key)) != 1 for key in request.query):
+        raise WorkflowError('INVALID_PAGE')
+    return request.query
+
+
+def _integer(value):
+    # Accept unsigned decimal query syntax only, including for Last-Event-ID.
+    if not value or not value.isascii() or not value.isdecimal():
+        raise WorkflowError('INVALID_PAGE')
+    try:
+        return int(value)
+    except ValueError as exc:
+        raise WorkflowError('INVALID_PAGE') from exc
+
+
+def _event_parameters(request, *, stream=False):
+    query = _parameters(request, {'view', 'after_seq', 'limit'})
+    view = query.get('view', 'program')
+    after_seq = _integer(query.get('after_seq', request.headers.get('Last-Event-ID', '0') if stream else '0'))
+    limit = _integer(query.get('limit', '100'))
+    if view not in ('program', 'model') or not 0 <= after_seq < 2**63 or not 1 <= limit <= 500:
+        raise WorkflowError('INVALID_PAGE')
+    return view, after_seq, limit
+
+
+def _frame(kind, data, seq=None):
+    identifier = f'id: {seq}\n' if seq is not None else ''
+    return (identifier + f'event: {kind}\ndata: ' + json.dumps(data, separators=(',', ':'))
+            + '\n\n').encode('utf-8')
+
+
+def install_observability(app, runtime_key, status_details):
+    """Register read handlers; caller owns the runtime and in-memory reload state."""
+    streams = app[STREAM_TASKS] = set()
+    closing = False
+
+    async def list_tasks(request):
+        query = _parameters(request, {'status', 'topic', 'limit', 'cursor'})
+        page = await request.app[runtime_key].list_tasks(
+            status=query.get('status'), topic=query.get('topic'),
+            limit=_integer(query.get('limit', '50')), cursor=query.get('cursor'))
+        return web.json_response(asdict(page))
+
+    async def events(request):
+        view, after_seq, limit = _event_parameters(request)
+        page = await request.app[runtime_key].events(request.match_info['id'], view=view,
+                                                     after_seq=after_seq, limit=limit)
+        return web.json_response(asdict(page))
+
+    async def status(request):
+        _parameters(request, set())
+        active_tasks = await request.app[runtime_key].active_task_count()
+        return web.json_response({'active_tasks': active_tasks, **status_details()})
+
+    async def stream(request):
+        view, after_seq, limit = _event_parameters(request, stream=True)
+        runtime = request.app[runtime_key]
+        task_id = request.match_info['id']
+        # Before preparing: malformed queries, missing tasks and unavailable storage
+        # retain ordinary HTTP errors. Always read state before the following page.
+        record = await runtime.get(task_id)
+        page = await runtime.events(task_id, view=view, after_seq=after_seq, limit=limit)
+        if closing:
+            raise WorkflowError('RUNTIME_CLOSED')
+        response = web.StreamResponse(headers={'Content-Type': 'text/event-stream',
+                                               'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no'})
+        handler = asyncio.current_task()
+        streams.add(handler)
+        try:
+            await response.prepare(request)
+            await response.write(_frame('snapshot', {'task': asdict(record), 'next_after_seq': after_seq}))
+            last_write = asyncio.get_running_loop().time()
+            while request.transport is not None and not request.transport.is_closing():
+                for event in page.events:
+                    await response.write(_frame('workflow', asdict(event), event.seq))
+                    last_write = asyncio.get_running_loop().time()
+                after_seq = page.next_after_seq
+                # Drain even a full terminal page before announcing EOF. A model
+                # view may contain no lifecycle events, so the committed state is
+                # the terminal authority, never the last event's kind.
+                if record.status in TERMINAL_STATUSES and len(page.events) < limit:
+                    await response.write(_frame('terminal', {'task': asdict(record), 'next_after_seq': after_seq}))
+                    break
+                if len(page.events) < limit:
+                    now = asyncio.get_running_loop().time()
+                    if now - last_write >= HEARTBEAT_SECONDS:
+                        await response.write(b': heartbeat\n\n')
+                        last_write = now
+                    await asyncio.sleep(POLL_SECONDS)
+                record = await runtime.get(task_id)
+                page = await runtime.events(task_id, view=view, after_seq=after_seq, limit=limit)
+            await response.write_eof()
+        except WorkflowError as error:
+            # Headers have already been sent; do not let the outer middleware
+            # attempt a second JSON HTTP response or disclose exception text.
+            try:
+                await response.write(_frame('error', {'error': error.code}))
+                await response.write_eof()
+            except ConnectionError:
+                pass
+        except ConnectionError:
+            pass
+        finally:
+            streams.discard(handler)
+        return response
+
+    async def shutdown(app):
+        nonlocal closing
+        closing = True
+        tasks = tuple(streams)
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+    app.on_shutdown.append(shutdown)
+    app.add_routes([web.get('/tasks', list_tasks), web.get('/tasks/{id}/events', events),
+                    web.get('/tasks/{id}/stream', stream), web.get('/status', status)])

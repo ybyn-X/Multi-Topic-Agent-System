@@ -15,6 +15,8 @@
 
 分页参数无效时抛出 WorkflowError，code 为 INVALID_PAGE。返回 EventPage：events 是事件元组，next_after_seq 是最后一个返回事件的 seq；空页保留输入游标。结果只含本任务、所选视图中 seq 严格大于游标的事件，并按 seq 递增。序号属于任务，不按视图重新编号，视图中的序号可以不连续。
 
+HTTP 服务通过 `GET /tasks/{id}/events` 原样返回 EventPage，并通过 SSE 按同一任务序号增量发送完整事件。流先发送任务快照；观察到已提交执行终态后再读取并排空尾页，最后发送 terminal 并关闭。model 视图缺少生命周期事件时同样以持久状态判断终止，不据事件种类推测终态。协议、恢复请求头和错误处理见[部署规范](deployment.md#deploy-006-任务观测与-sse)。
+
 ## EVENT-002 返回字段与关联
 
 | EventRecord 字段 | 类型与用途 |
@@ -45,6 +47,7 @@
 | 条款与场景 | 可观察结果 | 测试入口 |
 | --- | --- | --- |
 | EVENT-001 跨页查询两个任务 | 游标排他、不串任务、分页不丢不重 | [test_distinct_ids_and_scoped_exclusive_pagination](../../tests/workflows/test_01_submit_and_read_task.py) |
+| EVENT-001 HTTP 查询与 SSE | 两视图结果与读取器一致，实时增量、恢复游标与跨页终态不丢事件；断连和服务关闭清理流 | [观测接口回归](../../tests/test_service_observability.py) |
 | EVENT-002、003 工具返回全文、模型多轮只见裁剪文本 | 记录按节点、调用和轮次对应实际客户端输入 | [test_full_result_and_repeated_trimmed_requests_by_task_and_call](../../tests/workflows/test_08_compare_program_model_views.py) |
 | EVENT-003 工具完成但未投递 | 有工具结果，不虚构 model.feedback | [test_tool_completion_is_not_delivery](../../tests/workflows/test_08_compare_program_model_views.py) |
 | EVENT-003 缓存命中 | 保留任务关联，不声称发生客户端投递 | [test_cache_replay_correlates_tool_without_claiming_client_delivery](../../tests/workflows/test_08_compare_program_model_views.py) |

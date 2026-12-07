@@ -8,6 +8,7 @@ import tomllib
 
 from agent_factory import AgentFactory
 from agent_factory.factory import DEFAULT_CONFIG_DIR
+from .routing import RouteRule, parse_rules
 
 
 @dataclass(frozen=True)
@@ -17,13 +18,14 @@ class AgentSnapshot:
     default_agent: str
     revision: int
     reload_at: str
+    routes: tuple[RouteRule, ...] = ()
 
     @property
     def names(self):
         return tuple(agent["name"] for agent in self.agents)
 
 
-def prepare_snapshot(config_dir, default_agent, revision, lifetime):
+def prepare_snapshot(config_dir, default_agent, revision, lifetime, *, routes_file=None):
     """Copy only runtime configuration, preserving relative skill references.
 
     lifetime owns successful copies through host drain. Failed candidates are removed.
@@ -35,6 +37,10 @@ def prepare_snapshot(config_dir, default_agent, revision, lifetime):
     if default_agent not in names:
         raise ValueError("Default agent is not registered")
     files = {}
+    route_path = Path(routes_file) if routes_file is not None else config_dir / "routes.toml"
+    route_present = route_path.exists()
+    route_content = route_path.read_bytes() if routes_file is not None or route_present else None
+    routes = parse_rules(route_content, names) if route_content is not None else ()
 
     def capture(path):
         # Normalize lexical '..' without following symlinks: copied references keep
@@ -89,10 +95,12 @@ def prepare_snapshot(config_dir, default_agent, revision, lifetime):
             agents.append(description)
         # Reject edits during collection/validation instead of publishing mixed files.
         if (names != factory.list_agents() or defaults_present != defaults.is_file()
+                or route_present != route_path.exists()
+                or (route_content is not None and route_path.read_bytes() != route_content)
                 or any(path.read_bytes() != content for path, content in files.items())):
             raise ValueError("Configuration changed during reload")
         snapshot = AgentSnapshot(copied_config, tuple(agents), default_agent, revision,
-                                 datetime.now(timezone.utc).isoformat())
+                                 datetime.now(timezone.utc).isoformat(), routes)
     except BaseException:
         temporary.cleanup()
         raise

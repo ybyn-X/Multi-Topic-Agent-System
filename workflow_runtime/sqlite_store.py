@@ -1,13 +1,16 @@
 """One serialized writer independent of business work; read-only snapshot queries."""
 import asyncio
+import base64
+import binascii
 from collections.abc import AsyncIterator, Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager, closing, contextmanager
+import hashlib
 import json
 from pathlib import Path
 import sqlite3
 
-from .contracts import EventPage, EventRecord, NodeRecord, StoreUnavailable, TaskRecord, WorkflowError
+from .contracts import EventPage, EventRecord, NodeRecord, StoreUnavailable, TaskPage, TaskRecord, TaskSummary, WorkflowError
 
 DATABASE = 'workflows.sqlite3'
 SCHEMA = '''
@@ -123,6 +126,71 @@ class WorkflowReader:
 
     async def get(self, task_id: str) -> TaskRecord:
         return await asyncio.to_thread(self._get, task_id)
+
+    def _list_tasks(self, status, topic, limit, cursor):
+        if (status is not None and status not in ('accepted', 'running', 'succeeded', 'failed', 'interrupted')
+                or topic is not None and (not isinstance(topic, str) or not topic.strip())
+                or type(limit) is not int or not 1 <= limit <= 200):
+            raise WorkflowError('INVALID_PAGE')
+        if topic is not None:
+            try:
+                topic.encode('utf-8')
+            except UnicodeError as exc:
+                raise WorkflowError('INVALID_PAGE') from exc
+        filters = hashlib.sha256(json.dumps([status, topic], separators=(',', ':')).encode()).hexdigest()
+        boundary = None
+        if cursor is not None:
+            try:
+                if not isinstance(cursor, str) or not cursor or len(cursor) > 4096:
+                    raise ValueError
+                boundary = json.loads(base64.b64decode(cursor, altchars=b'-_', validate=True))
+                if (not isinstance(boundary, dict)
+                        or boundary.keys() != {'v', 'accepted_at', 'task_id', 'filters'}
+                        or type(boundary['v']) is not int or boundary['v'] != 1
+                        or boundary['filters'] != filters
+                        or any(not isinstance(boundary[key], str) or not boundary[key]
+                               for key in ('accepted_at', 'task_id'))):
+                    raise ValueError
+                boundary['accepted_at'].encode('utf-8')
+                boundary['task_id'].encode('utf-8')
+            except (ValueError, TypeError, binascii.Error, UnicodeError, RecursionError) as exc:
+                raise WorkflowError('INVALID_PAGE') from exc
+        clauses, parameters = [], []
+        if status is not None:
+            clauses.append('status=?')
+            parameters.append(status)
+        if topic is not None:
+            clauses.append('topic=?')
+            parameters.append(topic)
+        if boundary is not None:
+            clauses.append('(accepted_at,task_id) < (?,?)')
+            parameters.extend((boundary['accepted_at'], boundary['task_id']))
+        where = ' WHERE ' + ' AND '.join(clauses) if clauses else ''
+        with self._snapshot() as db:
+            rows = db.execute('SELECT task_id,topic,status,accepted_at,started_at,ended_at,evaluation_status'
+                              ' FROM tasks' + where + ' ORDER BY accepted_at DESC,task_id DESC LIMIT ?',
+                              (*parameters, limit + 1)).fetchall()
+        tasks = tuple(TaskSummary(**dict(row)) for row in rows[:limit])
+        next_cursor = None
+        if len(rows) > limit:
+            last = tasks[-1]
+            next_cursor = base64.urlsafe_b64encode(json.dumps({
+                'v': 1, 'accepted_at': last.accepted_at, 'task_id': last.task_id,
+                'filters': filters,
+            }, separators=(',', ':')).encode()).decode('ascii')
+        return TaskPage(tasks, next_cursor)
+
+    async def list_tasks(self, *, status=None, topic=None, limit=50, cursor=None) -> TaskPage:
+        """Read a descending keyset page; cursors are bound to the selected filters."""
+        return await asyncio.to_thread(self._list_tasks, status, topic, limit, cursor)
+
+    def _active_task_count(self):
+        with self._snapshot() as db:
+            return db.execute("SELECT COUNT(*) FROM tasks WHERE status IN ('accepted','running')").fetchone()[0]
+
+    async def active_task_count(self) -> int:
+        """Count committed nonterminal tasks without acquiring writer ownership."""
+        return await asyncio.to_thread(self._active_task_count)
 
     def _events(self, task_id, view, after_seq, limit):
         if view not in ('program', 'model') or type(limit) is not int or not 1 <= limit <= 500:
