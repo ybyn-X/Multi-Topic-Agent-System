@@ -16,8 +16,10 @@
 
 | 工作流 | 检查范围 |
 | --- | --- |
-| [Knowledge synchronization](../../.github/workflows/knowledge-check.yml) | 干净提交快照、ADR 历史、Git 文档影响和 CLI 示例，以及两个知识检查器测试模块 |
-| [Runtime contract tests](../../.github/workflows/test.yml) | Python 3.12，在 Ubuntu 与 Windows 通过完整 pytest 收集[源码边界检查](task-runtime.md#验证与依据)和行为测试，并核验离线端到端门禁已执行 |
+| [Knowledge synchronization](../../.github/workflows/knowledge-check.yml) | 每次 push／PR 均执行：干净提交快照、ADR 历史、Git 文档影响和 CLI 示例，以及两个知识检查器测试模块 |
+| [Runtime contract tests](../../.github/workflows/test.yml) | Python 3.12，在 Ubuntu 与 Windows 通过完整 pytest 收集[源码边界检查](task-runtime.md#验证与依据)和行为测试，并核验离线端到端门禁已执行。当提交仅改动 `docs/plans/**` 与伴随刷新的 `docs/architecture/knowledge-baseline.json` 时，通过 `paths-ignore` 走快车道跳过耗时的全量代码测试（同时支持 `workflow_dispatch` 手动触发）；只要包含任何代码、配置、非计划文档或工作流改动，仍执行完整矩阵 |
+
+> 若后续为 `main` 启用 GitHub 分支保护并将 `Runtime contract tests` 设为必需状态检查，须将 `paths-ignore` 替换为始终回报成功的路径判断 job，避免纯计划文档 PR 处于等待状态。
 
 知识检查只依赖 Python 标准库和 Git；使用 `python -m unittest tests.test_check_knowledge tests.test_doc_sync -v`，避免通过 unittest 发现运行库测试而隐式要求未安装的运行依赖。运行测试安装 pyproject 中声明的依赖和 pytest，也会执行知识检查器测试。
 
