@@ -25,5 +25,5 @@
 
 ## 方案与历史归档
 
-- 活跃专题方案：[阶段二执行方案](proposals/stage2-flow-observability.md) · [变更方案模板](proposals/TEMPLATE.md)
+- 活跃专题方案：[阶段二执行方案](proposals/stage2-flow-observability.md)（待 `UI-02` 收口） · [阶段三执行方案](proposals/stage3-performance-resilience.md)（基座性能遥测与生产韧性，待阶段二收口后解锁） · [变更方案模板](proposals/TEMPLATE.md)
 - 历史归档（已冻结）：[2026-12 已完成归档](archive/completed-2026-12.md) · [归档索引](archive/README.md) · [计划规则](README.md)
