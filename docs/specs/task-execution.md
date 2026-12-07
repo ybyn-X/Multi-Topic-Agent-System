@@ -15,6 +15,14 @@
 
 正常关闭先停止新受理，等待已受理执行、评估和资源工作收尾，再释放宿主所有权。不应通过删除锁文件接管正在运行的宿主。
 
+### 运行时刷新主题
+
+`runtime.sync_topics(definitions, *, config_dir=None)` 同步校验并替换整个主题集合，`runtime.topics` 返回当前名称的有序元组。先完成全部图编译与 Agent 声明校验，再在锁内一次发布；重复主题、无效图或 Agent 声明使整个调用失败，旧集合保持不变。空集合表示暂停所有主题的新受理。关闭后的刷新抛出 `RUNTIME_CLOSED`。
+
+刷新可从其他线程调用，提交与执行仍在宿主所属事件循环进行。一次提交捕获完整的主题版本；已经进入受理的任务及在途节点保留原图和 Agent 声明，不受替换或删除影响。删除的主题对后续提交返回 `UNKNOWN_TOPIC`，原任务仍可正常查询和等待。
+
+默认沿用宿主的 config_dir，并保留每次提交加载 Agent 声明的行为；可选 config_dir 只绑定本次注册集合的配置读取位置，不更改宿主资源限额、存储和其他策略。需要提示词与技能的完整版本隔离时，调用方须提供不可变目录，并将文件保留至所有已受理任务排空。服务层在此基础上完成完整组装校验、文件快照和原子重载，见[部署规范](deployment.md#deploy-004-agent-查询与热重载)。运行库自身的刷新不会调用远端模型或重新打开写存储。
+
 ## TASK-002 提交与受理
 
 `await runtime.submit(topic, inputs, *, workspace_root=None)` 返回 TaskHandle。
@@ -130,6 +138,7 @@ get 可以在评估 pending 时返回执行终态；wait 等待本宿主的评�
 | 条款与条件 | 操作与预期结果 | 测试入口 |
 | --- | --- | --- |
 | TASK-001 正常退出 | 排空已受理工作后才释放所有权 | [test_normal_exit_drains_before_unlock](../../tests/workflows/test_02_recover_without_resume.py) |
+| TASK-001 动态主题刷新 | 跨线程原子替换；无效注册保留旧集合；已进入受理的旧主题任务完成，新提交使用新集合 | [test_runtime_topic_refresh_is_atomic_across_threads](../../tests/test_deployment.py) |
 | TASK-002 模型被阻塞 | submit 已返回 task_id，独立读者可查运行状态；放行后重开读取器取得同一结果 | [test_submit_before_model_release_and_read_after_reopen](../../tests/workflows/test_01_submit_and_read_task.py) |
 | TASK-002 主题、输入或工作区无效 | 抛出对应错误，任务和事件表没有该次记录 | [test_rejects_before_acceptance](../../tests/workflows/test_01_submit_and_read_task.py) |
 | TASK-002 相同输入再次提交 | 两个不同任务号，记录互不串用 | [test_distinct_ids_and_scoped_exclusive_pagination](../../tests/workflows/test_01_submit_and_read_task.py) |

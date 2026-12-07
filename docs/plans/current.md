@@ -2,11 +2,15 @@
 
 按本次需求的职责或任务编号查表。每个编号只有一行，跨职责工作共用同一行。没有匹配行表示该职责没有已登记的工作。职责与代码目录的对应关系见[接手说明](README.md#跨会话接手)。
 
-**登记范围**　2026-12-06，`main`。开发时的工作区基准为 `68ebac7dcdda5c78dce9d611657a350bbd1a8f08`，各项验收适用的版本见对应记录。
+**登记范围**　2026-12-07，`feat/stage1-service-upgrade`（已 rebase 至 `main` `dc66ba1`）。历史已完成项的验收适用版本见对应记录。
 
 | 职责 | 编号与目标 | 状态 | 最近已核实的进展和证据 | 下一步或解除阻塞的条件 |
 | --- | --- | --- | --- | --- |
-| 开发流程 | ENG-05 变更方案目录与并行交付规范 | 已完成 | 分支 `docs/task-proposal-workflow`（基准 `0f9a328`）。新增[变更方案模板](proposals/TEMPLATE.md)，在[AGENTS.md](../../AGENTS.md)与[计划规则](README.md#方案文档与并行交付规范)固化“规划落 main、独立分支 `task/<ID>` 并行、依赖与写域约束、共享快照收口”通用规范。`test_check_knowledge` 与 `test_doc_sync` 39 项测试全通过。 | 合并入 `main` 后，按新规范在 `main` 登记阶段一方案（`SRV-01`~`SRV-04`）。 |
+| 发布与 CI、运行工作流、组装 Agent | SRV-01 多 Agent 动态注册与配置热重载边界 | 已完成 | `feat/stage1-service-upgrade`（基准 `dc66ba1`，实现提交 `cc45a6a`）已通过独立复核：核对 `WorkflowRuntime.sync_topics` 锁与在途隔离、`prepare_snapshot` 路径逃逸/TOCTOU 检测及 `metadata` 脱敏、`reload_boundary` 启动边界全覆盖、`POST /admin/reload` 失败回退与兼容旧配置，全量测试与架构/文档门禁均通过。[执行回执](proposals/stage1-service-upgrade.md#srv-01-执行回执2026-12-07)。 | 本分支合入 `main` 后即可交付；已知权衡：成功配置临时快照保留至宿主退出清理，后续高频重载可按需加引用计数。 |
+| 发布与 CI | SRV-02 服务入口路由机制（显式 + 规则热重载） | 待开始 | 方案已就绪，前置依赖：`SRV-01`（复核通过，待本分支合入 `main`），建议分支：`task/SRV-02`（与 `SRV-03` 写域互补可并行）。[阶段一方案](proposals/stage1-service-upgrade.md#srv-02服务入口路由机制显式指定--可热重载规则路由) | 本分支合入 `main` 后，从 `main` 切出 `task/SRV-02` 按方案实施。 |
+| 保存与查询、发布与 CI | SRV-03 控制面观测 API 与 SSE 实时流 | 待开始 | 方案已就绪，前置依赖：`SRV-01`（复核通过，待本分支合入 `main`），建议分支：`task/SRV-03`（与 `SRV-02` 写域互补可并行）。[阶段一方案](proposals/stage1-service-upgrade.md#srv-03控制面观测-api-与-sse-实时流式推送) | 本分支合入 `main` 后，从 `main` 切出 `task/SRV-03` 按方案实施，为阶段二 Web 工作台提供数据面。 |
+| 管理资源、运行工作流、发布与 CI | SRV-04 执行保护（取消、超时、步数与 Token 统计） | 待安排 | 方案草稿已写入专题，前置依赖：`SRV-03`，建议分支：`task/SRV-04`，含两项待确认契约。[阶段一方案](proposals/stage1-service-upgrade.md#srv-04执行保护任务取消超时最大步数与-token-用量采集) | `SRV-03` 合入 `main` 且开发者确认取消终态（`cancelled` vs `failed`）与 Token 预算熔断策略后改为 `待开始`。 |
+| 开发流程 | ENG-05 变更方案目录与并行交付规范 | 已完成 | 已通过 PR #5（`dc66ba1`）合入 `main`。新增[变更方案模板](proposals/TEMPLATE.md)，在[AGENTS.md](../../AGENTS.md)与[计划规则](README.md#方案文档与并行交付规范)固化“规划落 main、独立分支 `task/<ID>` 并行、依赖与写域约束、共享快照收口”通用规范。`test_check_knowledge` 与 `test_doc_sync` 39 项测试全通过。 | 已合入 `main`，后续任务按新规范执行。 |
 | 开发流程 | ENG-04 职责拆分后的文档复核 | 已完成 | 基准 `9ab7eb8`，交付分支 `codex/documentation-responsibilities`。在独立 Git 仓库复现拆分：遗漏归属时门禁失败，错归事件时单文件资源规范断言失败，正确登记后下一次仅改接收文件会触发资源规范和三份通用文档。[回归用例](../../tests/test_doc_sync.py) | 本地完整 pytest 通过 255 项及 10 个子测试。JUnit 确认架构扫描和离线端到端均执行，0 跳过。后续开发按[职责拆分与移交](../architecture/documentation-sync.md#职责拆分与移交)验收。 |
 | 开发流程 | ENG-03 显式跨层依赖许可 | 已完成 | 集成基准 `13b4bdc`。未登记新包和运行库反向导入服务层均报错。同步 DEP-02 时门禁报出 `deploy/start.py:85`，开发者确认许可部署层 → 服务层，反向仍失败。[回归用例](../../tests/test_architecture_boundaries.py)及全量 250 项、4 个子测试通过，0 跳过；JUnit 检查会拒绝架构扫描缺失或跳过。 | [PR #3](https://github.com/ybyn-X/Multi-Topic-Agent-System/pull/3) 提供分支改动及远端检查。合并由开发者决定。 |
 | 发布与 CI | DEP-02 一条命令启动常驻服务 | 已完成 | 独立工作树 `codex/one-command-service`，基准 `d7a7d96`。使用同版启动器在 Windows 空实例从 Git 安装并启动，启动命令退出后健康检查通过，重复启动复用 PID，停止后重启成功，源码检出干净。全量 242 项测试和 4 个子测试通过。[启动契约](../specs/deployment.md#一条命令启动) · [回归测试](../../tests/test_deployment.py) | 启动入口的交付与合并见 [PR #2](https://github.com/ybyn-X/Multi-Topic-Agent-System/pull/2)。验收覆盖服务生命周期，真实模型凭据由部署环境提供。 |

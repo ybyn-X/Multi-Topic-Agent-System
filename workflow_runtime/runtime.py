@@ -2,7 +2,9 @@
 import asyncio
 from collections.abc import AsyncIterator, Iterable
 from contextlib import AsyncExitStack, asynccontextmanager
+from dataclasses import replace
 from pathlib import Path
+from threading import RLock
 from uuid import uuid4
 
 from .agent_binding import invoke_agent, load_node_definitions, needs_workspace
@@ -31,28 +33,49 @@ class WorkflowRuntime(WorkflowReader):
         self.policies = policies
         self.journal = Journal(store)
         self.lifecycle = Lifecycle(self.journal, epoch)
+        self._topics_lock = RLock()
+        self._closed = False
         self._topics = {}
-        for definition in definitions:
-            if definition.topic in self._topics:
-                raise ValueError(f'duplicate topic: {definition.topic}')
-            graph = compile_workflow(definition)
-            load_node_definitions(definition, policies)  # reject invalid registrations before opening for submission
-            self._topics[definition.topic] = definition, graph
+        self.sync_topics(definitions)
         self._pending: dict[str, asyncio.Task] = {}
         self._uncommitted: dict[str, str | None] = {}
         self._admissions: set[asyncio.Task] = set()
-        self._closed = False
         self.cpu = CPUDispatch(limits, self.journal) if limits is not None else None
         self.io = IODispatch(limits, self.journal) if limits is not None else None
 
+    def sync_topics(self, definitions: Iterable[WorkflowDefinition], *, config_dir: Path | None = None):
+        """Validate then replace registrations; existing admissions keep their captured version.
+
+        config_dir optionally pins these registrations to a caller-owned config snapshot.
+        The caller must retain its files until all admitted tasks have drained.
+        """
+        policies = self.policies if config_dir is None else replace(self.policies, config_dir=Path(config_dir))
+        topics = {}
+        for definition in definitions:
+            if definition.topic in topics:
+                raise ValueError(f'duplicate topic: {definition.topic}')
+            graph = compile_workflow(definition)
+            load_node_definitions(definition, policies)
+            topics[definition.topic] = definition, graph, policies
+        with self._topics_lock:
+            if self._closed:
+                raise WorkflowError('RUNTIME_CLOSED')
+            self._topics = topics
+
+    @property
+    def topics(self) -> tuple[str, ...]:
+        with self._topics_lock:
+            return tuple(sorted(self._topics))
+
     async def submit(self, topic: str, inputs: dict, *, workspace_root: Path | str | None = None) -> TaskHandle:
-        if self._closed:
-            raise WorkflowError('RUNTIME_CLOSED')
-        if topic not in self._topics:
-            raise WorkflowError('UNKNOWN_TOPIC')
-        definition, graph = self._topics[topic]
+        with self._topics_lock:
+            if self._closed:
+                raise WorkflowError('RUNTIME_CLOSED')
+            if topic not in self._topics:
+                raise WorkflowError('UNKNOWN_TOPIC')
+            definition, graph, policies = self._topics[topic]
         inputs = prepare_inputs(definition, inputs)
-        agents = load_node_definitions(definition, self.policies)
+        agents = load_node_definitions(definition, policies)
         required = definition.requires_workspace or any(needs_workspace(agent) for agent in agents.values())
         workspace = None
         try:
@@ -176,7 +199,8 @@ class WorkflowRuntime(WorkflowReader):
         return await self.get(task_id)
 
     async def close(self):
-        self._closed = True
+        with self._topics_lock:
+            self._closed = True
         await asyncio.gather(*self._admissions, return_exceptions=True)
         await asyncio.gather(*self._pending.values(), return_exceptions=True)
         if self.io is not None:

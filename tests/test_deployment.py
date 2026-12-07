@@ -12,8 +12,278 @@ import shutil
 import venv
 from threading import Thread
 import time
+import asyncio
+from dataclasses import fields, replace
 
 import httpx
+import pytest
+from aiohttp.test_utils import TestClient, TestServer
+from langchain_core.language_models import BaseChatModel
+from langchain_core.messages import AIMessage
+from langchain_core.outputs import ChatGeneration, ChatResult
+
+from task_service.__main__ import RUNTIME, agent_topic, application
+from task_service.reload_boundary import (
+    ServiceSettings, SETTING_BOUNDARIES, STARTUP_ONLY_SETTINGS, STARTUP_ONLY_RESOURCES, read_settings,
+)
+from workflow_runtime import RuntimePolicies, WorkflowError, open_runtime
+
+
+class SnapshotModel(BaseChatModel):
+    version: str = "model-v1"
+
+    @property
+    def _llm_type(self):
+        return "snapshot-probe"
+
+    def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+        return ChatResult(generations=[ChatGeneration(message=AIMessage(
+            content=self.version + ":" + messages[0].content))])
+
+
+def write_agent(config, name, version="v1"):
+    directory = config / "agents" / name
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / "config.toml").write_text(
+        f'skills = ["../../../skills/{name}/SKILL.md"]\n'
+        f'[model]\nref = "{__name__}:SnapshotModel"\nversion = "model-{version}"\n'
+        '[metadata]\nsecret = "private-metadata"\n', encoding="utf-8")
+    (directory / "SOUL.md").write_text(f"{name}-prompt-{version}", encoding="utf-8")
+    skill = config.parent / "skills" / name / "SKILL.md"
+    skill.parent.mkdir(parents=True, exist_ok=True)
+    skill.write_text(f"# {name}-skill-{version}", encoding="utf-8")
+    return directory
+
+
+def test_reload_boundaries_cover_every_setting(tmp_path):
+    assert {field.name for field in fields(ServiceSettings)} == SETTING_BOUNDARIES.keys()
+    assert STARTUP_ONLY_SETTINGS == {"port", "state_dir", "config_dir", "io_active_limit", "io_queue_limit"}
+    assert STARTUP_ONLY_RESOURCES == {"writer_lock", "sqlite_path"}
+    settings = tmp_path / "service.toml"
+    settings.write_text('agent="shipping"\nstate_dir="state"', encoding="utf-8")
+    assert read_settings(settings).selected_agent == "shipping"
+    settings.write_text('agent="shipping"\ndefault_agent="general"\nstate_dir="state"', encoding="utf-8")
+    assert read_settings(settings).selected_agent == "general"
+    settings.write_text('default_agent="general"\nstate_dir="state"', encoding="utf-8")
+    assert read_settings(settings).selected_agent == "general"
+
+
+def test_prepare_snapshot_handles_unresolved_temp_root(tmp_path, monkeypatch):
+    from contextlib import ExitStack
+    from task_service import registry
+
+    config = tmp_path / "config"
+    write_agent(config, "shipping")
+    real_temp = tmp_path / "temp-target"
+    real_temp.mkdir()
+
+    class UnresolvedTempDir:
+        def __init__(self, prefix=""):
+            self.name = str(real_temp / "sub" / "..")
+            (real_temp / "sub").mkdir(exist_ok=True)
+
+        def cleanup(self):
+            pass
+
+        def __enter__(self):
+            return self.name
+
+        def __exit__(self, *args):
+            self.cleanup()
+
+    monkeypatch.setattr(registry, "TemporaryDirectory", UnresolvedTempDir)
+    with ExitStack() as lifetime:
+        snapshot = registry.prepare_snapshot(config, "shipping", 1, lifetime)
+        assert snapshot.names == ("shipping",)
+        assert snapshot.config_dir.is_dir()
+
+
+def test_service_reload_preserves_inflight_and_last_good_snapshot(tmp_path, monkeypatch):
+    config = tmp_path / "config"
+    shipping = write_agent(config, "shipping")
+    general = write_agent(config, "general")
+    settings = tmp_path / "service.toml"
+    base = 'agent="shipping"\nstate_dir="state"\nconfig_dir="config"\n'
+    settings.write_text(base, encoding="utf-8")
+    monkeypatch.setenv("TASK_API_TOKEN", "private-token")
+    auth = {"Authorization": "Bearer private-token"}
+
+    async def scenario():
+        app, port = application(settings)
+        assert port == 8765
+        async with TestClient(TestServer(app)) as client:
+            for method, path in (("get", "/agents"), ("get", "/topics"), ("post", "/admin/reload")):
+                assert (await getattr(client, method)(path)).status == 401
+            agents = await (await client.get("/agents", headers=auth)).json()
+            assert [a["name"] for a in agents["agents"]] == ["general", "shipping"]
+            assert "private-metadata" not in json.dumps(agents)
+            assert agents["agents"][0]["model_ref"].endswith(":SnapshotModel")
+            assert agents["agents"][0]["skills"] == ["general"]
+            runtime = app[RUNTIME]
+            accepted, release = asyncio.Event(), asyncio.Event()
+            accept = runtime.lifecycle.accept
+
+            async def pause_accept(*args, **kwargs):
+                await accept(*args, **kwargs)
+                accepted.set()
+                await asyncio.wait_for(release.wait(), 10)
+
+            monkeypatch.setattr(runtime.lifecycle, "accept", pause_accept)
+            pending = asyncio.create_task(client.post("/tasks", json={"text": "old"}, headers=auth))
+            try:
+                await asyncio.wait_for(accepted.wait(), 5)
+                newcomer = write_agent(config, "newcomer", "v2")
+                write_agent(config, "shipping", "v2")
+                settings.write_text(base + 'default_agent="newcomer"\n', encoding="utf-8")
+                response = await client.post("/admin/reload", headers=auth)
+                reload = await response.json()
+                assert response.status == 200 and reload["reloaded"]
+                assert reload["revision"] == 2 and reload["reload_at"] and reload["restart_required"] == []
+                assert reload["agents"] == ["general", "newcomer", "shipping"]
+                # Remove the old Agent before its accepted task has assembled any component.
+                shutil.rmtree(shipping)
+                settings.write_text(base + 'default_agent="newcomer"\nport=9999\nio_active_limit=1\n'
+                                    'io_queue_limit=0\n', encoding="utf-8")
+                reload = await (await client.post("/admin/reload", headers=auth)).json()
+                assert reload["revision"] == 3
+                assert reload["restart_required"] == ["io_active_limit", "io_queue_limit", "port"]
+                topics = await (await client.get("/topics", headers=auth)).json()
+                assert topics == {"topics": ["general", "newcomer"], "default_topic": "newcomer", "revision": 3}
+            finally:
+                release.set()
+            old = await (await pending).json()
+            old_record = await runtime.wait(old["task_id"])
+            assert old_record.status == "succeeded" and old_record.topic == "shipping"
+            assert "shipping-prompt-v1" in old_record.result["answer"]
+            assert "shipping-skill-v1" in old_record.result["answer"]
+            assert old_record.result["answer"].startswith("model-v1:")
+            assert runtime.topics == ("general", "newcomer")
+            with pytest.raises(WorkflowError, match="UNKNOWN_TOPIC"):
+                await runtime.submit("shipping", {"text": "removed"})
+
+            async def submit_new():
+                response = await client.post("/tasks", json={"text": "new"}, headers=auth)
+                assert response.status == 202
+                handle = await response.json()
+                record = await runtime.wait(handle["task_id"])
+                assert record.status == "succeeded" and record.topic == "newcomer"
+                assert "newcomer-prompt-v2" in record.result["answer"]
+                assert "newcomer-skill-v2" in record.result["answer"]
+                assert record.result["answer"].startswith("model-v2:")
+
+            await submit_new()
+            # A broken non-default Agent rejects the entire candidate too.
+            (general / "config.toml").write_text('secret="private-token"\n[broken', encoding="utf-8")
+            (newcomer / "SOUL.md").unlink()
+            rejected = await client.post("/admin/reload", headers=auth)
+            assert rejected.status == 400
+            error = await rejected.json()
+            assert error["revision"] == 3 and not error["reloaded"]
+            assert "private-token" not in json.dumps(error) and "private-metadata" not in json.dumps(error)
+            await submit_new()
+            assert await (await client.get("/topics", headers=auth)).json() == topics
+            # All startup-only settings remain tied to the original host.
+            write_agent(config, "general")
+            write_agent(config, "newcomer", "v2")
+            settings.write_text('default_agent="newcomer"\nstate_dir="elsewhere"\nconfig_dir="missing"\n',
+                                encoding="utf-8")
+            reload = await (await client.post("/admin/reload", headers=auth)).json()
+            assert reload["restart_required"] == ["config_dir", "state_dir"]
+            assert not (tmp_path / "elsewhere").exists()
+            assert (await client.get("/health")).status == 200
+            await submit_new()
+
+    asyncio.run(scenario())
+
+
+def test_runtime_topic_refresh_is_atomic_across_threads(tmp_path):
+    config = tmp_path / "config"
+    write_agent(config, "shipping")
+    write_agent(config, "general")
+
+    async def scenario():
+        async with open_runtime([agent_topic("shipping")], tmp_path / "data",
+                                policies=RuntimePolicies(config_dir=config)) as runtime:
+            shipping = agent_topic("shipping")
+            general = agent_topic("general")
+            ready, release = asyncio.Event(), asyncio.Event()
+            accept = runtime.lifecycle.accept
+
+            async def pause(*args, **kwargs):
+                await accept(*args, **kwargs)
+                ready.set()
+                await asyncio.wait_for(release.wait(), 10)
+
+            runtime.lifecycle.accept = pause
+            pending = asyncio.create_task(runtime.submit("shipping", {"text": "inflight"}))
+            try:
+                await asyncio.wait_for(ready.wait(), 5)
+                await asyncio.to_thread(runtime.sync_topics, [general])
+                assert runtime.topics == ("general",)
+                for invalid in ([general, general], [shipping, replace(general, nodes=())],
+                                [shipping, agent_topic("missing")]):
+                    with pytest.raises(ValueError):
+                        await asyncio.to_thread(runtime.sync_topics, invalid)
+                    assert runtime.topics == ("general",)
+            finally:
+                release.set()
+            old = await pending
+            assert (await runtime.wait(old.task_id)).topic == "shipping"
+            new = await runtime.submit("general", {"text": "new"})
+            assert (await runtime.wait(new.task_id)).status == "succeeded"
+            await asyncio.gather(*(asyncio.to_thread(runtime.sync_topics, [general, shipping]) for _ in range(4)))
+            assert runtime.topics == ("general", "shipping")
+        with pytest.raises(WorkflowError, match="RUNTIME_CLOSED"):
+            runtime.sync_topics([shipping])
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("broken", ["component", "prompt", "skill", "default", "service", "changed_during_reload"])
+def test_invalid_reload_keeps_executable_config(tmp_path, monkeypatch, broken):
+    from agent_factory import AgentFactory
+
+    config = tmp_path / "config"
+    directory = write_agent(config, "shipping")
+    settings = tmp_path / "service.toml"
+    settings.write_text('agent="shipping"\nstate_dir="state"\nconfig_dir="config"\n', encoding="utf-8")
+    monkeypatch.setenv("TASK_API_TOKEN", "local-token")
+    auth = {"Authorization": "Bearer local-token"}
+
+    async def scenario():
+        app, _ = application(settings)
+        async with TestClient(TestServer(app)) as client:
+            if broken == "component":
+                (directory / "config.toml").write_text('[model]\nref="private-secret:Missing"', encoding="utf-8")
+            elif broken == "prompt":
+                (directory / "SOUL.md").write_text("", encoding="utf-8")
+            elif broken == "skill":
+                (tmp_path / "skills/shipping/SKILL.md").write_text('---\nprivate-secret = [\n---\n', encoding="utf-8")
+            elif broken == "default":
+                (directory / "config.toml").unlink()
+            elif broken == "service":
+                settings.write_text('private-secret = [', encoding="utf-8")
+            else:
+                create = AgentFactory.create
+
+                def edit_while_validating(self, *args, **kwargs):
+                    agent = create(self, *args, **kwargs)
+                    (directory / "SOUL.md").write_text("private-secret", encoding="utf-8")
+                    return agent
+
+                monkeypatch.setattr(AgentFactory, "create", edit_while_validating)
+            response = await client.post("/admin/reload", headers=auth)
+            assert response.status == 400
+            body = await response.json()
+            assert body["revision"] == 1 and not body["reloaded"]
+            assert "private-secret" not in json.dumps(body)
+            handle = await (await client.post("/tasks", json={"text": "old snapshot"}, headers=auth)).json()
+            record = await app[RUNTIME].wait(handle["task_id"])
+            assert record.status == "succeeded"
+            assert "shipping-prompt-v1" in record.result["answer"]
+            assert "shipping-skill-v1" in record.result["answer"]
+
+    asyncio.run(scenario())
 
 
 def test_start_command_keeps_an_installed_service_running(tmp_path):
@@ -29,7 +299,10 @@ def test_start_command_keeps_an_installed_service_running(tmp_path):
     context = environment.ensure_directories(str(release / "venv"))
     site_packages = Path(subprocess.check_output([context.env_exe, "-Ic",
                          "import sysconfig; print(sysconfig.get_path('purelib'))"], text=True).strip())
-    (site_packages / "test-dependencies.pth").write_text(sysconfig.get_path("purelib") + "\n", encoding="utf-8")
+    # Process dependency .pth files too, so the required editable install is
+    # discoverable from this isolated interpreter just like a wheel installation.
+    (site_packages / "test-dependencies.pth").write_text(
+        f'import site; site.addsitedir({sysconfig.get_path("purelib")!r})\n', encoding="utf-8")
     (release / "REVISION").write_text(revision, encoding="ascii")
     shutil.copyfile(entry, release / "start.py")
     sample = (repository / "deploy" / "service.example.toml").read_text(encoding="utf-8")

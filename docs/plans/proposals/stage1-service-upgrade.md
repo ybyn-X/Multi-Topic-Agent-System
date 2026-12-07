@@ -1,0 +1,151 @@
+# 阶段一执行方案：生产服务层升级（多 Agent、热重载、路由、观测与执行保护）
+
+**适用基准**：`dc66ba1`（`main`），登记日期 2026-12-07。
+
+本专题按[变更方案模板](TEMPLATE.md)编写，将阶段一拆分为 **4 个可独立验收的任务（`SRV-01` ~ `SRV-04`）**。`SRV-01` 合入 `main` 后，`SRV-02`（`task/SRV-02`）与 `SRV-03`（`task/SRV-03`）写域互补，可同时标为 `待开始` 从 `main` 切出独立分支并行实施；`SRV-04`（`task/SRV-04`）依赖 `SRV-03`。
+
+---
+
+## 1. 交付约定与越界红线
+
+- **交付方式**：遵循[方案文档与并行交付规范](../README.md#方案文档与并行交付规范)，每项任务单独交付、单独验证并合入 `main`。
+- **越界停止条件**（遇到以下情况必须暂停并请开发者拍板，不得自行改动）：
+- 需要修改 [分层清单](../../architecture/import-layers.toml) 新增跨层导入方向或新增顶层生产包。
+- 需要新增第三方依赖或修改 `constraints.txt` / `pyproject.toml`。
+- 需要升级 SQLite `PRAGMA user_version` 或破坏现有只读查询兼容性。
+- 需要破坏既有 HTTP 契约（如 `GET /health`、带 Bearer 令牌的 `POST /tasks` 传 `{"text": "..."}`、`GET /tasks/{id}` 的既有字段与状态码）。
+- `SRV-04` 开始前，若“取消终态”与“Token 预算熔断策略”尚未经开发者确认，须先确认再编码。
+
+---
+
+## 2. 总体架构约束
+
+- **依赖方向**：保持 [import-layers.toml](../../architecture/import-layers.toml) 不变：`installer (deploy)` → `service (task_service)` → `runtime (workflow_runtime)` / `assembly (agent_factory)`；`runtime` 与 `assembly` 均不得反向导入 `service`。
+- **文档映射**：修改 `task_service/*` 或 `deploy/*` 须同步复核 [deployment.md](../../specs/deployment.md)；修改 `workflow_runtime/*` 须按 [documentation-map.json](../../architecture/documentation-map.json) 复核 [task-execution.md](../../specs/task-execution.md)、[event-query.md](../../specs/event-query.md) 或 [resource-limits.md](../../specs/resource-limits.md)。拆分新文件时须登记归属并用 `python scripts/check_doc_sync.py --source <新路径> --expect-doc <规范>` 验收。
+- **兼容性**：默认单 Agent 启动方式（`python deploy/start.py` 与旧版 `service.toml`）必须继续无缝可用。
+
+---
+
+## 3. 子任务拆解与验收契约
+
+### SRV-01：多 Agent 动态注册与配置热重载边界
+
+- **依赖**：无
+- **职责**：发布与 CI（主责：`task_service`）、运行工作流（`workflow_runtime`）、组装 Agent（`agent_factory`）
+- **目标与非目标**：消除服务启动写死单个 Agent 的限制，支持运行时动态发现与热重载 Agent 配置，并明确热重载与重启生效的配置边界。本次不含路由规则分发（见 `SRV-02`）与 SSE 推流（见 `SRV-03`）。
+- **外部契约**：
+  1. **动态主题注册**：
+     - `WorkflowRuntime` 新增线程/协程安全的主题集合刷新入口（如 `sync_topics(...)` 或 `replace_topics(...)`），仅影响新提交任务，**不中断已受理或运行中的任务**；新主题注册前先完成图编译与 Agent 配置校验，校验失败时抛出异常且保持旧注册表不变。
+     - `task_service` 启动时从 `config_dir` 通过 `AgentFactory.list_agents()` 发现全部可用 Agent（兼容旧 `service.toml` 的 `agent` 字段作为默认 Agent；若未配置 `default_agent`，则沿用 `agent` 字段）。
+  2. **显式热重载边界模块**（参考 `reload_boundary` 模式，置于 `task_service` 内）：
+     - **热重载生效（Per-run / Reloadable）**：`config_dir/agents/<name>/config.toml`、`SOUL.md`、引用的 `SKILL.md`、新增/移除 Agent 目录、路由规则配置（为 `SRV-02` 预留）。
+     - **仅启动期生效（Startup-only）**：`port`、`state_dir`、`config_dir`、`io_active_limit`、`io_queue_limit`、写宿主锁、SQLite 路径。
+     - 提供 `STARTUP_ONLY_SETTINGS` 注册表及对应单元测试，防止后续新增配置项漏标边界。
+  3. **管理与查询端点**（均需 Bearer 鉴权）：
+     - `GET /agents`：返回当前生效的 Agent 列表及能力摘要（来自 `AgentFactory.describe()`，不含敏感密钥）。
+     - `GET /topics`：返回当前已注册主题列表及默认主题。
+     - `POST /admin/reload`：重新扫描 `config_dir` 并校验所有 Agent 定义与（可选）配置更新；成功时原子切换新快照并返回 `{reloaded: true, agents: [...], reload_at, revision}`；若新配置有错，返回 HTTP 400/422 且**保留上一版可用快照**，并在响应中返回安全的错误摘要（不泄露密钥）。
+- **改动范围**：`workflow_runtime/runtime.py`、`task_service/`（可拆分子模块，需在 `documentation-map.json` 覆盖下）、`tests/test_deployment.py` 及新增回归测试、`docs/specs/deployment.md`、`docs/specs/task-execution.md`。
+- **验收例**：
+  1. 启动服务时存在 `shipping`、`general` 两个 Agent，`GET /agents` 返回两者。
+  2. 服务运行期间在 `config_dir/agents/` 新增一个合法 Agent，调用 `POST /admin/reload` 后无需重启即可在 `GET /agents` 看到并受理任务。
+  3. 故意写入损坏的 `config.toml` 后调用 `POST /admin/reload`，接口报错且旧 Agent 仍可正常受理和执行任务。
+  4. 修改 `service.toml` 中的 `port`（startup-only 字段）并重载时，明确提示该项需重启生效且不破坏当前进程状态。
+
+#### SRV-01 执行回执（2026-12-07）
+
+适用工作区：`feat/stage1-service-upgrade`，接手基准 `7762b23`；实现、规范与审核快照同提交保存，等待独立复核。
+
+| 原约定 | 交付与验证 |
+| --- | --- |
+| 动态注册及在途隔离 | `WorkflowRuntime.sync_topics` 全量校验后加锁替换；跨线程刷新、重复主题／坏图／缺失 Agent 回退及受理中旧任务完成均通过 |
+| 发现与完整配置热重载 | 服务发现全部 Agent，复制 config.toml、SOUL、引用技能和 defaults；新增 Agent 切为默认后直接执行，移除原 Agent 后已受理任务仍使用原模型参数、提示词和技能 |
+| 管理端点与安全失败 | 三项端点鉴权、能力摘要、revision 递增及保留旧快照通过；损坏 TOML、组件、提示词、技能、缺失默认项和采集期间编辑都不替换可执行旧配置，错误不回显私密文本 |
+| 启动边界与兼容 | 旧 agent 字段及 text 提交继续可用；port、目录和 I/O 设置提示需重启；原启动器常驻、重复启动和跨进程查询回归通过 |
+
+实际验收使用项目 Python 3.12 虚拟环境：
+
+- `python -m pip install -c constraints.txt --no-build-isolation --no-deps -e ".[production]"` 成功，`pip check` 通过。虚拟环境原缺 pip、setuptools 与 wheel，已补齐；项目依赖声明和约束未变。Windows 沙箱临时目录名称触发构建工具路径解析错误，安装时 TEMP/TMP 指向项目内 `build/tmp`。
+- `python -m pytest -q --junitxml=build/srv01-contracts-final.xml`：264 项、12 个子测试通过，0 跳过，107.32 秒。JUnit 确认架构扫描和离线端到端门禁均执行。两条 Pydantic 序列化警告来自既有并发隔离测试。测试需允许本机回环连接；Windows 沙箱曾阻止 asyncio 的 socketpair，获准后执行完整门禁。
+- 首轮全量 263 项通过、1 项失败，原因是部署测试临时解释器没有处理 editable 安装的 `.pth`；测试依赖桥改用 `site.addsitedir` 后全量通过。原始回执保存在本地 `build/srv01-pytest.log`，最终回执为 `build/srv01-pytest-final.log`。
+- `check_doc_sync.py --base main` 与 `--base HEAD` 通过，两个服务新模块的部署规范归属断言、部署测试的任务规范归属断言均通过。事件和资源规范经内容复核后记录绑定源码指纹的理由。
+
+验收未调用真实远端模型；成功配置副本保留到宿主排空退出，临时磁盘用量随重载次数增加。当前 HTTP 仍使用默认主题，显式／规则路由留在 SRV-02。没有新增依赖方向、顶层生产包或 SQLite schema 版本。
+
+---
+
+### SRV-02：服务入口路由机制（显式指定 + 可热重载规则路由）
+
+- **依赖**：`SRV-01`
+- **职责**：发布与 CI（主责：`task_service`）
+- **目标与非目标**：支持客户端显式选择目标 Agent/主题，或在未显式指定时按可热重载的声明式规则自动分发请求，并记录路由依据。本次不含大模型意图分类路由。
+- **外部契约**：
+  1. **向后兼容的提交体**：
+     - `POST /tasks` 接受 `{"text": "..."}`（兼容旧客户端）以及可选字段 `agent` / `topic`（两者不可同时冲突传入；若传入未知目标返回 HTTP 400 `UNKNOWN_TOPIC`）。
+     - 响应除原有 `task_id`、`topic`、`workspace` 外，增加 `route` 对象（含 `mode`: `"explicit" | "rule" | "default"`、`rule_id`（命中规则时）及目标 `topic`）。
+  2. **规则路由配置**（支持 `SRV-01` 热重载）：
+     - 支持在配置目录或 `service.toml` 指定的路由文件（如 `routes.toml`）中按优先级声明规则：支持 `prefix`（前缀匹配）、`keywords`（关键词包含）、`regex`（正则匹配）指向目标 `agent`/`topic`，并校验目标存在性。
+     - 无规则命中时回退至默认 Agent。
+  3. **可观测性**：
+     - 路由判定结果（`mode`、`rule_id`、`target`）在受理响应中返回，且可按安全脱敏规则记录到日志或任务元数据中，不泄露原始密钥。
+- **改动范围**：`task_service/`、`tests/test_deployment.py` 或新增 `tests/test_service_routing.py`、`docs/specs/deployment.md`。
+- **验收例**：
+  1. 旧客户端只发 `{"text": "..."}`，无规则时走默认 Agent，行为与旧版完全一致。
+  2. 发送 `{"text": "...", "agent": "general"}` 显式路由到 `general`。
+  3. 配置前缀/关键词规则后调用 `POST /admin/reload`，不指定 `agent` 提交匹配文本时自动路由到目标 Agent，且响应 `route.mode == "rule"`。
+  4. 规则指向不存在的 Agent 时，`POST /admin/reload` 拒绝加载并保留旧路由表。
+
+---
+
+### SRV-03：控制面观测 API 与 SSE 实时流式推送
+
+- **依赖**：`SRV-01`（可与 `SRV-02` 独立或顺接）
+- **职责**：保存与查询（`workflow_runtime`）、发布与 CI（`task_service`）
+- **目标与非目标**：将运行库已有任务状态与事件证据完整暴露给 HTTP 调用方，补齐任务列表与 SSE 实时流，为阶段二 Web 工作台提供全部数据面。本次不含前端页面实现。
+- **外部契约**：
+  1. **只读列表查询（`workflow_runtime`）**：
+     - `WorkflowReader` 新增 `list_tasks(*, status=None, topic=None, limit=50, cursor=None)`，按受理时间倒序（`accepted_at DESC, task_id DESC`）返回分页摘要（不破坏现有 `SQLite` schema 版本）。
+  2. **HTTP 观测接口（`task_service`，需 Bearer 鉴权）**：
+     - `GET /tasks`：支持 `status`、`topic`、`limit`（1..200）、`cursor` 查询参数，返回任务列表与下一页游标。
+     - `GET /tasks/{id}/events`：直接代理 `runtime.events(task_id, view=..., after_seq=..., limit=...)`，支持 `view=program|model`、`after_seq`、`limit`。
+     - `GET /tasks/{id}/stream`：SSE（`text/event-stream`）流式推送：连接建立后推送当前任务状态快照与增量事件（基于 `after_seq` 持续推送新事件及终态事件），任务进入终态（`succeeded` / `failed` / `interrupted`）后发送终止事件并正常关闭连接，支持心跳保活与客户端断开清理。
+     - `GET /status`：返回服务运行概览（当前活跃任务数、已注册 Agent/Topic 数、上次重载时间与状态、I/O 限额配置）。
+- **改动范围**：`workflow_runtime/sqlite_store.py`、`workflow_runtime/contracts.py`、`task_service/`、相关单测与部署/事件测试、`docs/specs/task-execution.md`、`docs/specs/event-query.md`、`docs/specs/deployment.md`。
+- **验收例**：
+  1. 提交多个不同主题与状态的任务，`GET /tasks?topic=...&status=...&limit=2` 正确分页且顺序稳定。
+  2. `GET /tasks/{id}/events?view=program` 与 `view=model` 返回与 `WorkflowReader.events()` 一致的事件与游标；非法参数返回 400，未知任务返回 404。
+  3. 订阅 `GET /tasks/{id}/stream` 在任务运行期间收到增量事件，任务完成后收到终态事件并关闭流，无悬挂协程泄漏。
+
+---
+
+### SRV-04：执行保护（任务取消、超时、最大步数与 Token 用量采集）
+
+- **依赖**：`SRV-03`（开工前需先与开发者确认两项行为契约，见下方待确认项）
+- **职责**：管理资源 & 运行工作流（`workflow_runtime`）、发布与 CI（`task_service`）
+- **目标与非目标**：防止失控 Agent 死循环或无限消耗模型费用，并支持从服务端主动取消运行中的任务。
+- **开工前待开发者确认**：
+  1. **取消后的任务终态**：选项 A — 新增 `cancelled` 终态（需更新 [task-execution.md](../../specs/task-execution.md#task-004-执行状态) 状态机）；选项 B — 沿用 `failed` 终态并记录 `failure.code = "TASK_CANCELLED"`（保持现有状态机最小变更）。
+  2. **Token 预算超限行为**：仅采集统计写入事件证据，还是同时支持配置硬上限熔断（`failure.code = "TOKEN_BUDGET_EXCEEDED"`）？
+- **外部契约**（确认后锁定）：
+  1. `WorkflowRuntime.cancel(task_id)` 与 `POST /tasks/{id}/cancel`：对 `accepted`/`running` 任务发起协作式取消并提交终态；对已终态任务幂等返回当前状态，不覆盖已有终态。
+  2. `RuntimePolicies` / `RuntimeLimits` 支持可选 `task_timeout_seconds`、`node_timeout_seconds` 与 `recursion_limit`（传入 LangGraph/LangChain 执行配置，防无限工具循环）。
+  3. 在模型回调/证据采集层记录单次调用及任务累计 Token 用量（当模型返回 `usage_metadata` 时），通过既有事件表暴露给 `GET /tasks/{id}/events` 与前端。
+- **验收例**：
+  1. 阻塞中的任务调用 `POST /tasks/{id}/cancel` 后快速进入约定终态，释放并发槽位，且迟到回调不覆盖终态。
+  2. 超过 `task_timeout_seconds` 或 `recursion_limit` 的任务按约定失败码收尾，不阻塞同伴任务。
+  3. 模拟返回 `usage_metadata` 的模型执行后，事件证据中可查到对应 Token 统计。
+
+---
+
+## 4. 每个子任务的统一交付门禁
+
+Codex 完成任一子任务并准备交回复核前，必须在仓库根目录实际执行并记录结果：
+
+```powershell
+python -m pip install -c constraints.txt --no-build-isolation --no-deps -e ".[production]"
+python -m pytest -q
+python scripts/check_doc_sync.py --base main
+python scripts/check_knowledge.py check
+```
+
+> 若修改了被映射的源码与文档，在完成语义核对后执行 `python scripts/check_knowledge.py record --note "<任务编号>: <核对内容与实际结果>"`，再确认 `check_knowledge.py check` 通过后一并提交。
