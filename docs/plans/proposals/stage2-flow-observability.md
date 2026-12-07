@@ -33,7 +33,7 @@
   - 需要新增 Python 第三方依赖或修改 `constraints.txt` / `pyproject.toml`（`UI-02` 若需将静态产物纳入打包数据文件，须先确认打包与分发方案）。
   - 需要升级 SQLite `PRAGMA user_version` 或破坏现有只读查询兼容性。
   - 在任意观测接口或前端面板中泄露提示词正文、原始密钥、凭据字面值或未脱敏原始异常堆栈。
-  - `OBS-03` 开工前，若多节点主题的声明与加载方式（受信 Python 模块入口 vs 声明式 TOML）尚未经开发者确认，须先确认再编码。
+  - `OBS-03` 已确认采用**选项 A（受信 Python 模块导出 `WorkflowDefinition`）**；不得加载未在服务配置中显式声明的任意模块，也不得允许客户端通过 HTTP 请求参数指定模块路径。
 
 ---
 
@@ -110,6 +110,8 @@
 
 ### UI-02：全量观测契约接入与 `aiohttp` 静态托管集成
 
+> **阶段二收口边界**：`UI-02`（Issue #20）为阶段二核心闭环的最终交付项，**严格仅对接既有 `OBS-01` / `OBS-02` / `SRV-04` 公开契约并完成 `aiohttp` 静态托管**；不在本任务中新增服务端延迟/吞吐/内存遥测接口（相关基座性能遥测已单列至[阶段三执行方案](stage3-performance-resilience.md#perf-01p0基座性能实时遥测接口与前端性能面板) `PERF-01`）。
+
 - **建议分支**：`task/UI-02`
 - **前置依赖**：`UI-01`、`OBS-01`、`OBS-02`（均合入 `main` 后开工）
 - **职责**：前端观测面、发布与 CI（`task_service`、`deploy`）
@@ -127,9 +129,16 @@
 ### OBS-03（可选独立扩展）：服务层多节点工作流注册入口
 
 - **建议分支**：`task/OBS-03`
-- **前置依赖**：`SRV-01`（已合入 `main`）；**开工前待开发者确认**多节点主题的声明方式（选项 A：配置指向受信 Python 模块导出 `WorkflowDefinition`；选项 B：新增声明式 TOML 编排格式）。
-- **职责**：发布与 CI（`task_service`）、运行工作流（`workflow_runtime`）
-- **目标**：使 `task_service` 除自动注册单节点 Agent 主题外，可加载、校验并热重载多节点 DAG 主题，让真实线上服务呈现完整的多节点分支与汇合链路。
+- **前置依赖**：`SRV-01`、`OBS-01`（均已合入 `main`）；**已锁定采用选项 A**（配置指向受信 Python 模块导出 `WorkflowDefinition`）。
+- **职责**：发布与 CI（主责：`task_service`）、运行工作流（`workflow_runtime`）
+- **改动范围（写域）**：`task_service/registry.py`、`task_service/reload_boundary.py`、`task_service/__main__.py`、`task_service/topology.py`（核对多节点拓扑兼容）、`tests/test_deployment.py` 及新增多节点注册单测、`docs/specs/deployment.md`。
+- **外部契约**（不可擅改）：
+  1. **受信 Python 模块声明**：`service.toml` 新增可选配置字段（如 `workflow_modules = ["pkg.module:export_name", ...]`，须在 `reload_boundary.py` 登记其热重载或启动边界），由可信部署者指定导出 `WorkflowDefinition`（或返回 `Iterable[WorkflowDefinition]` 的无参工厂）的模块引用；客户端请求严禁传入模块路径。
+  2. **校验与冲突隔离**：启动及重载时校验所有导出对象为合法 `WorkflowDefinition`，校验图编译与节点引用的 Agent 均可组装；多节点主题名与自动发现的单节点 Agent 主题名冲突或重复时，拒绝启动或拒绝本次重载并保留旧快照。
+  3. **观测与热重载兼容**：成功注册的多节点主题自动纳入 `GET /topics`、`POST /tasks`（显式/规则选路）及 `GET /topics/{topic}/graph`（呈现完整多节点、条件边与 Agent 安全摘要）；配置非法时返回统一安全错误摘要，不泄露底层异常文本。
+- **验收例**：
+  1. 配置导出多节点条件分支/汇合 `WorkflowDefinition` 的受信模块后，启动服务可通过 `GET /topics/{topic}/graph` 查到完整多节点拓扑与边，并通过 `POST /tasks` 提交执行至终态。
+  2. 主题名冲突、模块缺失或图校验失败时，启动失败或 `POST /admin/reload` 返回 400 `RELOAD_REJECTED` 且旧主题快照保持可用，错误响应不泄露堆栈或凭据。
 
 ---
 

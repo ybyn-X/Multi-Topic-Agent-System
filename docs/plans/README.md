@@ -7,6 +7,7 @@
 | [任务看板入口](current.md) | 指向 GitHub Issues 动态看板、标签约定与 `gh issue list` 接手入口（不再在 Git 中维护动态状态表） |
 | [变更方案模板](proposals/TEMPLATE.md) | 跨模块与复杂任务的通用方案模板（契约、依赖、写域与验收门禁） |
 | [阶段二执行方案](proposals/stage2-flow-observability.md) | 多主题 Agent 链路实时观测面（`UI-01`、`OBS-01`、`OBS-02`、`UI-02`、`OBS-03`）的契约、分层归因与并行排期 |
+| [阶段三执行方案](proposals/stage3-performance-resilience.md) | 基座性能实时遥测与生产韧性（`PERF-01`、`OPS-01`、`PERF-02`、`SEC-01`），待 `UI-02` 收口阶段二后启动 |
 | [历史资料索引](archive/README.md) | 已结束工作的复现依据、结项方案（含[阶段一执行方案](archive/stage1-service-upgrade.md)）、冻结的 2026-12 归档与旧任务卡 |
 
 ## 跨会话接手

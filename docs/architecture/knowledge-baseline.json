@@ -1,9 +1,9 @@
 {
   "schema_version": 1,
   "review": {
-    "at_utc": "2026-12-07T15:00:49+00:00",
-    "note": "chore(governance): migrate dynamic board to GitHub Issues (#19/#20), auto-prune expired reviews in check_knowledge.py, add frontend CI job, cross-stack doc-sync mapping, archive stage1 proposal",
-    "git_head_at_review": "0648085c26646f6cbaecbad9bdc9fa4aa2a022d3"
+    "at_utc": "2026-12-07T15:51:11+00:00",
+    "note": "docs(plans): add stage3 proposal, lock UI-02 scope, and lock OBS-03 Option A (trusted Python module export)",
+    "git_head_at_review": "38713cd395c92a26fda2c3b472bb6a62ee586c8d"
   },
   "files": {
     ".gitattributes": "d60f352d0db1404c70afb4bb8b2ca3fd1c610572aa40720e8a0b7baa7885418c",
@@ -53,7 +53,7 @@
     "docs/architecture/task-runtime.md": "5f9db49ea9aba8888ab1e885fd40dcda81f533ae226ebd84a248bc107b6c8699",
     "docs/domains/README.md": "181bf882c96cbc54011dc71fa0ba83168b671fb68693362ed0c28bd8cf6f3be7",
     "docs/domains/workflow.md": "54d839ccc5aded9b6203df802db2c8e26eed315ee63044cc8cc5b184df9782b9",
-    "docs/plans/README.md": "fbbc1646314e56cdee28a956b9ff62eff0c5bb755b2025a6f52d1dff4aa3536c",
+    "docs/plans/README.md": "c03bdf73498114ddff935f8dfbc4416a5fee221a0e70ed037efdd51fcc100f9d",
     "docs/plans/archive/README.md": "af705bfa5db690c02e70f18728f0be543100ad3a0b6d63e34842b7b9c352a945",
     "docs/plans/archive/architecture-boundaries-v1.md": "df67ae110f840c7cb85b67402abc2f482a38548291180137d633e467648b3084",
     "docs/plans/archive/completed-2026-12.md": "f80adb715d111c0f4ad8517cf111372b37085b2302eca56cb82aa8bfe1d11d94",
@@ -72,9 +72,10 @@
     "docs/plans/archive/migration-v1.md": "51e78530c46aa0c7dde0bfcb3fc0cec46e1b9e47e30d4fed4bf062e0e9d2adad",
     "docs/plans/archive/migration-validation.json": "f0c93634fbc0eaf42b6169b1ca42023d90fffb9bd8e34330ebb707201c3c039c",
     "docs/plans/archive/stage1-service-upgrade.md": "e8384f06af7acb4d48db4a7896fcd59ce268d67de4d470bef5bfbb09ad57e1bd",
-    "docs/plans/current.md": "0b44ae60c1e482fb42a610ad1c8004c098cefa01dbc588426238072b821133d2",
+    "docs/plans/current.md": "69a60051386bf3532acb88ebf94c42b08ffc83d5876ee589ceb0474361390316",
     "docs/plans/proposals/TEMPLATE.md": "fce52be7d835f668e9d50d51f33460e180d9835f071fa024aebae564ed9803c1",
-    "docs/plans/proposals/stage2-flow-observability.md": "b952baf9b6e856226db9ffc03fa1e1526e9661af70784086328b5a717dccd758",
+    "docs/plans/proposals/stage2-flow-observability.md": "3a843ff49972d10c7f966c5019c19da8c67715853039acd576bdc4a19df9b01f",
+    "docs/plans/proposals/stage3-performance-resilience.md": "0285ab962716d41c0c15464a96724d7921ace03755ea3844300e9400a1d89abb",
     "docs/specs/README.md": "4bce5aa35cee9758ea5301170a0ca79d1f7901756361645f5598b59f53df14b8",
     "docs/specs/agent-contract.md": "eeca57d2624e370ea5d4294b52f1ceca9756bca9e3149d257f0a128e56dc5bcb",
     "docs/specs/agent-workflow-usage.md": "7c0ed163e8c30bdccb7bc557f0e7f3def4ed8b90ac6e732b574e6d230095b0a5",
