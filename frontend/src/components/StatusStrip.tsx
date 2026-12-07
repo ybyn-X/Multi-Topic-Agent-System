@@ -14,7 +14,7 @@ function Gauge({ label, active, queued, activeLimit, queueLimit, live }: {
   const qRatio = queued !== null && queueLimit > 0 ? Math.min(1, queued / queueLimit) : 0;
   const hot = ratio >= 1 && qRatio >= 1;
   return (
-    <div className={`gauge ${hot ? 'hot' : ''}`} title={live ? '实时水位（OBS-01）' : '仅启动限额；实时水位待 OBS-01'}>
+    <div className={`gauge ${hot ? 'hot' : ''}`} title={live ? '实时水位（GET /status resources）' : '仅启动限额（后端未提供 resources）'}>
       <span className="gauge-label">{label}</span>
       <div className="gauge-bar"><div style={{ width: `${ratio * 100}%` }} /></div>
       <span className="gauge-num">
@@ -24,9 +24,18 @@ function Gauge({ label, active, queued, activeLimit, queueLimit, live }: {
   );
 }
 
-export function StatusStrip({ status, error, alarms }: { status: StatusOverview | null; error: string | null; alarms: number }) {
+export function StatusStrip({ status, error, alarms, feed }: {
+  status: StatusOverview | null; error: string | null; alarms: number;
+  /** 全局摘要流状态：open 表示 GET /stream 推送中，否则回退轮询 */
+  feed?: string;
+}) {
   return (
     <section className="status-strip">
+      {feed && (
+        <div className={`metric feed f-${feed}`} title="GET /stream 全局摘要流；断开时回退为 GET /status 与 GET /tasks 轮询">
+          <span>全局流</span><b className="small">{feed === 'open' ? '推送中' : feed === 'closed' ? '未连接' : `${feed} · 轮询`}</b>
+        </div>
+      )}
       <div className="metric"><span>活跃任务</span><b>{status?.active_tasks ?? '—'}</b></div>
       <div className="metric"><span>Agent</span><b>{status?.agent_count ?? '—'}</b></div>
       <div className="metric"><span>Topic</span><b>{status?.topic_count ?? '—'}</b></div>

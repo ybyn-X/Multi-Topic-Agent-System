@@ -72,7 +72,7 @@ Set-Location $instance
 | --- | --- |
 | Agent config.toml、SOUL.md、引用的 SKILL.md、defaults.toml；新增或移除 Agent 目录 | 成功重载后供新任务使用；删除默认 Agent 时须同时指定仍存在的默认 Agent，否则拒绝重载 |
 | service.toml 的 default_agent、agent | 成功重载后更换默认主题，default_agent 优先 |
-| port、state_dir、config_dir、io_active_limit、io_queue_limit | 仅启动时生效；合法修改会在成功重载响应的 restart_required 中列出，当前监听、路径、限额保持原值，config_dir 仍扫描启动时的目录 |
+| port、state_dir、config_dir、ui_dist_dir、io_active_limit、io_queue_limit | 仅启动时生效；合法修改会在成功重载响应的 restart_required 中列出，当前监听、路径、静态目录与限额保持原值，config_dir 仍扫描启动时的目录 |
 | task_timeout_seconds、node_timeout_seconds、recursion_limit、max_tokens | 可选，仅启动时生效。两项超时填写有限正秒数，步数和 Token 上限填写正整数。省略时使用框架默认步数，关闭自定义时限和预算。成功重载会在 restart_required 中列出发生变化的字段 |
 | 写宿主锁与 SQLite 路径 | 由启动时的 state_dir 派生，不在重载中迁移或重开 |
 | config_dir/routes.toml 或 service.toml 的 routes_file 指定文件 | 成功重载后切换规则；routes_file 本身可热重载，省略时仍使用启动 config_dir 下的 routes.toml |
@@ -195,6 +195,14 @@ SSE 使用 UTF-8，每帧以空行分隔，JSON 位于单行 `data:`。它是已
 [观测回归测试](../../tests/test_service_observability.py)验证 HTTP 与读取器结果一致、鉴权及参数错误、实时 I/O 水位与分 Topic 统计、两视图增量与断点恢复、四终态跨页排空、全局摘要流多主题实时推送与脱敏、心跳断连、存储失败及关闭时的清理；[拓扑回归测试](../../tests/test_service_topology.py)验证静态拓扑序列化、多节点 DAG 与条件边、热重载同步、404/400 及敏感字段脱敏。
 
 [组合验收](../../tests/test_service_integration.py)覆盖受理期间移除路由目标并重载：旧任务的路由回执、状态与完整 SSE 事件保持一致，新提交使用新规则；重载失败后服务概览和旧规则继续可用。
+
+### 可选前端静态托管
+
+`task_service` 可通过 [static_ui.py](../../task_service/static_ui.py) 在根路径 `/` 及非 API 的 SPA 路由上托管预构建的观测台静态产物（含 `index.html`），目标部署机无需安装 Node.js：
+
+- **产物发现顺序**：依次检查 `service.toml` 的可选 `ui_dist_dir`（相对配置文件目录解析，仅启动时生效）、环境变量 `TASK_UI_DIST_DIR`，以及发布目录同级的 `ui_dist/`（通过 `deploy/install.py --ui-dist <目录>` 复制，或安装时自动复制源码检出目录中已存在的 `frontend/dist/`）。
+- **纯 API 回退**：未配置且未找到含 `index.html` 的静态目录时，服务正常以纯 API 模式启动，不影响既有部署与接口行为。
+- **鉴权与路由隔离**：仅在静态托管启用时对非保留 API 前缀（`/health`、`/tasks`、`/agents`、`/topics`、`/status`、`/stream`、`/admin`）的 `GET` / `HEAD` 请求开放静态资源与 SPA 回退；所有 API 路径及非 `GET` / `HEAD` 请求继续强制 Bearer 鉴权与既有错误码，已鉴权的未知 API 子路径返回 404，绝不回退至 `index.html`；静态文件读取校验规范路径归属 `ui_dist` 根目录以阻止路径穿越。[部署回归测试](../../tests/test_deployment.py)覆盖静态托管、SPA 回退、路径穿越防护、API 鉴权隔离及缺失产物纯 API 回退。
 
 ## DEPLOY-007 取消任务与执行保护
 

@@ -1,12 +1,13 @@
-// 任务级 DAG 模型：在 OBS-01 静态拓扑接口合入前，用 TaskRecord.nodes、
-// node.started.parent_run_ids 与 workflow.edge 选路事件动态构图；
-// 提供 TopologySource 适配器接口，UI-02 可注入 GET /topics/{topic}/graph 的静态骨架。
-import type { EventRecord, NodeRecord, TaskRecord } from '../api/types';
+// 任务级 DAG 模型：以 TaskRecord.nodes、node.started.parent_run_ids 与 workflow.edge
+// 选路事件动态构图，并可叠加 TopologySource 提供的静态骨架（UI-02 默认注入
+// GET /topics/{topic}/graph，见 model/topology.ts），用于呈现未命中分支对比。
+import type { AgentSummary, EventRecord, NodeRecord, TaskRecord } from '../api/types';
 import { attributeFailure, attributeTask, eventSignals, type Attribution, type EventSignal } from './attribution';
 
 export interface StaticTopologyNode {
   node_key: string;
   agent_name?: string;
+  agent_summary?: AgentSummary | null;
 }
 
 export interface StaticTopologyEdge {
@@ -22,7 +23,7 @@ export interface StaticTopology {
   edges: StaticTopologyEdge[];
 }
 
-/** 拓扑来源适配器。MVP 默认返回 null（纯动态构图）。 */
+/** 拓扑来源适配器。无静态骨架时返回 null（纯动态构图）。 */
 export interface TopologySource {
   load(topic: string, signal?: AbortSignal): Promise<StaticTopology | null>;
 }
@@ -48,6 +49,8 @@ export interface GraphNode {
   attribution: Attribution | null;
   signals: EventSignal[];
   agentName: string | null;
+  /** 静态拓扑提供的 Agent 安全摘要 */
+  agentSummary: AgentSummary | null;
 }
 
 export interface GraphEdge {
@@ -124,7 +127,7 @@ export function buildTaskGraph(task: TaskRecord, events: EventRecord[], topology
     if (!node) {
       node = {
         key, status, nodeRunId: null, parentRunIds: [], isJoin: false, startedAt: null, endedAt: null,
-        durationMs: null, attribution: null, signals: [], agentName: null,
+        durationMs: null, attribution: null, signals: [], agentName: null, agentSummary: null,
       };
       nodes.set(key, node);
     }
@@ -132,7 +135,9 @@ export function buildTaskGraph(task: TaskRecord, events: EventRecord[], topology
   };
 
   for (const staticNode of topology?.nodes ?? []) {
-    ensure(staticNode.node_key, terminal ? 'skipped' : 'pending').agentName = staticNode.agent_name ?? null;
+    const node = ensure(staticNode.node_key, terminal ? 'skipped' : 'pending');
+    node.agentName = staticNode.agent_name ?? null;
+    node.agentSummary = staticNode.agent_summary ?? null;
   }
 
   for (const [key, record] of records) {

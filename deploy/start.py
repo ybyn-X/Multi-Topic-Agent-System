@@ -84,7 +84,11 @@ async def serve(instance):
     from aiohttp import web
     from task_service.__main__ import application
 
-    app, port = application(instance / "service.toml")
+    release_ui = Path(__file__).with_name("ui_dist")
+    app, port = application(
+        instance / "service.toml",
+        default_ui_dist=release_ui if release_ui.is_dir() else None,
+    )
     runner = web.AppRunner(app, handle_signals=True)
     await runner.setup()
     try:
