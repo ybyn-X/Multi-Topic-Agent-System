@@ -1,9 +1,9 @@
 {
   "schema_version": 1,
   "review": {
-    "at_utc": "2026-12-07T04:46:08+00:00",
-    "note": "SRV-01: resolve snapshot temp root for Windows 8.3 short paths and add regression test",
-    "git_head_at_review": "bb03d12dda0cf49f560f6430dc92db6a696ecd5b"
+    "at_utc": "2026-12-07T04:53:53+00:00",
+    "note": "SRV-01: document canonical snapshot root path normalization in deployment.md",
+    "git_head_at_review": "a39fd531ce62d020e1ff34d289af8b309f97ee13"
   },
   "files": {
     ".gitattributes": "d60f352d0db1404c70afb4bb8b2ca3fd1c610572aa40720e8a0b7baa7885418c",
@@ -76,7 +76,7 @@
     "docs/specs/README.md": "4f666fe0b453a6de105d4d4828589175efc64d0f96aec46a16560e0581baee4d",
     "docs/specs/agent-contract.md": "eeca57d2624e370ea5d4294b52f1ceca9756bca9e3149d257f0a128e56dc5bcb",
     "docs/specs/agent-workflow-usage.md": "7c0ed163e8c30bdccb7bc557f0e7f3def4ed8b90ac6e732b574e6d230095b0a5",
-    "docs/specs/deployment.md": "3195b78c92e666a11b870cf2be6fd7ca9e31dc8be482a9a840f36c26b9dfee1f",
+    "docs/specs/deployment.md": "d24fea1bcee47cceabe3cb6a0579335757f7043b8b0efa74f4bf28bd684760ed",
     "docs/specs/event-query.md": "6072a9d93c436103ea137b64f075695a589957f3a910874dd7ff884bf4df9644",
     "docs/specs/knowledge-cli.md": "890108a386d8c0bdaa8b687e80a44b9f6bb3d2f1179415142885f6ef412ec00b",
     "docs/specs/resource-limits.md": "aec0f1b725b2e6c7b1fd0812ec48b97277285109f6148baa29899754bb992192",
