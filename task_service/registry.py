@@ -61,10 +61,13 @@ def prepare_snapshot(config_dir, default_agent, revision, lifetime):
 
     temporary = TemporaryDirectory(prefix="agent-config-")
     try:
-        root = Path(temporary.name) / "files"
+        # Resolve the temp root so Windows 8.3 short paths (e.g. RUNNER~1) and
+        # symlinked temp dirs (e.g. /var -> /private/var) match .resolve() below.
+        root = Path(temporary.name).resolve() / "files"
+        common = Path(os.path.commonpath([*files, config_dir]))
 
         def destination(path):
-            return root / path.relative_to(config_dir.anchor)
+            return root / path.relative_to(common)
 
         for path, content in files.items():
             target = destination(path)

@@ -68,6 +68,36 @@ def test_reload_boundaries_cover_every_setting(tmp_path):
     assert read_settings(settings).selected_agent == "general"
 
 
+def test_prepare_snapshot_handles_unresolved_temp_root(tmp_path, monkeypatch):
+    from contextlib import ExitStack
+    from task_service import registry
+
+    config = tmp_path / "config"
+    write_agent(config, "shipping")
+    real_temp = tmp_path / "temp-target"
+    real_temp.mkdir()
+
+    class UnresolvedTempDir:
+        def __init__(self, prefix=""):
+            self.name = str(real_temp / "sub" / "..")
+            (real_temp / "sub").mkdir(exist_ok=True)
+
+        def cleanup(self):
+            pass
+
+        def __enter__(self):
+            return self.name
+
+        def __exit__(self, *args):
+            self.cleanup()
+
+    monkeypatch.setattr(registry, "TemporaryDirectory", UnresolvedTempDir)
+    with ExitStack() as lifetime:
+        snapshot = registry.prepare_snapshot(config, "shipping", 1, lifetime)
+        assert snapshot.names == ("shipping",)
+        assert snapshot.config_dir.is_dir()
+
+
 def test_service_reload_preserves_inflight_and_last_good_snapshot(tmp_path, monkeypatch):
     config = tmp_path / "config"
     shipping = write_agent(config, "shipping")

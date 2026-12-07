@@ -1,9 +1,9 @@
 {
   "schema_version": 1,
   "review": {
-    "at_utc": "2026-12-07T04:30:23+00:00",
-    "note": "SRV-01: independent review passed (264 passed, 12 subtests); mark SRV-01 done and open SRV-02/SRV-03",
-    "git_head_at_review": "cc45a6a8a45c9ff0126d97c62d25f891a1ffb3e6"
+    "at_utc": "2026-12-07T04:46:08+00:00",
+    "note": "SRV-01: resolve snapshot temp root for Windows 8.3 short paths and add regression test",
+    "git_head_at_review": "bb03d12dda0cf49f560f6430dc92db6a696ecd5b"
   },
   "files": {
     ".gitattributes": "d60f352d0db1404c70afb4bb8b2ca3fd1c610572aa40720e8a0b7baa7885418c",
@@ -104,7 +104,7 @@
     "skills/shipping/SKILL.md": "f730341eae6395f37e80b3a3c975543474d463bee64eb56dc805de8ca98e50c7",
     "task_service/__init__.py": "f255c9b8aaccdacb9803abf7ee5fc4358b1baf0705b56c11e1bbbb5f73a1956c",
     "task_service/__main__.py": "86fae6973c9a9dd5aa33ec3b7494ba8ab3c93241b0bc3327d6c2284c25434b09",
-    "task_service/registry.py": "c7da0fc59d95d66dff878017345d4a0274aa9ec8c89d40349aa7ab609a899b3f",
+    "task_service/registry.py": "01378dfce5a6647d986dcf5ce837612792823d9ddb8923e11ff081264d60042c",
     "task_service/reload_boundary.py": "ab1e8f094287e8b2a8661a4f614e4fdc68f6ffb38b78a4e3293d3a08d2f30541",
     "tests/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "tests/conftest.py": "c783f9168d44301726b6831c11026b17d78304ec0910d050c7fdcf62f0796f0d",
@@ -114,7 +114,7 @@
     "tests/test_check_knowledge.py": "48dee31a8cf1c6996f25b9954774790079d6f9630ec8fdada9d9ac31bd118e7e",
     "tests/test_component_loading.py": "2681a4ba26c46730e902f1c528d19eb09f4b6d34ed2b4e7e96ec58fe2a9ff237",
     "tests/test_deferred_middleware.py": "5ca87d05e601c26471e8e4038604f5cc4885d459fd395709756f421b75840121",
-    "tests/test_deployment.py": "29ca767942839a6519f22cccc112a30e4671efb1a4f988248c0252b4d1ea0d6b",
+    "tests/test_deployment.py": "08acc779924857d32cee176e6818496e46e92e2be99317886a1247d2c78723e9",
     "tests/test_doc_sync.py": "becfbd596a201c86d5607daa8a045e61470b12f2524afb863ad8093b0cb86b54",
     "tests/test_extended_architecture.py": "ba4df2e3008867ad592b2d50944109cdebe82097a712d246a01706358969c311",
     "tests/test_extensibility_and_observability.py": "3b1d2deb4a307df1747cdd4c958755414027d99bd5b82096344b3cb3758d1ac5",
