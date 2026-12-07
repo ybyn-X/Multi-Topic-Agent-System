@@ -1,9 +1,9 @@
 {
   "schema_version": 1,
   "review": {
-    "at_utc": "2026-12-07T06:22:53+00:00",
-    "note": "SRV-02/SRV-03: independent review passed (319 passed, 12 subtests); add integration-branch and review-stop-gate rules",
-    "git_head_at_review": "83f1580d0f7fe6b4bb1ee478d3681476b33d5b5d"
+    "at_utc": "2026-12-07T06:34:01+00:00",
+    "note": "SRV-04: lock cancelled terminal state and optional max_tokens budget contract and activate on main",
+    "git_head_at_review": "d83a5db2616c5ff35453dc6a094a053b67843903"
   },
   "files": {
     ".gitattributes": "d60f352d0db1404c70afb4bb8b2ca3fd1c610572aa40720e8a0b7baa7885418c",
@@ -70,9 +70,9 @@
     "docs/plans/archive/migration-v1.json": "b82f50e4c85b4b309f37700f0893c81593dc6eded475d03366c2be4253597720",
     "docs/plans/archive/migration-v1.md": "51e78530c46aa0c7dde0bfcb3fc0cec46e1b9e47e30d4fed4bf062e0e9d2adad",
     "docs/plans/archive/migration-validation.json": "f0c93634fbc0eaf42b6169b1ca42023d90fffb9bd8e34330ebb707201c3c039c",
-    "docs/plans/current.md": "4f4aa3f5ca5e4d4dc94a61d4b29c26b2830820988cc5730cddcdf32340dcbab7",
+    "docs/plans/current.md": "5f355d85bcb86f4e552f634fb58853e1110ab179844b881d37bfe873c7fe5a38",
     "docs/plans/proposals/TEMPLATE.md": "99113337c15715e742fb5e8d6f1e1ef04d8e65a20ac97b93ebc44dcda811dea9",
-    "docs/plans/proposals/stage1-service-upgrade.md": "b5ece8715fd5a3a12c36e0ea57291e7bb958f115a01210e0d0735c53723754a9",
+    "docs/plans/proposals/stage1-service-upgrade.md": "c410546d40eaace14a119a038a94c4f2d12f58d8ccf68ad0f6f8c830ad857edf",
     "docs/specs/README.md": "4f666fe0b453a6de105d4d4828589175efc64d0f96aec46a16560e0581baee4d",
     "docs/specs/agent-contract.md": "eeca57d2624e370ea5d4294b52f1ceca9756bca9e3149d257f0a128e56dc5bcb",
     "docs/specs/agent-workflow-usage.md": "7c0ed163e8c30bdccb7bc557f0e7f3def4ed8b90ac6e732b574e6d230095b0a5",
