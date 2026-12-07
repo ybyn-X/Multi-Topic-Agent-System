@@ -178,6 +178,15 @@
       "documents": [
         "docs/specs/event-query.md"
       ]
+    },
+    {
+      "id": "frontend-observatory",
+      "sources": [
+        "frontend/*"
+      ],
+      "documents": [
+        "docs/specs/observatory-ui.md"
+      ]
     }
   ],
   "executable_docs": [
