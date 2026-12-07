@@ -55,7 +55,7 @@ python scripts/check_doc_sync.py --base HEAD --show-impact
 
 命令仅输出未处理项，不批准任何变更。将对应项写入[复核记录](documentation-reviews.json)的 `reviews` 数组：保留 `rule`、`base`、`sources`、`documents`，去掉提示用的 `unchanged_documents`，添加 `reason` 说明为什么文档仍然正确及核对了什么证据。
 
-记录绑定基准提交、变动源文件的 SHA-256（删除为 null）和关联文档的 SHA-256。换一个基准或再次修改代码后，旧记录不能复用。理由是否充分仍需审查；填写理由不替代可执行示例的检验。
+记录绑定基准提交、变动源文件的 SHA-256（删除为 null）和关联文档的 SHA-256。换一个基准或再次修改代码后，旧记录不能复用。理由是否充分仍需审查；填写理由不替代可执行示例的检验。运行 `python scripts/check_knowledge.py record` 刷新快照时，脚本会自动清理 `base` 已严格早于当前 `HEAD` 与 `main` 水位的过期记录，无需人工维护，完整历史仍保留于 Git 提交记录。
 
 ## 执行文档本身
 
@@ -83,7 +83,7 @@ CI 不生成复核记录，也不刷新快照。即使有人只刷新了全局�
 
 只读任务列表回归 `tests/workflows/test_12_list_tasks.py` 归属任务执行及运行层通用说明。
 
-前端观测工作台 `frontend/*` 独立归属[任务流观测前端规范](../specs/observatory-ui.md)，不含生产 Python 文件，不改变后端分层清单。
+前端观测工作台 `frontend/*` 独立归属[任务流观测前端规范](../specs/observatory-ui.md)，不含生产 Python 文件，不改变后端分层清单；同时将 `task_service/observability.py` 与 `task_service/topology.py` 登记为该规则的 `also_review`，确保后端观测接口与静态拓扑变化时同步触发前端规范复核。
 
 现有映射覆盖组装、工具与中间件、运行层、示例和工程配置，并将资源调度、事件采集与各自的规范关联。Agent 配置与组件变更需要复核[组装规范](../specs/agent-contract.md)；资源实现及测试关联[资源限制](../specs/resource-limits.md)，事件实现及测试关联[事件查询](../specs/event-query.md)。共享的任务契约仍由[任务执行规范](../specs/task-execution.md)维护。新模块、新配置和新测试必须登记；仅刷新快照不能豁免映射。
 

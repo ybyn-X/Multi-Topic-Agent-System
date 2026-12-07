@@ -153,6 +153,46 @@ class KnowledgeChecks(unittest.TestCase):
         with self.assertRaisesRegex(knowledge.Invalid, "added: new.py"):
             knowledge.check(self.root, require_git=True)
 
+    @unittest.skipUnless(shutil.which("git"), "Git is not installed")
+    def test_record_prunes_expired_reviews_merged_into_main(self):
+        def git(*args):
+            result = subprocess.run(
+                ["git", "-C", str(self.root), *args], capture_output=True, text=True
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return result.stdout.strip()
+
+        def commit(message):
+            git("add", ".")
+            git("-c", "user.name=Knowledge Test", "-c", "user.email=knowledge@example.invalid",
+                "-c", "commit.gpgsign=false", "commit", "--quiet", "-m", message)
+            return git("rev-parse", "HEAD")
+
+        git("init", "--quiet", "-b", "main")
+        old_base = commit("Initial main")
+        self.write("README.md", "# Updated\n")
+        current_main = commit("Second main")
+        git("checkout", "--quiet", "-b", "task/feature")
+        self.write(
+            knowledge.REVIEWS,
+            json.dumps(
+                {
+                    "schema_version": 1,
+                    "reviews": [
+                        {"rule": "old-rule", "base": old_base, "sources": {}, "documents": {}, "reason": "stale"},
+                        {"rule": "active-rule", "base": current_main, "sources": {}, "documents": {}, "reason": "active"},
+                        {"rule": "other-rule", "base": "deadbeef" * 5, "sources": {}, "documents": {}, "reason": "unmerged"},
+                    ],
+                },
+                indent=2,
+            ) + "\n",
+        )
+        output = knowledge.record(self.root, "Reviewed feature branch.")
+        self.assertIn("Pruned 1 expired review(s).", output)
+        remaining = json.loads((self.root / knowledge.REVIEWS).read_text(encoding="utf-8"))["reviews"]
+        self.assertEqual([item["rule"] for item in remaining], ["active-rule", "other-rule"])
+        self.assertIn("PASS", knowledge.check(self.root))
+
 
 if __name__ == "__main__":
     unittest.main()

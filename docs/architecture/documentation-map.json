@@ -184,6 +184,10 @@
       "sources": [
         "frontend/*"
       ],
+      "also_review": [
+        "task_service/observability.py",
+        "task_service/topology.py"
+      ],
       "documents": [
         "docs/specs/observatory-ui.md"
       ]
