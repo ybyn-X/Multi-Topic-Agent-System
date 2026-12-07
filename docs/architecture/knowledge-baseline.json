@@ -1,9 +1,9 @@
 {
   "schema_version": 1,
   "review": {
-    "at_utc": "2026-12-07T06:41:52+00:00",
-    "note": "ENG-06: convert current.md to status kanban, archive completed 2026-12 tasks, and add plan-only CI fast-path",
-    "git_head_at_review": "c4c408861238515c67ef8133f13ba087f78bddd6"
+    "at_utc": "2026-12-07T07:07:15+00:00",
+    "note": "stage2-plan: 新增阶段二多主题观测面方案并登记 current.md 看板（UI-01 可与 SRV-04 并行）",
+    "git_head_at_review": "0123a05e9bd29c1afa05c51d2afdb02e93d058ed"
   },
   "files": {
     ".gitattributes": "d60f352d0db1404c70afb4bb8b2ca3fd1c610572aa40720e8a0b7baa7885418c",
@@ -53,7 +53,7 @@
     "docs/architecture/task-runtime.md": "9fb123eccfe022c3bebc08342527657f770c56a2cf76b0b902eaf8f14ad87d3f",
     "docs/domains/README.md": "181bf882c96cbc54011dc71fa0ba83168b671fb68693362ed0c28bd8cf6f3be7",
     "docs/domains/workflow.md": "fdc591c47c1cc885176fe5b1a89acbccee0ceb6a3a68bad099eda9964d79c689",
-    "docs/plans/README.md": "5796b3f397fa10d6f8a858cbf208427ab733a71156472a701e3202ee4bda0220",
+    "docs/plans/README.md": "5a668efe5ab4131c3e5cdde4a29b24d9dd4989dfb445962f69635866ca89b6c1",
     "docs/plans/archive/README.md": "2802b705513da36efa07597373b83de61285c632527d858bb99cb4655ec7793a",
     "docs/plans/archive/architecture-boundaries-v1.md": "df67ae110f840c7cb85b67402abc2f482a38548291180137d633e467648b3084",
     "docs/plans/archive/completed-2026-12.md": "14ac55904a5dcd1328565cf85bbbe1c74c8e751fa75356e983e9a88576fff26e",
@@ -71,9 +71,10 @@
     "docs/plans/archive/migration-v1.json": "b82f50e4c85b4b309f37700f0893c81593dc6eded475d03366c2be4253597720",
     "docs/plans/archive/migration-v1.md": "51e78530c46aa0c7dde0bfcb3fc0cec46e1b9e47e30d4fed4bf062e0e9d2adad",
     "docs/plans/archive/migration-validation.json": "f0c93634fbc0eaf42b6169b1ca42023d90fffb9bd8e34330ebb707201c3c039c",
-    "docs/plans/current.md": "ac372a800bdb1257e84ca7231b885fcebc9bf82c48e3f2e62b527497430d919e",
+    "docs/plans/current.md": "6893f4d8b6c10b64f092c61a2dbb07266d8bd6b371a554c9679b24791c80a358",
     "docs/plans/proposals/TEMPLATE.md": "99113337c15715e742fb5e8d6f1e1ef04d8e65a20ac97b93ebc44dcda811dea9",
     "docs/plans/proposals/stage1-service-upgrade.md": "c410546d40eaace14a119a038a94c4f2d12f58d8ccf68ad0f6f8c830ad857edf",
+    "docs/plans/proposals/stage2-flow-observability.md": "7f23fef6917631b0abc9adb4152427dee4f0309bca344a56c4b9cea485e25e88",
     "docs/specs/README.md": "4f666fe0b453a6de105d4d4828589175efc64d0f96aec46a16560e0581baee4d",
     "docs/specs/agent-contract.md": "eeca57d2624e370ea5d4294b52f1ceca9756bca9e3149d257f0a128e56dc5bcb",
     "docs/specs/agent-workflow-usage.md": "7c0ed163e8c30bdccb7bc557f0e7f3def4ed8b90ac6e732b574e6d230095b0a5",

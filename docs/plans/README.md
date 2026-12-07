@@ -7,6 +7,7 @@
 | [当前进度表](current.md) | 按状态分组的活跃任务看板（`待开始`、`进行中`、`待验证`、`待安排 / 阻塞`），会话交接的唯一进度入口 |
 | [变更方案模板](proposals/TEMPLATE.md) | 跨模块与复杂任务的通用方案模板（契约、依赖、写域与验收门禁） |
 | [阶段一执行方案](proposals/stage1-service-upgrade.md) | 生产服务层升级（`SRV-01` ~ `SRV-04`）的契约、依赖、写域与验收回执 |
+| [阶段二执行方案](proposals/stage2-flow-observability.md) | 多主题 Agent 链路实时观测面（`UI-01`、`OBS-01`、`OBS-02`、`UI-02`、`OBS-03`）的契约、分层归因与并行排期 |
 | [历史资料索引](archive/README.md) | 已结束工作的复现依据、原始回执和旧任务卡 |
 
 ## 跨会话接手
