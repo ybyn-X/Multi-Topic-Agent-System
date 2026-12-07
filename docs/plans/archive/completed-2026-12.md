@@ -1,9 +1,10 @@
 # 2026-12 已完成任务归档
 
-**归档日期**：2026-12-07（归档基准 `main` `d83a5db`）。本页保存从[当前进度表](../current.md)迁出的已完成任务记录与验收证据，供追溯版本与回执；现行契约以[产品规范](../../specs/README.md)与[架构说明](../../architecture/README.md)为准。
+**归档日期**：2026-12-07（归档基准 `main` `0123a05`）。本页保存从[当前进度表](../current.md)迁出的已完成任务记录与验收证据，供追溯版本与回执；现行契约以[产品规范](../../specs/README.md)与[架构说明](../../architecture/README.md)为准。
 
 | 职责 | 编号与目标 | 完成与合入版本 | 核心交付与验收证据 | 遗留备注 |
 | --- | --- | --- | --- | --- |
+| 开发流程 | ENG-06 看板化 current.md 与计划文档 CI 快车道 | PR #8（`0123a05`），实现 `3078da7` | 看板化瘦身 `current.md`、建立 2026-12 归档表并在 `.github/workflows/test.yml` 加入纯计划文档快车道；文档同步与知识检查通过 | 后续已按分支保护要求将 `paths-ignore` 升级为始终回报成功的路径判断 job |
 | 保存与查询、发布与 CI | SRV-03 控制面观测 API 与 SSE 实时流 | PR #7（`d83a5db`），实现 `83f1580` | `WorkflowReader.list_tasks` keyset 分页与游标过滤绑定（不升 SQLite schema）、`GET /tasks`、`/tasks/{id}/events`、`/tasks/{id}/stream`（SSE 断点续传/尾页排空/心跳/停机清理）、`/status`；联合全量 pytest **319 项、12 子测试通过，0 跳过**。[执行回执](../proposals/stage1-service-upgrade.md#srv-03-执行回执2026-12-07) · [集成回执](../proposals/stage1-service-upgrade.md#srv-02--srv-03-集成回执2026-12-07) | 无 |
 | 发布与 CI | SRV-02 服务入口路由机制（显式 + 规则热重载） | PR #7（`d83a5db`），实现 `4628517` | 显式 / 规则 / 默认选路、冲突与未知目标 400、可重载 `routes.toml` / `routes_file` 校验与 TOCTOU 防护、脱敏路由日志、旧客户端兼容；联合全量 pytest **319 项、12 子测试通过，0 跳过**。[执行回执](../proposals/stage1-service-upgrade.md#srv-02-执行回执2026-12-07) · [集成回执](../proposals/stage1-service-upgrade.md#srv-02--srv-03-集成回执2026-12-07) | 无 |
 | 发布与 CI、运行工作流、组装 Agent | SRV-01 多 Agent 动态注册与配置热重载边界 | PR #6（`b7b4d55`），实现 `cc45a6a`、`a39fd53` | `WorkflowRuntime.sync_topics` 锁与在途隔离、`prepare_snapshot` 路径规范解析/逃逸与 TOCTOU 防护、`reload_boundary` 启动边界全覆盖、`GET /agents`、`/topics`、`POST /admin/reload`；全量 pytest **264+ 项、12 子测试通过，0 跳过**。[执行回执](../proposals/stage1-service-upgrade.md#srv-01-执行回执2026-12-07) | 已知权衡：成功配置临时快照保留至宿主退出清理，后续高频重载可按需加引用计数 |
