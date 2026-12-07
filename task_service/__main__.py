@@ -168,7 +168,7 @@ def application(settings_path):
                     web.post("/tasks/{id}/cancel", cancel_task),
                     web.get("/agents", get_agents), web.get("/topics", get_topics),
                     web.post("/admin/reload", reload_agents)])
-    install_observability(app, RUNTIME, status_details)
+    install_observability(app, RUNTIME, status_details, lambda: snapshot)
     return app, settings.port
 
 

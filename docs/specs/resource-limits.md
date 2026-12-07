@@ -45,6 +45,8 @@ kernel 必须是可导入的同步顶层函数，参数有名称和类型注解�
 
 这些值不表示模型服务商内部推理耗时；同一模型绑定可能产生多个 work_id。SQLite 写入不占用上述 I/O 名额，写入失败仍遵守任务规范中的持久化约定。
 
+调度器提供只读瞬时容量快照（`IODispatch.snapshot()`、`CPUDispatch.snapshot()` 及 `WorkflowRuntime.resource_snapshot()`），返回当前 `active`、`queued`、`active_limit`、`queue_limit`；读取仅访问宿主事件循环内的瞬时计数，不抢调度锁、不阻塞准入或执行推进。未启用限额时 `resource_snapshot()` 对应项为 `None`。
+
 ## 验收依据
 
 | 条款与场景 | 可观察结果 | 测试入口 |
@@ -55,5 +57,6 @@ kernel 必须是可导入的同步顶层函数，参数有名称和类型注解�
 | RESOURCE-003 I/O 与 CPU 相互占满 | 另一类资源仍能执行，结果来自子进程 | [test_agent_in_both_saturation_orders_and_model_receives_child_result](../../tests/workflows/test_07_isolate_cpu_work.py) |
 | RESOURCE-003 进程失联 | 不重放，未知核耗时不伪装成零 | [test_lost_worker_has_unknown_kernel_timing_and_is_never_replayed](../../tests/workflows/test_07_isolate_cpu_work.py) |
 | RESOURCE-004 排队与执行计时 | 人为排队延迟不被算作实际执行耗时 | [test_fifo_handoffs_exclude_controlled_queue_delay_from_execution](../../tests/workflows/test_06_handle_io_overload.py) |
+| RESOURCE-004 实时水位快照 | 占满 I/O 执行位并排队时准确反映 `active`/`queued` 且不阻塞任务推进 | [test_status_reports_live_io_watermarks_without_blocking_execution](../../tests/test_service_observability.py) |
 
 实现入口：[dispatch](../../workflow_runtime/dispatch.py)、[CPU 工具注册](../../workflow_runtime/cpu_tools.py)。

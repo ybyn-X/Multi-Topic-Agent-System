@@ -13,6 +13,7 @@ import sqlite3
 from .contracts import EventPage, EventRecord, NodeRecord, StoreUnavailable, TaskPage, TaskRecord, TaskSummary, WorkflowError
 
 DATABASE = 'workflows.sqlite3'
+TASK_STATUSES = ('accepted', 'running', 'succeeded', 'failed', 'interrupted', 'cancelled')
 SCHEMA = '''
 BEGIN;
 CREATE TABLE tasks (
@@ -128,7 +129,7 @@ class WorkflowReader:
         return await asyncio.to_thread(self._get, task_id)
 
     def _list_tasks(self, status, topic, limit, cursor):
-        if (status is not None and status not in ('accepted', 'running', 'succeeded', 'failed', 'interrupted', 'cancelled')
+        if (status is not None and status not in TASK_STATUSES
                 or topic is not None and (not isinstance(topic, str) or not topic.strip())
                 or type(limit) is not int or not 1 <= limit <= 200):
             raise WorkflowError('INVALID_PAGE')
@@ -191,6 +192,20 @@ class WorkflowReader:
     async def active_task_count(self) -> int:
         """Count committed nonterminal tasks without acquiring writer ownership."""
         return await asyncio.to_thread(self._active_task_count)
+
+    def _topic_status_counts(self) -> dict[str, dict[str, int]]:
+        with self._snapshot() as db:
+            rows = db.execute('SELECT topic, status, COUNT(*) AS count FROM tasks GROUP BY topic, status').fetchall()
+        counts: dict[str, dict[str, int]] = {}
+        for row in rows:
+            bucket = counts.setdefault(row['topic'], {status: 0 for status in TASK_STATUSES})
+            if row['status'] in bucket:
+                bucket[row['status']] = row['count']
+        return counts
+
+    async def topic_status_counts(self) -> dict[str, dict[str, int]]:
+        """Count committed tasks by topic and status in one read-only snapshot."""
+        return await asyncio.to_thread(self._topic_status_counts)
 
     def _events(self, task_id, view, after_seq, limit):
         if view not in ('program', 'model') or type(limit) is not int or not 1 <= limit <= 500:

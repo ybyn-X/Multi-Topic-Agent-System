@@ -72,6 +72,21 @@ class WorkflowRuntime(WorkflowReader):
         with self._topics_lock:
             return tuple(sorted(self._topics))
 
+    def topic_definition(self, topic: str) -> WorkflowDefinition:
+        with self._topics_lock:
+            if self._closed:
+                raise WorkflowError('RUNTIME_CLOSED')
+            entry = self._topics.get(topic)
+        if entry is None:
+            raise WorkflowError('UNKNOWN_TOPIC')
+        return entry[0]
+
+    def resource_snapshot(self) -> dict[str, dict[str, int] | None]:
+        return {
+            'io': self.io.snapshot() if self.io is not None else None,
+            'cpu': self.cpu.snapshot() if self.cpu is not None else None,
+        }
+
     async def submit(self, topic: str, inputs: dict, *, workspace_root: Path | str | None = None) -> TaskHandle:
         with self._topics_lock:
             if self._closed:
