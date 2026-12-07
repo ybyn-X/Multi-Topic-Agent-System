@@ -173,22 +173,31 @@
 
 ---
 
-### SRV-04：执行保护（任务取消、超时、最大步数与 Token 用量采集）
+### SRV-04：执行保护（任务取消、超时、最大步数与 Token 预算熔断）
 
-- **依赖**：`SRV-03`（开工前需先与开发者确认两项行为契约，见下方待确认项）
+- **建议分支**：`task/SRV-04`
+- **前置依赖**：`SRV-03`（已通过 PR #7 `d83a5db` 合入 `main`）
 - **职责**：管理资源 & 运行工作流（`workflow_runtime`）、发布与 CI（`task_service`）
-- **目标与非目标**：防止失控 Agent 死循环或无限消耗模型费用，并支持从服务端主动取消运行中的任务。
-- **开工前待开发者确认**：
-  1. **取消后的任务终态**：选项 A — 新增 `cancelled` 终态（需更新 [task-execution.md](../../specs/task-execution.md#task-004-执行状态) 状态机）；选项 B — 沿用 `failed` 终态并记录 `failure.code = "TASK_CANCELLED"`（保持现有状态机最小变更）。
-  2. **Token 预算超限行为**：仅采集统计写入事件证据，还是同时支持配置硬上限熔断（`failure.code = "TOKEN_BUDGET_EXCEEDED"`）？
-- **外部契约**（确认后锁定）：
-  1. `WorkflowRuntime.cancel(task_id)` 与 `POST /tasks/{id}/cancel`：对 `accepted`/`running` 任务发起协作式取消并提交终态；对已终态任务幂等返回当前状态，不覆盖已有终态。
-  2. `RuntimePolicies` / `RuntimeLimits` 支持可选 `task_timeout_seconds`、`node_timeout_seconds` 与 `recursion_limit`（传入 LangGraph/LangChain 执行配置，防无限工具循环）。
-  3. 在模型回调/证据采集层记录单次调用及任务累计 Token 用量（当模型返回 `usage_metadata` 时），通过既有事件表暴露给 `GET /tasks/{id}/events` 与前端。
+- **改动范围（写域）**：`workflow_runtime/`（`runtime.py`、`lifecycle.py`、`definition.py`、`sqlite_store.py`、`model_hooks.py`、`evidence.py` 等）、`task_service/`（`__main__.py`、`observability.py`、`reload_boundary.py`）、相关单元测试与回归测试、`docs/specs/task-execution.md`、`docs/specs/resource-limits.md`、`docs/specs/event-query.md`、`docs/specs/deployment.md`。
+- **目标与非目标**：防止失控 Agent 死循环或无限消耗模型费用，并支持从服务端主动取消运行中的任务。本次不引入新的第三方依赖、不升级 SQLite `user_version`。
+- **已确认设计决定（2026-12-07）**：
+  1. **取消终态**：新增 `cancelled` 终态（`accepted | running → cancelled`）；同步更新 [task-execution.md](../../specs/task-execution.md#task-004-执行状态)、`WorkflowReader.list_tasks` 状态白名单与 `task_service/observability.py` 的 `TERMINAL_STATUSES`。`cancelled` 终态同样受“迟到回调不可覆盖已有终态”与“已发生外部副作用不自动回滚”约束，若配置了终点评估器仍按 `TASK-008` 触发。
+  2. **Token 预算策略**：采集单次调用及任务累计 Token 用量写入既有事件证据；支持可选硬上限 `max_tokens`（默认 `None`/关闭），累计超限时停止继续执行并以 `status = "failed"`、`failure.code = "TOKEN_BUDGET_EXCEEDED"` 收尾。
+- **外部契约**（已锁定）：
+  1. **任务取消**：
+     - `WorkflowRuntime.cancel(task_id) -> TaskRecord` 与 `POST /tasks/{id}/cancel`（需 Bearer 鉴权）：对 `accepted` / `running` 任务发起协作式取消并提交 `cancelled` 终态；对已处于终态（`succeeded` / `failed` / `interrupted` / `cancelled`）的任务幂等返回当前记录，不覆盖已有终态；未知任务返回 404 `TASK_NOT_FOUND`。
+     - 取消后须尽快释放占用的 I/O 并发槽位与待办协程，SSE 流收到 `terminal`（`status = "cancelled"`）并正常关闭。
+  2. **超时与最大步数保护**：
+     - `RuntimePolicies` 支持可选 `task_timeout_seconds`（正数）、`node_timeout_seconds`（正数）、`recursion_limit`（正整数，传入 LangGraph/LangChain 执行配置）与 `max_tokens`（正整数，默认均 `None`）。
+     - 超时或超步数时按明确失败码收尾（如 `TASK_TIMEOUT`、`NODE_TIMEOUT`、`RECURSION_LIMIT_EXCEEDED`），不阻塞或污染同伴任务。
+     - 若在 `service.toml` 暴露对应可选配置项，须在 `task_service/reload_boundary.py` 登记边界归属并通过边界覆盖测试。
+  3. **Token 用量采集与预算熔断**：
+     - 模型返回 `usage_metadata`（input/output/total tokens）时，在既有事件证据中记录单次及累计用量，可通过 `GET /tasks/{id}/events` 查询。
+     - 启用 `max_tokens` 且任务累计用量超过上限时，拒绝后续模型/工具推进并以 `failure.code = "TOKEN_BUDGET_EXCEEDED"` 收尾。
 - **验收例**：
-  1. 阻塞中的任务调用 `POST /tasks/{id}/cancel` 后快速进入约定终态，释放并发槽位，且迟到回调不覆盖终态。
-  2. 超过 `task_timeout_seconds` 或 `recursion_limit` 的任务按约定失败码收尾，不阻塞同伴任务。
-  3. 模拟返回 `usage_metadata` 的模型执行后，事件证据中可查到对应 Token 统计。
+  1. 阻塞中的任务调用 `POST /tasks/{id}/cancel` 后快速进入 `cancelled` 终态并释放并发槽位，迟到结果不覆盖终态；对已完成/已取消任务再次调用 `cancel` 幂等返回原终态；`GET /tasks?status=cancelled` 可查询，SSE 流收到 `terminal` 后关闭。
+  2. 超过 `task_timeout_seconds`、`node_timeout_seconds` 或 `recursion_limit` 的任务按约定失败码收尾，同伴任务不受影响。
+  3. 模拟返回 `usage_metadata` 的模型执行后，事件证据中可查到单次与累计 Token 用量；配置 `max_tokens` 超限时以 `TOKEN_BUDGET_EXCEEDED` 终止任务。
 
 ---
 

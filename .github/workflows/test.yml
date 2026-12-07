@@ -1,5 +1,14 @@
 name: Runtime contract tests
-on: [push, pull_request]
+on:
+  push:
+    paths-ignore:
+      - 'docs/plans/**'
+      - 'docs/architecture/knowledge-baseline.json'
+  pull_request:
+    paths-ignore:
+      - 'docs/plans/**'
+      - 'docs/architecture/knowledge-baseline.json'
+  workflow_dispatch:
 jobs:
   contracts:
     strategy:
