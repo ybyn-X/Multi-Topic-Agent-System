@@ -2,14 +2,14 @@
 
 本表为按状态分组的活跃任务看板，每个编号只占一行，仅保留精简元信息与方案/回执链接。历史已完成项与详细验收证据见[2026-12 已完成归档](archive/completed-2026-12.md)及[归档索引](archive/README.md)；更新规则见[计划说明](README.md)。
 
-**基准**：2026-12-07，`main`（`0123a05`，PR #8 已合入）。
+**基准**：以 `git log main` 为准；本表仅维护活跃待办、写域与并行排期，不再手工硬编码 `main` 合并 SHA。
 
 ## 待开始
 
 | 职责 | 编号与目标 | 前置依赖 | 建议分支 | 方案与要点 | 下一步 |
 | --- | --- | --- | --- | --- | --- |
-| 管理资源、运行工作流、发布与 CI | SRV-04 执行保护（取消、超时、步数与 Token 预算熔断） | SRV-03（已合入） | `task/SRV-04` | [阶段一方案](proposals/stage1-service-upgrade.md#srv-04执行保护任务取消超时最大步数与-token-预算熔断)（已锁定：`cancelled` 终态、Token 采集 + 可选 `max_tokens` 熔断） | 从 `main` 切出 `task/SRV-04` 实施，跑全量测试与门禁后移入「待验证」并停止 |
-| 前端观测面 | UI-01 任务流实时观测前端工作台（MVP） | SRV-03（已合入） | `task/UI-01` | [阶段二方案](proposals/stage2-flow-observability.md#ui-01任务流实时观测前端工作台mvp)（React + Vite + React Flow，纯 `frontend/` 写域，与 `SRV-04` 零冲突并行；L1 全局并发大盘 + L2 DAG 实时图 + L3 节点诊断与耗时甘特） | 从 `main` 切出 `task/UI-01` 并行实施，跑通前端门禁与架构/知识检查后移入「待验证」并停止 |
+| 管理资源、运行工作流、发布与 CI | SRV-04 执行保护（取消、超时、步数与 Token 预算熔断） | SRV-03（已合入） | `task/SRV-04` | [阶段一方案](proposals/stage1-service-upgrade.md#srv-04执行保护任务取消超时最大步数与-token-预算熔断)（已锁定：`cancelled` 终态、Token 采集 + 可选 `max_tokens` 熔断） | 从 `main` 切出 `task/SRV-04` 实施，跑全量测试与门禁后移入「待验证」，自动提交、校验、推送建 PR 后停机 |
+| 前端观测面 | UI-01 任务流实时观测前端工作台（MVP） | SRV-03（已合入） | `task/UI-01` | [阶段二方案](proposals/stage2-flow-observability.md#ui-01任务流实时观测前端工作台mvp)（React + Vite + React Flow，纯 `frontend/` 写域，与 `SRV-04` 零冲突并行；L1 全局并发大盘 + L2 DAG 实时图 + L3 节点诊断与耗时甘特） | 从 `main` 切出 `task/UI-01` 并行实施，跑通前端门禁与架构/知识检查后移入「待验证」，自动提交、校验、推送建 PR 后停机 |
 
 ## 进行中
 
