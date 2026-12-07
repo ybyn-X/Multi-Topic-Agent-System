@@ -3,6 +3,7 @@ import argparse
 from contextlib import ExitStack
 from dataclasses import asdict
 import hmac
+import logging
 import os
 from pathlib import Path
 import tempfile
@@ -15,9 +16,11 @@ from workflow_runtime import (
 )
 from .registry import prepare_snapshot
 from .reload_boundary import read_settings, restart_required
+from .routing import RouteError, select_route
 
 
 RUNTIME = web.AppKey("runtime", WorkflowRuntime)
+LOGGER = logging.getLogger(__name__)
 
 
 def agent_topic(name):
@@ -50,7 +53,8 @@ def application(settings_path):
         nonlocal snapshot
         # Retain old files until runtime.close drains every accepted task.
         with lifetime:
-            snapshot = prepare_snapshot(settings.config_dir, settings.selected_agent, 1, lifetime)
+            snapshot = prepare_snapshot(settings.config_dir, settings.selected_agent, 1, lifetime,
+                                        routes_file=settings.routes_file)
             async with open_runtime([], state_dir / "data", limits, policies) as runtime:
                 runtime.sync_topics([agent_topic(name) for name in snapshot.names], config_dir=snapshot.config_dir)
                 workspace_dir.mkdir(parents=True, exist_ok=True)
@@ -80,15 +84,30 @@ def application(settings_path):
             body = await request.json()
         except (ValueError, LookupError, RecursionError):
             body = None
-        if not isinstance(body, dict) or body.keys() != {"text"} or not isinstance(body["text"], str) or not body["text"].strip():
+        if (not isinstance(body, dict) or body.keys() - {"text", "agent", "topic"}
+                or not isinstance(body.get("text"), str) or not body["text"].strip()):
             return web.json_response({"error": "EXPECTED_TEXT"}, status=400)
+        selected_snapshot = snapshot
+        try:
+            route = select_route(body, selected_snapshot)
+        except RouteError as error:
+            return web.json_response({"error": error.code}, status=400)
         workspace = Path(tempfile.mkdtemp(dir=workspace_dir))
         try:
-            handle = await request.app[RUNTIME].submit(snapshot.default_agent, body, workspace_root=workspace)
+            handle = await request.app[RUNTIME].submit(route["topic"], {"text": body["text"]}, workspace_root=workspace)
         except WorkflowError:
             workspace.rmdir()  # Failed admission has not launched any tools.
             raise
-        return web.json_response({**asdict(handle), "workspace": workspace.name}, status=202,
+        # Log identifiers only; never input text, matcher contents or credentials.
+        def safe(value):
+            for secret in policies.sensitive_values:
+                value = value.replace(secret, "[REDACTED]")
+            return value
+
+        LOGGER.info("Task routed task_id=%s mode=%s rule_id=%s target=%s revision=%d",
+                    safe(handle.task_id), route["mode"], safe(route.get("rule_id", "-")),
+                    safe(route["topic"]), selected_snapshot.revision)
+        return web.json_response({**asdict(handle), "workspace": workspace.name, "route": route}, status=202,
                                  headers={"Location": f"/tasks/{handle.task_id}"})
 
     async def get_task(request):
@@ -110,13 +129,14 @@ def application(settings_path):
             try:
                 candidate_settings = read_settings(settings_path)
                 candidate = prepare_snapshot(settings.config_dir, candidate_settings.selected_agent,
-                                             snapshot.revision + 1, candidate_lifetime)
+                                             snapshot.revision + 1, candidate_lifetime,
+                                             routes_file=candidate_settings.routes_file)
                 request.app[RUNTIME].sync_topics([agent_topic(name) for name in candidate.names],
                                                  config_dir=candidate.config_dir)
             except Exception:
                 # Parser and plugin exceptions may contain credentials or file contents.
                 return web.json_response({"reloaded": False, "error": "RELOAD_REJECTED",
-                                          "detail": "Invalid service or Agent configuration; previous revision retained.",
+                                          "detail": "Invalid service, Agent or route configuration; previous revision retained.",
                                           "revision": snapshot.revision}, status=400)
             lifetime.enter_context(candidate_lifetime.pop_all())
             snapshot = candidate

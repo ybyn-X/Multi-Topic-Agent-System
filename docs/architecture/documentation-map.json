@@ -3,7 +3,7 @@
   "rules": [
     {
       "id": "single-host-deployment",
-      "sources": ["deploy/*", "task_service/*", "tests/test_deployment.py", "pyproject.toml", "constraints.txt"],
+      "sources": ["deploy/*", "task_service/*", "tests/test_deployment.py", "tests/test_service_*.py", "pyproject.toml", "constraints.txt"],
       "documents": ["docs/specs/deployment.md"]
     },
     {

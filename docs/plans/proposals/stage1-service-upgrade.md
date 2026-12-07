@@ -97,6 +97,27 @@
 
 ---
 
+#### SRV-02 执行回执（2026-12-07）
+
+适用工作区：`task/SRV-02`，基准 `main` `b7b4d55`，执行代理 `/root/srv02`，独立工作树 `D:/Codex/home/worktrees/srv-02/Multi-Topic-Agent-System`。职责为服务入口选路，不修改运行库调度、数据库结构或依赖方向。
+
+| 原约定 | 交付与验证 |
+| --- | --- |
+| 旧客户端与显式路由 | text-only 无规则继续走默认；agent/topic 同值可用，冲突、非法字段与未知目标返回明确 400；无效请求不创建工作区 |
+| 声明式规则 | prefix、keywords 任一包含、Python regex search；高优先级先、同值按文件顺序；显式目标覆盖规则，未匹配回退默认 |
+| 原子重载 | 规则和 Agent 一起校验发布；坏目标、正则、字段、重复 ID、移除引用目标、采集期间编辑及显式文件缺失均保留旧可执行快照；默认规则文件删除可回到无规则 |
+| 可观测性与隔离 | 回执包含绑定受理时快照的 route；INFO 日志仅记录标识与判定结果并遮蔽已知密钥；受理暂停期间改规则并移除原 Agent，旧 route 和模型仍完成，新请求使用新规则 |
+
+实际执行：
+
+- 独立 Python 3.12 `.venv` 通过纯路径 `.pth` 复用现有锁定版本依赖，避免两个并行工作树修改同一 editable 安装；`python -m pip install -c constraints.txt --no-build-isolation --no-deps -e ".[production]"` 与 `pip check` 成功，`python -I` 确认服务导入本工作树。安装时 TEMP/TMP 指向 `build/tmp`，验证使用系统临时目录。
+- 定向路由与既有快照/边界测试 32 项通过；全量 `python -m pytest -q --junitxml=build/srv02-contracts.xml` 通过 **287 项及 12 个子测试，0 跳过，111.10 秒**，本地日志 `build/srv02-pytest.log`。JUnit 核对架构扫描与离线端到端各执行 1 项。两条 Pydantic 警告来自既有并发隔离测试。
+- `check_doc_sync.py --base main` 通过，10 个可执行文档示例通过；新增路由模块与路由测试对部署规范的单文件归属断言通过。审核实现、规范及回执后记录知识快照。
+
+未调用真实远端模型。Python 正则规则由可信部署者维护，当前没有正则执行超时保障，已在部署规范明确。SRV-03 的观测与流接口由另一独立工作树交付；两项组合行为由主会话后续复核。没有新增第三方依赖、顶层包或 SQLite schema 版本。
+
+---
+
 ### SRV-03：控制面观测 API 与 SSE 实时流式推送
 
 - **依赖**：`SRV-01`（可与 `SRV-02` 独立或顺接）

@@ -8,20 +8,20 @@ from workflow_runtime import RuntimeLimits
 
 
 SETTING_BOUNDARIES = {
-    "agent": "reloadable", "default_agent": "reloadable",
+    "agent": "reloadable", "default_agent": "reloadable", "routes_file": "reloadable",
     "port": "startup", "state_dir": "startup", "config_dir": "startup",
     "io_active_limit": "startup", "io_queue_limit": "startup",
 }
 STARTUP_ONLY_SETTINGS = frozenset(key for key, value in SETTING_BOUNDARIES.items() if value == "startup")
 STARTUP_ONLY_RESOURCES = frozenset({"writer_lock", "sqlite_path"})
-RELOADABLE_SOURCES = ("agents/*/config.toml", "agents/*/SOUL.md", "referenced SKILL.md", "defaults.toml")
-# Rule loading is reserved for SRV-02; no routing configuration is accepted yet.
+RELOADABLE_SOURCES = ("agents/*/config.toml", "agents/*/SOUL.md", "referenced SKILL.md", "defaults.toml", "routes.toml or routes_file")
 
 
 @dataclass(frozen=True)
 class ServiceSettings:
     state_dir: Path
     config_dir: Path | None = None
+    routes_file: Path | None = None
     agent: str | None = None
     default_agent: str | None = None
     port: int = 8765
@@ -38,8 +38,8 @@ def read_settings(path: Path) -> ServiceSettings:
         values = tomllib.load(stream)
     if values.keys() - SETTING_BOUNDARIES.keys():
         raise ValueError("Unknown deployment settings")
-    for key in ("state_dir", "config_dir"):
-        if key == "config_dir" and key not in values:
+    for key in ("state_dir", "config_dir", "routes_file"):
+        if key != "state_dir" and key not in values:
             continue
         value = values.get(key)
         if not isinstance(value, str) or not value.strip():
