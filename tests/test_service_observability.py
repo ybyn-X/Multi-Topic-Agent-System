@@ -30,7 +30,9 @@ def service(tmp_path, monkeypatch):
     monkeypatch.setattr(observability, 'HEARTBEAT_SECONDS', 0.03)
 
     @asynccontextmanager
-    async def start():
+    async def start(extra_settings=''):
+        if extra_settings:
+            settings.write_text(settings.read_text(encoding='utf-8') + extra_settings, encoding='utf-8')
         app, _ = application(settings)
         async with TestClient(TestServer(app)) as client:
             yield app, client, settings
@@ -75,6 +77,83 @@ async def wait_stream_cleanup(app):
     async with asyncio.timeout(2):
         while app[observability.STREAM_TASKS]:
             await asyncio.sleep(0.01)
+
+
+def test_cancel_active_and_accepted_tasks_over_http(service, monkeypatch):
+    from tests.test_deployment import SnapshotModel
+
+    async def scenario():
+        entered, release = asyncio.Event(), asyncio.Event()
+
+        async def generate(self, messages, **kwargs):
+            if messages[-1].content == 'block':
+                entered.set()
+                await release.wait()
+            return self._generate(messages)
+
+        monkeypatch.setattr(SnapshotModel, '_agenerate', generate)
+        async with service() as (app, client, _):
+            runtime = app[RUNTIME]
+            task = await (await client.post('/tasks', headers=AUTH, json={'text': 'block'})).json()
+            path = '/tasks/' + task['task_id']
+            try:
+                await asyncio.wait_for(entered.wait(), 5)
+                response = await client.get(path + '/stream', headers=AUTH)
+                assert (await frame(response))['data']['task']['status'] == 'running'
+                assert (await client.post(path + '/cancel')).status == 401
+                missing = await client.post('/tasks/missing/cancel', headers=AUTH)
+                assert missing.status == 404 and await missing.json() == {'error': 'TASK_NOT_FOUND'}
+                cancelled = await (await client.post(path + '/cancel', headers=AUTH)).json()
+                assert cancelled['status'] == cancelled['nodes'][0]['status'] == 'cancelled'
+                assert await (await client.post(path + '/cancel', headers=AUTH)).json() == cancelled
+                frames = await all_frames(response)
+                assert frames[-1]['event'] == 'terminal' and frames[-1]['data']['task'] == cancelled
+                await wait_stream_cleanup(app)
+                # Pause a second task after durable admission but before the first start transaction.
+                start = runtime.lifecycle.start_task
+
+                async def paused(ctx):
+                    await release.wait()
+                    await start(ctx)
+
+                monkeypatch.setattr(runtime.lifecycle, 'start_task', paused)
+                queued = await (await client.post('/tasks', headers=AUTH, json={'text': 'early'})).json()
+                early = await (await client.post('/tasks/' + queued['task_id'] + '/cancel', headers=AUTH)).json()
+                assert early['status'] == 'cancelled' and early['started_at'] is None and early['nodes'] == []
+                page = await (await client.get('/tasks?status=cancelled', headers=AUTH)).json()
+                assert {item['task_id'] for item in page['tasks']} == {task['task_id'], queued['task_id']}
+            finally:
+                release.set()
+    asyncio.run(scenario())
+
+
+def test_startup_budget_exposed_in_events_and_reload_requires_restart(service, monkeypatch):
+    from tests.test_deployment import SnapshotModel
+
+    generate = SnapshotModel._generate
+
+    def metered(self, messages, **kwargs):
+        result = generate(self, messages, **kwargs)
+        result.generations[0].message.usage_metadata = {'input_tokens': 2, 'output_tokens': 3, 'total_tokens': 5}
+        return result
+
+    monkeypatch.setattr(SnapshotModel, '_generate', metered)
+
+    async def scenario():
+        async with service('max_tokens=4\n') as (app, client, settings):
+            settings.write_text(settings.read_text().replace('max_tokens=4', 'max_tokens=9'))
+            reload = await (await client.post('/admin/reload', headers=AUTH)).json()
+            assert reload['restart_required'] == ['max_tokens']
+            handle = await (await client.post('/tasks', headers=AUTH, json={'text': 'metered'})).json()
+            task_id = handle['task_id']
+            record = await app[RUNTIME].wait(task_id)
+            assert record.failure['code'] == 'TOKEN_BUDGET_EXCEEDED'
+            events = await (await client.get(f'/tasks/{task_id}/events', headers=AUTH)).json()
+            usage, = [e['payload'] for e in events['events'] if e['kind'] == 'model.usage']
+            assert usage['max_tokens'] == 4 and usage['budget_exceeded'] and usage['cumulative']['total_tokens'] == 5
+            after = await (await client.post(f'/tasks/{task_id}/cancel', headers=AUTH)).json()
+            assert after['status'] == 'failed' and after['ended_at'] == record.ended_at
+    asyncio.run(scenario())
 
 
 def test_http_lists_events_and_status_preserve_reader_results(service):
@@ -125,7 +204,7 @@ def test_http_lists_events_and_status_preserve_reader_results(service):
             assert 'local-observe-token' not in json.dumps(rejected)
             for path in ('/tasks/missing/events', '/tasks/missing/stream'):
                 assert (await client.get(path, headers=AUTH)).status == 404
-            for path in ('/tasks?limit=0', '/tasks?limit=201', '/tasks?status=cancelled', '/tasks?topic=',
+            for path in ('/tasks?limit=0', '/tasks?limit=201', '/tasks?status=invalid', '/tasks?topic=',
                          '/tasks?cursor=broken', '/tasks?limit=2&limit=3', '/tasks?unexpected=1',
                          '/tasks/missing/events?view=bad', '/tasks/a/events?after_seq=-1',
                          '/tasks/a/events?after_seq=9223372036854775808', '/tasks/a/events?limit=501',
@@ -194,7 +273,7 @@ def test_live_stream_incremental_events_terminal_and_resume(service, monkeypatch
     asyncio.run(scenario())
 
 
-@pytest.mark.parametrize('terminal', ['succeeded', 'failed', 'interrupted'])
+@pytest.mark.parametrize('terminal', ['succeeded', 'failed', 'interrupted', 'cancelled'])
 def test_terminal_stream_drains_every_page(service, terminal):
     async def scenario():
         async with service() as (app, client, _):

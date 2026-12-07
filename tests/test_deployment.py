@@ -57,7 +57,8 @@ def write_agent(config, name, version="v1"):
 
 def test_reload_boundaries_cover_every_setting(tmp_path):
     assert {field.name for field in fields(ServiceSettings)} == SETTING_BOUNDARIES.keys()
-    assert STARTUP_ONLY_SETTINGS == {"port", "state_dir", "config_dir", "io_active_limit", "io_queue_limit"}
+    assert STARTUP_ONLY_SETTINGS == {"port", "state_dir", "config_dir", "io_active_limit", "io_queue_limit",
+                                     "task_timeout_seconds", "node_timeout_seconds", "recursion_limit", "max_tokens"}
     assert STARTUP_ONLY_RESOURCES == {"writer_lock", "sqlite_path"}
     settings = tmp_path / "service.toml"
     settings.write_text('agent="shipping"\nstate_dir="state"', encoding="utf-8")

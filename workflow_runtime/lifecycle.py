@@ -1,9 +1,9 @@
 """Pair each lifecycle event with the mutation it describes."""
 from .definition import encode_json
-from .journal import Event, Journal, RunContext
+from .journal import Event, Journal, RunContext, prepare_event_write
 
 
-class _TerminalAlreadyFixed(Exception):
+class TerminalAlreadyFixed(Exception):
     """Roll back the losing event along with its no-op transition."""
 
 
@@ -21,12 +21,16 @@ class Lifecycle:
 
     async def start_task(self, ctx):
         def start(db, at):
-            db.execute("UPDATE tasks SET status='running',started_at=? WHERE task_id=? AND status='accepted'",
-                       (at, ctx.task_id))
+            changed = db.execute("UPDATE tasks SET status='running',started_at=? WHERE task_id=? AND status='accepted'",
+                                 (at, ctx.task_id))
+            if not changed.rowcount:
+                raise TerminalAlreadyFixed
         await self.journal.emit(ctx, Event('task.started'), transition=start)
 
     async def start_node(self, ctx, parents, is_join):
         def start(db, at):
+            if db.execute("SELECT status FROM tasks WHERE task_id=?", (ctx.task_id,)).fetchone()[0] != 'running':
+                raise TerminalAlreadyFixed
             db.execute('''INSERT INTO node_runs(task_id,node_run_id,node_key,parent_run_ids,status,started_at)
                        VALUES (?,?,?,?,'running',?)''',
                        (ctx.task_id, ctx.node_run_id, ctx.node_key, encode_json(parents), at))
@@ -40,22 +44,29 @@ class Lifecycle:
                                  (status, at, encode_json(output), ctx.task_id, ctx.node_run_id))
             if not changed.rowcount:
                 # Cancellation can race either the start write or the original terminal write.
-                raise _TerminalAlreadyFixed
+                raise TerminalAlreadyFixed
         try:
             await self.journal.emit(ctx, Event('node.' + status), transition=finish)
-        except _TerminalAlreadyFixed:
+        except TerminalAlreadyFixed:
             return
 
     async def end_task(self, ctx, status, *, result=None, failure=None) -> bool:
         def finish(db, at):
             changed = db.execute('''UPDATE tasks SET status=?,ended_at=?,result=?,failure=?,
                 evaluation_status=CASE evaluation_status WHEN 'waiting' THEN 'pending' ELSE evaluation_status END
-                WHERE task_id=? AND owner_epoch=? AND status='running' ''',
-                (status, at, encode_json(result), encode_json(failure), ctx.task_id, self.epoch))
+                WHERE task_id=? AND owner_epoch=? AND (status='running' OR (status='accepted' AND ?='cancelled'))''',
+                (status, at, encode_json(result), encode_json(failure), ctx.task_id, self.epoch, status))
             if not changed.rowcount:
-                raise _TerminalAlreadyFixed
+                raise TerminalAlreadyFixed
+            if status == 'cancelled':
+                nodes = db.execute("SELECT node_run_id,node_key FROM node_runs WHERE task_id=? AND status='running'",
+                                   (ctx.task_id,)).fetchall()
+                for run_id, key in nodes:
+                    db.execute("UPDATE node_runs SET status='cancelled',ended_at=? WHERE task_id=? AND node_run_id=?",
+                               (at, ctx.task_id, run_id))
+                    prepare_event_write(RunContext(ctx.task_id, run_id, key), Event('node.cancelled'))(db)
         try:
             await self.journal.emit(ctx, Event('task.' + status, failure or {}), transition=finish)
-        except _TerminalAlreadyFixed:
+        except TerminalAlreadyFixed:
             return False
         return True

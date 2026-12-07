@@ -37,6 +37,8 @@ HTTP 服务通过 `GET /tasks/{id}/events` 原样返回 EventPage，并通过 SS
 - 反馈被中间件裁剪后，只记录实际投递文本，不用原工具输出代替；工具执行后未继续调用客户端时，不伪造投递证据。命中模型缓存的请求不产生客户端投递证据。
 - model.plan 只记录显式 Plan／计划文本或 write_todos；model.tool_choice 记录显式工具选择。不采集隐藏推理、工具附件或完整私有状态，也不证明服务商内部已经处理请求。
 - 实际生成结束或报错后，同一轮反馈在一个事务中写入；读取器不能看到只提交一半的该轮反馈。
+- 实际生成的 AIMessage 带有完整非负整数 usage_metadata 时，两个视图均可查询 `model.usage`。payload.usage 含 input_tokens、output_tokens、total_tokens，payload.cumulative 是该任务截至本条事件的三项累计值，max_tokens 是配置上限或 null，budget_exceeded 表示累计 total_tokens 已严格超过上限。按 node_run_id 与 round_id 定位该次调用。缓存回放、缺失或无效的用量均跳过计量。
+- 主动取消时，尚在运行的节点和任务分别生成 `node.cancelled`、`task.cancelled` 程序事件，节点事件先于任务终态。不可强停的工作仍可在终态后提交完成和用量证据，按游标继续查询即可读取。
 
 ## EVENT-004 敏感内容
 

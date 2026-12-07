@@ -40,7 +40,7 @@ python scripts/check_doc_sync.py --source workflow_runtime/quota_policy.py --exp
 | --- | --- |
 | 规则已明确归属的目录 | 例如 `deploy/` 的新文件自动关联部署规范。在 `workflow_runtime/resources/`、`workflow_runtime/events/` 或 `tests/workflows/` 下同名的专项子目录中，新增文件自动关联对应专项与运行层通用文档。 |
 | 运行库或工作流测试的共享目录 | 只命中 `workflow-runtime.also_review` 会阻止检查通过。把新路径加入承接职责的 `sources`。排队判断属于 `workflow-resources`，需复核资源规范。只承担通用运行职责的文件可明确登记在 `workflow-runtime.sources`。 |
-| 一个文件承接多项职责 | 登记每项职责。原文件按仍承担的职责保留映射。以 `runtime.py` 为例，单文件查询会同时列出资源限制和事件查询规范。 |
+| 一个文件承接多项职责 | 登记每项职责。`workflow_runtime/protection.py` 既执行预算限制，又生成累计用量证据，因此单文件查询须同时列出资源限制和事件查询规范。 |
 | 文件移动或退出 | 清理已消失的确切路径，核对旧规范及实现引用。承接路径继续承担的行为用同一条单文件命令验收。 |
 
 日常 CI 会独立检查全部来源文件的归属。单文件命令用于验证任务中约定的具体文档集合。持续依赖的路径约定可写进[单文件归属回归](../../tests/test_doc_sync.py)，现有用例在 CI 中单独核对调度器和运行器应触发的规范。职责归类是否符合业务含义仍由实现者和评审者核对。[决策依据](adr/0007-documentation-ownership.md)

@@ -3,6 +3,7 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 import json
 from pathlib import Path
+import sys
 from typing import Any
 
 from langchain_core.language_models import BaseChatModel
@@ -60,6 +61,20 @@ class RuntimePolicies:
     config_dir: Path | None = None
     model_factory: Callable[[str], BaseChatModel] | None = None
     sensitive_values: tuple[str, ...] = field(default=(), repr=False)
+    task_timeout_seconds: float | None = None
+    node_timeout_seconds: float | None = None
+    recursion_limit: int | None = None
+    max_tokens: int | None = None
+
+    def __post_init__(self):
+        for name in ('task_timeout_seconds', 'node_timeout_seconds'):
+            value = getattr(self, name)
+            if value is not None and (type(value) not in (int, float) or not 0 < value <= sys.float_info.max):
+                raise ValueError(f'{name} must be a finite positive number')
+        for name in ('recursion_limit', 'max_tokens'):
+            value = getattr(self, name)
+            if value is not None and (type(value) is not int or value <= 0):
+                raise ValueError(f'{name} must be a positive integer')
 
 
 def _check_json(value):

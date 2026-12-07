@@ -4,13 +4,15 @@ from pathlib import Path
 import re
 import tomllib
 
-from workflow_runtime import RuntimeLimits
+from workflow_runtime import RuntimeLimits, RuntimePolicies
 
 
 SETTING_BOUNDARIES = {
     "agent": "reloadable", "default_agent": "reloadable", "routes_file": "reloadable",
     "port": "startup", "state_dir": "startup", "config_dir": "startup",
     "io_active_limit": "startup", "io_queue_limit": "startup",
+    "task_timeout_seconds": "startup", "node_timeout_seconds": "startup",
+    "recursion_limit": "startup", "max_tokens": "startup",
 }
 STARTUP_ONLY_SETTINGS = frozenset(key for key, value in SETTING_BOUNDARIES.items() if value == "startup")
 STARTUP_ONLY_RESOURCES = frozenset({"writer_lock", "sqlite_path"})
@@ -27,6 +29,10 @@ class ServiceSettings:
     port: int = 8765
     io_active_limit: int = 4
     io_queue_limit: int = 8
+    task_timeout_seconds: float | None = None
+    node_timeout_seconds: float | None = None
+    recursion_limit: int | None = None
+    max_tokens: int | None = None
 
     @property
     def selected_agent(self):
@@ -54,6 +60,9 @@ def read_settings(path: Path) -> ServiceSettings:
     if type(settings.port) is not int or not 1 <= settings.port <= 65535:
         raise ValueError("port must be between 1 and 65535")
     RuntimeLimits(settings.io_active_limit, settings.io_queue_limit)
+    RuntimePolicies(task_timeout_seconds=settings.task_timeout_seconds,
+                    node_timeout_seconds=settings.node_timeout_seconds,
+                    recursion_limit=settings.recursion_limit, max_tokens=settings.max_tokens)
     return settings
 
 

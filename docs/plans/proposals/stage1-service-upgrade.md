@@ -199,6 +199,21 @@
   2. 超过 `task_timeout_seconds`、`node_timeout_seconds` 或 `recursion_limit` 的任务按约定失败码收尾，同伴任务不受影响。
   3. 模拟返回 `usage_metadata` 的模型执行后，事件证据中可查到单次与累计 Token 用量；配置 `max_tokens` 超限时以 `TOKEN_BUDGET_EXCEEDED` 终止任务。
 
+#### SRV-04 执行回执
+
+分支 `task/SRV-04` 从 `main` 的 `ffab989` 开发。验收使用 Windows 上的项目 Python 3.12 虚拟环境、本机 HTTP 服务与离线模型。任务状态和用量事件沿用 SQLite 版本 1。
+
+| 方案契约 | 已验证的行为 |
+| --- | --- |
+| 受理和运行中取消 | Bearer 鉴权，未知任务 404，取消与重复取消均返回持久终态。状态筛选返回取消任务。已订阅 SSE 收到 cancelled 后关闭。并发取消只提交一次，评估可在请求返回后完成。拒绝取消事务时，节点和任务状态一起回滚，原任务继续完成。 |
+| 资源释放和迟到结果 | 阻塞的异步模型退出后，同伴在原模型仍未放行时取得唯一槽位。排队取消腾出等待位，已启动的同步模型在线程返回前继续占用执行位。迟到的 work.finished 可查，任务和节点保持 cancelled。 |
+| 时限与步数 | 任务超时、节点超时和 Agent 工具循环超步数分别写入约定的失败码，同配置下的短任务成功。四项可选设置均登记为启动时生效，HTTP 重载报告 max_tokens 需要重启。 |
+| Token 计量与熔断 | 异步调用路径和同步线程路径均可按轮查询 input/output/total 与任务累计用量。跨节点计量连续，任务之间独立。恰好达到上限允许继续，超过上限的响应即使请求工具也会先熔断。用量写入失败按存储失败报告。 |
+
+专项命令覆盖[执行保护回归](../../../tests/workflows/test_13_execution_protection.py)、[HTTP 取消与启动预算](../../../tests/test_service_observability.py)，以及[调度完成事务回滚](../../../tests/workflows/test_06_handle_io_overload.py)的四种组合，共 30 项通过。首轮全量检查发现调度存储异常丢失 work_id，导致关闭时重复报告。修复后保留调度器的原异常，仅在用量事件写入失败时阻止继续执行。两份本地回执分别为 `build/srv04-contracts.xml`（首轮）和 `build/srv04-targeted-delivery.xml`（修复后专项）。
+
+最终使用 Python 3.12.6，按 constraints.txt 离线安装 editable 生产扩展，`pip check` 通过。`python -m pytest -q --junitxml=build/srv04-contracts-delivery.xml` 用时 131.37 秒，346 项测试和 12 个子测试通过，0 跳过。JUnit 中生产架构扫描与离线端到端各执行一次。两条 Pydantic 序列化警告来自既有并发隔离用例。`check_doc_sync.py --base main` 通过，包含 10 个可执行示例；对 protection.py 与新增测试逐文件验证了资源、事件及任务规范归属。
+
 ---
 
 ## 4. 每个子任务的统一交付门禁
