@@ -1,16 +1,16 @@
 {
   "schema_version": 1,
   "review": {
-    "at_utc": "2026-12-07T05:57:26+00:00",
-    "note": "SRV-02/SRV-03: 核对显式与规则路由、原子热重载及在途版本隔离、只读分页和筛选游标、HTTP事件/SSE尾页与断开清理、服务概览；Unicode和长主题缺陷已回归修复，独立合并复核无遗留问题。最终319项及12子测试通过、0跳过，架构与离线端到端实际执行；部署/任务/事件/架构规范、归属映射、链接与回执已核对，未改依赖方向或SQLite版本。",
-    "git_head_at_review": "462851791b17a3523576f737ca2a27fb979b692d"
+    "at_utc": "2026-12-07T06:22:53+00:00",
+    "note": "SRV-02/SRV-03: independent review passed (319 passed, 12 subtests); add integration-branch and review-stop-gate rules",
+    "git_head_at_review": "83f1580d0f7fe6b4bb1ee478d3681476b33d5b5d"
   },
   "files": {
     ".gitattributes": "d60f352d0db1404c70afb4bb8b2ca3fd1c610572aa40720e8a0b7baa7885418c",
     ".github/workflows/knowledge-check.yml": "0e8bcb180d5a09b831644b12d29c2be541816c4784251d9d337b79554f5265b6",
     ".github/workflows/test.yml": "d25ffc412990e28f13c62ed7811f5457744b5f881e3945415d349a12ed042bd9",
     ".gitignore": "c82d3a6b9dacf35970453f770253fbce0f04e81a80b50f3eadf5d51c84873c0e",
-    "AGENTS.md": "9e129055e35eae9b2cf3b5d0104082de697f749c9e8abf90143d181d32fd4a09",
+    "AGENTS.md": "5d0461d595f939762483502e9d65391f2e286cea27ea6e2f8a24e4116a9eb4f1",
     "README.md": "efc09489ee1e6af391f02e2fea6f944b0345a2581264a078c9ab61cbb3f2a2c0",
     "agent_factory/__init__.py": "f3efccb906f2a12487d8b7aa8cb909f0084034e3971e5a307194dc5a1a6419ee",
     "agent_factory/_loading.py": "e5de73f291d740b98c4ec44ba7254937f2111c2c4a2be1855ef0599b58b54ae0",
@@ -53,7 +53,7 @@
     "docs/architecture/task-runtime.md": "9fb123eccfe022c3bebc08342527657f770c56a2cf76b0b902eaf8f14ad87d3f",
     "docs/domains/README.md": "181bf882c96cbc54011dc71fa0ba83168b671fb68693362ed0c28bd8cf6f3be7",
     "docs/domains/workflow.md": "fdc591c47c1cc885176fe5b1a89acbccee0ceb6a3a68bad099eda9964d79c689",
-    "docs/plans/README.md": "955d6af1d3798b083c90ce685c2ea41597b24b433b0fb85a6d1eceb76775ae1f",
+    "docs/plans/README.md": "78d1d8a1dcfe0885914540eeddbea33c0d35ca04958e0dc1fa310d9e2753b5aa",
     "docs/plans/archive/README.md": "2b71a10d01471fd767639a467fecb10c7afd634a3eceef90753a8892d864df5e",
     "docs/plans/archive/architecture-boundaries-v1.md": "df67ae110f840c7cb85b67402abc2f482a38548291180137d633e467648b3084",
     "docs/plans/archive/concurrent-agent-workflows/01-submit-and-read-task.md": "efae6316547017b53fa02ec9a6762d47c2a6e16a233fed05ad8320cf12bf358f",
@@ -70,7 +70,7 @@
     "docs/plans/archive/migration-v1.json": "b82f50e4c85b4b309f37700f0893c81593dc6eded475d03366c2be4253597720",
     "docs/plans/archive/migration-v1.md": "51e78530c46aa0c7dde0bfcb3fc0cec46e1b9e47e30d4fed4bf062e0e9d2adad",
     "docs/plans/archive/migration-validation.json": "f0c93634fbc0eaf42b6169b1ca42023d90fffb9bd8e34330ebb707201c3c039c",
-    "docs/plans/current.md": "7fbfd61d7ea06aa5ff4adbd261018b6b63576bb386346fac609c761d04966cc1",
+    "docs/plans/current.md": "4f4aa3f5ca5e4d4dc94a61d4b29c26b2830820988cc5730cddcdf32340dcbab7",
     "docs/plans/proposals/TEMPLATE.md": "99113337c15715e742fb5e8d6f1e1ef04d8e65a20ac97b93ebc44dcda811dea9",
     "docs/plans/proposals/stage1-service-upgrade.md": "b5ece8715fd5a3a12c36e0ea57291e7bb958f115a01210e0d0735c53723754a9",
     "docs/specs/README.md": "4f666fe0b453a6de105d4d4828589175efc64d0f96aec46a16560e0581baee4d",
