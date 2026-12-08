@@ -10,11 +10,6 @@ from agent_factory.middleware import ToolCallRequest
 from agent_factory.middleware import ToolUpdate
 
 
-def merge_promoted(left: list[str], right: list[str]) -> list[str]:
-    """Union discoveries, including updates from parallel tool calls."""
-    return list(dict.fromkeys([*left, *right]))
-
-
 class DeferredMiddleware(AgentMiddleware):
     """控制延迟工具的 schema 可见性和实际调用。"""
 

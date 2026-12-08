@@ -3,7 +3,7 @@ import asyncio
 from typing import Any
 
 from langchain_core.messages import BaseMessage
-from agent_factory.work import ExecutionControlError, StepLimitError
+from agent_factory.work import ExecutionControlError
 
 from agent_factory import AgentDefinition, AgentFactory
 from agent_factory.configuration import load_definition
@@ -11,7 +11,6 @@ from agent_factory.factory import DEFAULT_CONFIG_DIR
 
 from .contracts import StoreUnavailable
 from .definition import RuntimePolicies, WorkflowDefinition
-from .dispatch import DispatchFailure
 from .evidence import EvidenceRedactor, NodeEvidence
 from .work import WorkScheduler
 from .protection import ProtectionFailure
@@ -101,7 +100,7 @@ async def invoke_agent(definition: AgentDefinition, inputs, context, journal, po
         raise
     except Exception as exc:
         locator = await evidence.finish(exc)
-        if isinstance(exc, (ExecutionControlError, StepLimitError)):
+        if isinstance(exc, ExecutionControlError):
             raise
         reason = {'model': 'model_error', 'tools': 'tool_error'}.get(locator['unit'], 'framework_error')
         raise AgentExecutionFailure(reason) from exc

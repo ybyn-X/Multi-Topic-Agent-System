@@ -1,7 +1,6 @@
 """Explicit agent state machine: one model step, its tools, then the next step."""
 import asyncio
 from copy import deepcopy
-import json
 from threading import Lock
 from typing import Any
 

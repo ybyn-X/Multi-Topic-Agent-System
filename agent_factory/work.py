@@ -1,6 +1,5 @@
 """JSON work descriptions and independent model/tool execution drivers."""
 import asyncio
-from collections.abc import Mapping
 from inspect import signature
 import json
 from typing import Any, Literal, TypedDict
@@ -11,7 +10,7 @@ from langchain_core.caches import BaseCache
 from langchain_core.globals import get_llm_cache
 from langchain_core.load import dumps
 from langchain_core.language_models.chat_models import _update_message_content_to_blocks
-from langchain_core.messages import BaseMessage, SystemMessage, ToolMessage, messages_from_dict
+from langchain_core.messages import SystemMessage, ToolMessage, messages_from_dict
 from langchain_core.runnables import RunnableBinding
 from langchain_core.tools import BaseTool, StructuredTool, Tool
 

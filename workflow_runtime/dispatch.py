@@ -184,10 +184,8 @@ class IODispatch(_BoundedDispatch):
         self._pool = ThreadPoolExecutor(max_workers=self.active_limit, thread_name_prefix='workflow-io')
 
     async def run(self, ctx: RunContext, stage: str, operation: Callable, *, blocking: bool,
-                  call_ref=None, client_step: tuple[int, ...] = (), work_id=None, step_index=None, measurement=None):
+                  call_ref=None, work_id=None, step_index=None, measurement=None):
         fields = {'resource': 'io', 'stage': stage, 'mode': 'thread' if blocking else 'async'}
-        if client_step:
-            fields['client_step'] = list(client_step)
         if step_index is not None:
             fields['step_index'] = step_index
 
