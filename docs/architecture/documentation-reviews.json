@@ -1,4 +1,18 @@
 {
   "schema_version": 1,
-  "reviews": []
+  "reviews": [
+    {
+      "rule": "workflow-runtime",
+      "base": "15c6d45303b9d5ac5d24f0b20c194d996cb41ecf",
+      "sources": {
+        "tests/test_deployment.py": "4034a264265019b88a7b2c192951091c1314cf80b8632005811786cc39df847b"
+      },
+      "documents": {
+        "docs/architecture/task-runtime.md": "f22c535cecba7beeacbea0bbd20a485aab2e394472202dcae066260ea333ced8",
+        "docs/domains/workflow.md": "1eaa2de325e50022101248ac5f7af4d3d8a656e652bbbe68748c8bbbd58ee4ae",
+        "docs/specs/task-execution.md": "3479288d39f0c9a0a44c10607391fe0f1525f513e5f62bb0036fe9bde4d398a4"
+      },
+      "reason": "V1-04: test_deployment.py 仅在直接调用服务生成主题的两处 runtime.submit 输入中补齐 history=[]，以匹配服务主题新增的显式字段；sync_topics 原子替换、在途版本保留、节点输入显式绑定、任务/工作区隔离及 SQLite 契约均未改变。已核对 task-runtime.md、workflow.md 和 task-execution.md 的对应条款与 workflow_runtime 源码无差异，部署及服务专项回归 50 项通过；HTTP 可选 history 与目录绑定的变化已写入 deployment.md 和 agent-workflow-usage.md。"
+    }
+  ]
 }

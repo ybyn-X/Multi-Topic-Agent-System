@@ -116,8 +116,35 @@ print(second["messages"][-1].content)
 
 该示例需要模型依赖和凭据。工作流节点仍只接收显式输入绑定，重启行为由任务规范 TASK-007 定义。
 
+## 6. 通过 pi 运行多轮工作流
+
+[桥接扩展](../../integrations/pi/index.ts)适配 `@earendil-works/pi-coding-agent` **1.7.0**，使用 Node **22.19+**。它在 pi 原生会话中选择 Topic、提交文本、显示节点进展与最终回复。扩展注册 `workflow-service/topic` 原生流式适配器，让 pi 正常保存用户和助手消息并处理取消；适配器直接调用任务 HTTP/SSE 协议，不创建 OpenAI 兼容网关，也不调用另一套模型或工具循环。服务的请求体、错误与工作区权限边界以[部署规范](deployment.md#deploy-003-提交查询和重启验收)为准。
+
+先启动本机服务，准备一个已存在的独立工作目录。在仓库根目录安装扩展验证环境（pi 宿主是 peer dependency；没有新增 Python 依赖）：
+
+```powershell
+npm --prefix integrations/pi ci
+$extension = (Resolve-Path integrations/pi/index.ts).Path
+$env:TASK_SERVICE_URL = 'http://127.0.0.1:8765'
+$env:TASK_API_TOKEN = Read-Host '输入服务令牌' -MaskInput
+Set-Location C:/work/my-task
+pi -e $extension
+```
+
+`TASK_SERVICE_URL` 省略时使用上述默认值，扩展只接受 HTTP `127.0.0.1`，拒绝带凭据、路径、查询串或片段的地址，不跟随 HTTP 重定向。令牌只从进程环境读取、经 Authorization 头发送，不写入会话记录或 URL。源码目录可供 pi 直接加载；需要完整验证环境时执行 `npm ci`。
+
+在 pi 中输入 `/topic` 选择 `GET /topics` 中的主题；无选择 UI 时使用 `/topic general`。随后直接输入每轮文本。选定目录来自 pi 当前 `cwd` 的规范路径，成功对话后锁定主题；改变 Topic 或工作区请新建会话。服务自动注册的 Agent 主题已支持历史；自定义 DAG 须声明并绑定 `history: list`，未声明的主题不能携带非空历史。
+
+每轮经 `POST /tasks` 受理后，扩展消费带鉴权的 `GET /tasks/{id}/stream`，显示节点开始/完成/异常；终态从 `result.answer`、`result.final` 或完整 JSON 取得回复。后台任务号仅在内存中用于查询和取消，既不显示也不存入 pi 会话。进展不是模型逐 Token 输出，故障详情在全景观测台查看。
+
+TUI 中按 Esc / Ctrl+C，或执行 `/workflow-cancel`，会停止本地读取并调用服务取消接口。提交回执尚未返回时先等待回执再取消，避免丢失已受理任务。会话退出、切换和跳转会话树前也会取消在途任务。断流最多连接三次，按事件游标续接且不重复显示已有进展；持续失败会尝试取消。若受理响应丢失或取消未得到确认，按提示在全景观测台检查状态，不自动重发任务。
+
+历史使用 pi 当前 `getBranch()` 中成功回合的用户文本和最终回复重建，因此重启/恢复可续接，切换分支不会带入被放弃分支。失败或中断回合保留在 pi 对话中供查看，但不作为成功历史；它们可能已修改工作区文件，取消和分支切换不回滚文件。扩展不创建或复制工作区，同一目录的多个 pi 会话会共享文件。单会话同时只运行一轮。V1 只支持文本，附件明确拒绝；请求超过 64 KiB 时需开启新会话，不静默截断历史。此扩展的成功历史独立于 pi 模型上下文压缩，不把工具内部消息或其他 pi 原生模型回合混入工作流历史。树跳转使用不生成摘要的方式；`/compact` 等需要额外模型调用的操作不会提交新任务。每轮自动选择工作流适配器并禁用 pi 本地工具，模型及工具由选中的服务 Topic 决定。pi 中的 Token/费用为零占位，实际执行信息在观测台查看。
+
 ## 验证入口
 
 修改实现后运行 `python -m pytest -q`。端到端门禁为 `python -m pytest -q tests/workflows/test_11_verify_workflows_end_to_end.py`，跨平台 CI 要求它被实际收集且未跳过。
+
+pi 扩展运行 `npm --prefix integrations/pi run typecheck` 与 `npm --prefix integrations/pi test`。测试包含真实 pi 加载器和完整 AgentSession 的消息落盘、重开、分支及原生取消，以及本机 HTTP SSE 的分块 UTF-8、重连去重、提交中取消与终态处理；后端两轮文件及历史验证见 [test_service_conversation.py](../../tests/test_service_conversation.py)。`integrations/pi/` 不含 Python 文件，桥接不反向修改 `workflow_runtime/`。
 
 本指南的普通 Python、TOML 和命令行代码块用于使用说明，不由文档检查器自动执行。直接执行的文档断言目前见[知识检查 CLI](knowledge-cli.md)，运行库行为由各规范关联的测试验证。

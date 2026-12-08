@@ -29,11 +29,12 @@ LOGGER = logging.getLogger(__name__)
 def agent_topic(name):
     node = NodeSpec(
         "reply", name,
-        input_adapter=lambda inputs: {"messages": [("user", inputs["text"])]},
+        input_adapter=lambda inputs: {"messages": [*inputs["history"], ("user", inputs["text"])]},
         output_adapter=lambda state: {"answer": state["messages"][-1].content},
-        input_bindings=(InputBinding("text", "text"),), output_fields=("answer",),
+        input_bindings=(InputBinding("text", "text"), InputBinding("history", "history")),
+        output_fields=("answer",),
     )
-    return WorkflowDefinition(name, {"text": str}, (node,), lambda outputs: outputs["reply"])
+    return WorkflowDefinition(name, {"text": str, "history": list}, (node,), lambda outputs: outputs["reply"])
 
 
 def application(settings_path, *, default_ui_dist=None):
@@ -103,7 +104,7 @@ def application(settings_path, *, default_ui_dist=None):
             body = await request.json()
         except (ValueError, LookupError, RecursionError):
             body = None
-        if (not isinstance(body, dict) or body.keys() - {"text", "agent", "topic"}
+        if (not isinstance(body, dict) or body.keys() - {"text", "agent", "topic", "history", "workspace"}
                 or not isinstance(body.get("text"), str) or not body["text"].strip()):
             return web.json_response({"error": "EXPECTED_TEXT"}, status=400)
         selected_snapshot = snapshot
@@ -111,11 +112,38 @@ def application(settings_path, *, default_ui_dist=None):
             route = select_route(body, selected_snapshot)
         except RouteError as error:
             return web.json_response({"error": error.code}, status=400)
-        workspace = Path(tempfile.mkdtemp(dir=workspace_dir))
+        history = body.get("history", [])
+        if (not isinstance(history, list) or any(
+            not isinstance(message, dict) or message.keys() != {"role", "content"}
+            or message.get("role") not in ("user", "assistant")
+            or not isinstance(message.get("content"), str) or not message["content"].strip()
+            for message in history
+        )):
+            return web.json_response({"error": "INVALID_HISTORY"}, status=400)
+        inputs = {"text": body["text"]}
+        definition = request.app[RUNTIME].topic_definition(route["topic"])
+        if definition.input_fields.get("history") is list:
+            inputs["history"] = history
+        elif history:
+            return web.json_response({"error": "HISTORY_UNSUPPORTED"}, status=400)
+        owned_workspace = "workspace" not in body
+        if owned_workspace:
+            workspace = Path(tempfile.mkdtemp(dir=workspace_dir))
+        else:
+            try:
+                value = body["workspace"]
+                if not isinstance(value, str) or not value.strip() or not Path(value).is_absolute():
+                    raise ValueError
+                workspace = Path(value).resolve(strict=True)
+                if not workspace.is_dir():
+                    raise ValueError
+            except (OSError, ValueError, RuntimeError):
+                return web.json_response({"error": "INVALID_WORKSPACE"}, status=400)
         try:
-            handle = await request.app[RUNTIME].submit(route["topic"], {"text": body["text"]}, workspace_root=workspace)
+            handle = await request.app[RUNTIME].submit(route["topic"], inputs, workspace_root=workspace)
         except WorkflowError:
-            workspace.rmdir()  # Failed admission has not launched any tools.
+            if owned_workspace:
+                workspace.rmdir()  # Never remove a caller-owned workspace on failed admission.
             raise
         # Log identifiers only; never input text, matcher contents or credentials.
         def safe(value):
@@ -126,7 +154,7 @@ def application(settings_path, *, default_ui_dist=None):
         LOGGER.info("Task routed task_id=%s mode=%s rule_id=%s target=%s revision=%d",
                     safe(handle.task_id), route["mode"], safe(route.get("rule_id", "-")),
                     safe(route["topic"]), selected_snapshot.revision)
-        return web.json_response({**asdict(handle), "workspace": workspace.name, "route": route}, status=202,
+        return web.json_response({**asdict(handle), "workspace": safe(workspace.name), "route": route}, status=202,
                                  headers={"Location": f"/tasks/{handle.task_id}"})
 
     async def get_task(request):

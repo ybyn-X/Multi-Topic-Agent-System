@@ -13,7 +13,7 @@ Spec 规定调用者可以依赖的行为，是实现、测试与兼容性判断
 | [资源限制](resource-limits.md) | I/O 与 CPU 容量、排队、拒绝、执行计时及进程失联 |
 | [事件查询](event-query.md) | 分页、关联字段、程序与模型视图、投递证据和脱敏 |
 | [知识检查 CLI](knowledge-cli.md) | 参数、退出码与直接执行的文档示例 |
-| [使用指南](agent-workflow-usage.md) | 从配置到运行示例的操作路径，引用上述规范 |
+| [使用指南](agent-workflow-usage.md) | 从配置到运行示例，以及 pi 扩展的 Topic 选择、多轮会话、工作区绑定与取消 |
 
 ## 编写规则
 

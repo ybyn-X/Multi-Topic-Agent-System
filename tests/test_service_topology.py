@@ -133,13 +133,16 @@ def test_http_topic_graph_auth_errors_reload_and_multi_node(tmp_path, monkeypatc
             assert body['topic'] == 'shipping'
             assert body['revision'] == 1
             assert body['requires_workspace'] is False
-            assert body['input_fields'] == {'text': 'str'}
+            assert body['input_fields'] == {'text': 'str', 'history': 'list'}
             assert body['edges'] == []
             assert len(body['nodes']) == 1
             node = body['nodes'][0]
             assert node['node_key'] == 'reply'
             assert node['agent_name'] == 'shipping'
-            assert node['input_bindings'] == [{'name': 'text', 'field': 'text', 'source_node': None}]
+            assert node['input_bindings'] == [
+                {'name': 'text', 'field': 'text', 'source_node': None},
+                {'name': 'history', 'field': 'history', 'source_node': None},
+            ]
             assert node['output_fields'] == ['answer']
             assert set(node['agent_summary'].keys()) == {
                 'model_ref', 'tools', 'deferred_tools', 'middleware', 'skills',
