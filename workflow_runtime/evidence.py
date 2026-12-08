@@ -162,6 +162,7 @@ class NodeEvidence:
         self._contexts = {}
         self._completed = set()
         self._delivered = {}
+        self._tool_events = set()
         self._failures = {}
         self._resources = {}
         self._work = {}
@@ -248,6 +249,16 @@ class NodeEvidence:
                                              round_id=step, call_ref=ref))
             if entries:
                 await self.journal.emit(self.context, *entries)
+        if spec['kind'] == 'tool':
+            content = getattr(result, 'content', None)
+            payload = {'step_index': spec['step_index'], 'work_id': work_id,
+                       'call_ref': spec['request'].get('call_id'), 'tool_name': spec['request']['name']}
+            if isinstance(content, str):
+                payload.update(result_type='text', line_count=len(content.splitlines()))
+            else:
+                payload['result_type'] = 'command' if hasattr(result, 'update') else 'blocks'
+            kind = 'tool.error' if getattr(result, 'status', None) == 'error' else 'tool.result'
+            await self.emit(kind, payload)
         if self.guard is not None:
             self.guard.check()
 
@@ -255,6 +266,8 @@ class NodeEvidence:
         if isinstance(error, StoreUnavailable):
             return
         unit = 'model' if spec['kind'] == 'model' else 'tools'
+        if getattr(error, 'code', None) in ('TOKEN_BUDGET_EXCEEDED', 'TASK_CANCELLED', 'NODE_TIMEOUT', 'TASK_TIMEOUT'):
+            unit = 'middleware'
         self._units[unit] = 'failed'
         self._failures[id(error)] = failure_locator(
             error, unit=unit, resource=self._resources.get(spec['work_id'], 'io'), redactor=self.redactor)
@@ -279,6 +292,9 @@ class NodeEvidence:
             return
         step = payload.get('step_index')
         work_id = payload.get('work_id')
+        key = (kind, work_id)
+        if work_id is not None and kind in ('tool.result', 'tool.error') and key in self._tool_events:
+            return
         call_ref = self.redactor.call_ref(payload.get('call_ref'))
         layer = 'tool' if kind.startswith('tool.') else 'model'
         data = self.redactor.value(payload)
@@ -290,6 +306,8 @@ class NodeEvidence:
             self._units['tools'] = 'healthy'
         await self.journal.emit(self.context, Event(kind, data, source='step_engine', layer=layer,
                                                   round_id=step, work_id=work_id, call_ref=call_ref))
+        if work_id is not None and kind in ('tool.result', 'tool.error'):
+            self._tool_events.add(key)
 
     def measured(self, spec, values, resource):
         self._resources[spec['work_id']] = resource
@@ -298,14 +316,17 @@ class NodeEvidence:
     async def finish(self, error=None, *, unit=None):
         locator = None
         if error is not None:
-            locator = self.failure_details(error)
-            if locator is None or not all(k in locator for k in ('unit', 'arch_layer', 'code_location', 'human_reason')):
-                locator = failure_locator(error, unit=unit or (locator or {}).get('unit', 'middleware'), redactor=self.redactor)
+            observed = self.failure_details(error) or {}
+            locator = failure_locator(error, unit=unit or observed.get('unit', 'middleware'), redactor=self.redactor)
+            locator.update({key: observed[key] for key in ('unit', 'arch_layer', 'code_location', 'human_reason',
+                                                          'error_type', 'upstream_status') if key in observed})
             self._units[locator['unit']] = 'failed'
         queue_ns = sum(item.get('queue_ns') or 0 for item in self._work.values())
-        execution_ns = sum(item.get('execution_ns') or 0 for item in self._work.values())
+        complete = all(item.get('execution_ns') is not None for item in self._work.values())
+        known_execution_ns = sum(item.get('execution_ns') or 0 for item in self._work.values())
         payload = {'units': {key: {'status': value} for key, value in self._units.items()},
-                   'queue_ns': queue_ns, 'execution_ns': execution_ns, 'failure_locator': locator}
+                   'queue_ns': queue_ns, 'execution_ns': known_execution_ns if complete else None,
+                   'timing_complete': complete, 'failure_locator': locator}
         if locator is not None:
             payload.update(locator)
         await self.journal.emit(self.context, Event('node.diagnostic', payload, source='step_engine', layer='agent'))

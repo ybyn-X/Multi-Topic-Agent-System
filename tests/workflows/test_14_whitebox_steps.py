@@ -55,12 +55,12 @@ def test_work_spec_is_direct_json_and_has_no_executable_payload():
         make_work('tool', {'operation': lambda: None}, 1, {})
 
 
-@pytest.mark.parametrize(('request', 'human_reason'), [('quota', '模型额度耗尽'), ('timeout', '模型响应超时')])
-def test_failed_model_has_durable_coordinates_and_does_not_block_peer(tmp_path, request, human_reason):
+@pytest.mark.parametrize(('failure_request', 'human_reason'), [('quota', '模型额度耗尽'), ('timeout', '模型响应超时')])
+def test_failed_model_has_durable_coordinates_and_does_not_block_peer(tmp_path, failure_request, human_reason):
     async def scenario():
         policies = RuntimePolicies(model_factory=lambda _: WhiteboxModel(), sensitive_values=(SECRET,))
         async with open_runtime([echo_definition()], tmp_path, RuntimeLimits(2, 2), policies) as runtime:
-            failed, peer = await asyncio.gather(runtime.submit('echo', {'text': request + ' ' + SECRET}),
+            failed, peer = await asyncio.gather(runtime.submit('echo', {'text': failure_request + ' ' + SECRET}),
                                                runtime.submit('echo', {'text': 'healthy peer'}))
             bad, good = await asyncio.gather(runtime.wait(failed.task_id), runtime.wait(peer.task_id))
             assert bad.status == 'failed' and good.status == 'succeeded'
@@ -97,7 +97,7 @@ def test_tool_validation_feedback_is_visible_in_next_whitebox_step(tmp_path):
             error, = [event for event in events if event.kind == 'tool.error']
             assert error.call_ref == 'invalid' and error.round_id == 1
             second = json.dumps(contexts[1].payload, ensure_ascii=False)
-            assert 'invalid' in second and ('ValidationError' in second or 'int_parsing' in second)
+            assert 'invalid' in second and 'subtotal_yuan' in second and 'valid integer' in second
             assert SECRET not in json.dumps([event.payload for event in events])
             calls = {event.work_id for event in events if event.kind == 'work.admitted'}
             assert len(calls) == 5  # Three models plus the rejected and corrected tool call.

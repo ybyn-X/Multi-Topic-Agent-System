@@ -27,6 +27,7 @@ class WorkScheduler:
         encode_json(spec)
         if spec['task_id'] != self.context.task_id or spec['node_run_id'] != self.context.node_run_id:
             raise ValueError('work descriptor belongs to a different node')
+        executor.before_generate = self.guard.check if self.guard is not None else None
         measurement = {'queue_ns': 0, 'execution_ns': None}
         tool = executor.get_tool(spec['request']['name']) if spec['kind'] == 'tool' else None
         resource = 'cpu' if isinstance(tool, CPUKernelTool) else 'io'
