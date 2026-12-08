@@ -1,9 +1,9 @@
 {
   "schema_version": 1,
   "review": {
-    "at_utc": "2026-12-08T08:44:04+00:00",
-    "note": "V1-01 fix: harden all five timing tests in test_14_whitebox_steps.py against Windows CI slow-disk jitter",
-    "git_head_at_review": "2fabae9ffe4577afc75b00f1e10375b4550b6505"
+    "at_utc": "2026-12-08T08:55:41+00:00",
+    "note": "docs(plans): codify post-merge cleanup and downstream issue unlock rule",
+    "git_head_at_review": "a9bf702b705c5238d1d20659a62167c7082fa359"
   },
   "files": {
     ".gitattributes": "d60f352d0db1404c70afb4bb8b2ca3fd1c610572aa40720e8a0b7baa7885418c",
@@ -47,7 +47,7 @@
     "docs/architecture/adr/README.md": "0bc6cdedb2dc4434cdf66a0384e2fedca1d4dd7cb34332f364c9228509847b9d",
     "docs/architecture/adr/template.md": "51a0ec85a406386cd0bf70977492273601838adba82e98feb4469b866e056825",
     "docs/architecture/documentation-map.json": "91d39e389e1d9ec2a8788a18db2a6277cc94ef9d531e3f90c6c01d83a57629ce",
-    "docs/architecture/documentation-reviews.json": "87df882f64260e67973e1d0f9844d8af9f45ba3a85f0e8eafa9159b3030d245c",
+    "docs/architecture/documentation-reviews.json": "0603210bd7c5fc38fb772183d2d0a3ff41e11d66031dbc9e70f59b5727ea2679",
     "docs/architecture/documentation-sync.md": "8e63808706045dad1723ed8855b8aad6b09ff2b416bec998b2a798d6c59edec9",
     "docs/architecture/import-layers.toml": "fe45814bee206656565e24cafb137c33c92039b3ba61078984fedb4483b9739c",
     "docs/architecture/knowledge-lifecycle.md": "77c4393fecdc0d8679f4d2d15a824cf8c55e5f0f6ab310e6c5fa6e9c37f08537",
@@ -56,7 +56,7 @@
     "docs/domains/README.md": "f170cd0cf0c8667d5b0d96cc7343b5e0458577e1f5b784bb212b089a687e2768",
     "docs/domains/product-scenarios.md": "e164f78e0eae81822a1189b3d57e5430fc0c6854930f31e7f7cf81af97a9641e",
     "docs/domains/workflow.md": "1eaa2de325e50022101248ac5f7af4d3d8a656e652bbbe68748c8bbbd58ee4ae",
-    "docs/plans/README.md": "57c6b0efbc732be1cb98cc364984fa2fe69368a6be88204a083b9c7cfb345b33",
+    "docs/plans/README.md": "a09219329194f4283811475cdfc3777d49136cf6e5a551ae819885ab5d6f5fba",
     "docs/plans/archive/README.md": "0b587b82da9088c22c568a9f6bfcf77854d587493b4cdebcd0416b32e98d6a5f",
     "docs/plans/archive/architecture-boundaries-v1.md": "df67ae110f840c7cb85b67402abc2f482a38548291180137d633e467648b3084",
     "docs/plans/archive/completed-2026-12.md": "f80adb715d111c0f4ad8517cf111372b37085b2302eca56cb82aa8bfe1d11d94",
@@ -77,7 +77,7 @@
     "docs/plans/archive/stage1-service-upgrade.md": "e8384f06af7acb4d48db4a7896fcd59ce268d67de4d470bef5bfbb09ad57e1bd",
     "docs/plans/archive/stage2-flow-observability.md": "57dbbdbc861addb74b2b75d8f134bd42a90a6efb3836036d65f0eec31e50a261",
     "docs/plans/archive/stage3-performance-resilience.md": "4b200cac3f704f48040dc050031a9c7e94dc95cdcb477965c45afc6d6f572e09",
-    "docs/plans/current.md": "b40c7b87ce6f843ecd95e0a54b72948e5eb1b002f3f0461ce0cdcce3932a15ad",
+    "docs/plans/current.md": "6054a4b9090f3ea91401d852f6c39216d371b5cf25829fbb3d74cbd271eb8146",
     "docs/plans/proposals/TEMPLATE.md": "26a01cca3ebf87342fc4599d94ed791b2a03f23c63d3aa2626ab92020b2da635",
     "docs/plans/proposals/stage4-whitebox-panoramic-v1.md": "97ea3f08b8ee4892093a48ee37e71cfa116ce353858776a0baeb4251ccf2333a",
     "docs/specs/README.md": "4bce5aa35cee9758ea5301170a0ca79d1f7901756361645f5598b59f53df14b8",
