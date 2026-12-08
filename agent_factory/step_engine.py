@@ -254,51 +254,79 @@ class StepEngine:
             if not calls:
                 return
 
-            for original_call in calls:
-                call = dict(original_call)
-                call["id"] = str(call.get("id") or f"step-{step_index}-tool-{len(state['messages'])}")
-                tool = next((item for item in self.tools if isinstance(item, BaseTool) and item.name == call["name"]), None)
-                tool_runtime = ToolRuntime(self.tools, state, config, call["id"])
-                tool_request = ToolCallRequest(tool_call=call, tool=tool, state=state, runtime=tool_runtime)
+            tasks = []
+            try:
+                async with asyncio.TaskGroup() as batch:
+                    for call_index, call in enumerate(calls):
+                        tasks.append(batch.create_task(
+                            self._tool_step(call, call_index, state, config, step_index)))
+            except BaseExceptionGroup as errors:
+                # Each failed atomic work has already recorded its evidence. Preserve
+                # its concrete control/error type at the public node boundary.
+                first = errors
+                while isinstance(first, BaseExceptionGroup):
+                    first = first.exceptions[0]
+                raise first from errors
 
-                async def tool_call(current):
-                    spec = make_work("tool", {
-                        "name": current.tool_call["name"], "arguments": current.tool_call["args"],
-                        "call_id": current.tool_call["id"],
-                    }, step_index, config)
-                    tools = [item for item in self.tools if item is not tool]
-                    if current.tool is not None:
-                        tools.append(current.tool)
-                    executor = WorkExecutor(tools=tools, config=config, state=state)
-                    try:
-                        return await self._run_work(spec, executor)
-                    except ExecutionControlError:
-                        raise
-                    except Exception as exc:
-                        feedback = self._feedback(current, exc)
-                        if feedback is not None:
-                            return feedback
-                        raise
-
-                result = await self._wrapped("tool", tool_request, tool_call, step_index)
+            output = []
+            for task in tasks:
+                call, result = task.result()
                 if isinstance(result, ToolUpdate):
                     prior = len(state["messages"])
                     self._merge(state, result.update)
-                    output = state["messages"][prior:]
-                    if not output:
-                        output = [ToolMessage(content="State updated", name=call["name"], tool_call_id=call["id"])]
-                        state["messages"].extend(output)
+                    messages = state["messages"][prior:]
+                    if not messages:
+                        messages = [ToolMessage(content="State updated", name=call["name"],
+                                                tool_call_id=call["id"])]
+                        state["messages"].extend(messages)
                 else:
-                    output = [WorkExecutor().format_tool_result(
+                    messages = [WorkExecutor().format_tool_result(
                         {"request": {"name": call["name"], "call_id": call["id"]}}, result)]
-                    state["messages"].extend(output)
-                for message in output:
+                    state["messages"].extend(messages)
+                output.extend(messages)
+                for message in messages:
                     await self._emit("tool.feedback", {
                         "step_index": step_index, "call_ref": call["id"], "tool_name": call["name"],
                         "status": getattr(message, "status", "success"), "content": message.content,
                     })
-                yield {"tools": {"messages": output}}, state
+            yield {"tools": {"messages": output}}, state
         raise StepLimitError(f"Agent exceeded {limit} model steps")
+
+    async def _tool_step(self, original_call, call_index, state, config, step_index):
+        call = dict(original_call)
+        call["id"] = str(call.get("id") or f"step-{step_index}-tool-{call_index}")
+        tool = next((item for item in self.tools if isinstance(item, BaseTool) and item.name == call["name"]), None)
+        # Parallel tools see one immutable-in-practice snapshot. Only explicit
+        # ToolUpdate results are merged, in the model's declared call order.
+        local_state = deepcopy(state)
+        runtime = ToolRuntime(self.tools, local_state, config, call["id"])
+        request = ToolCallRequest(tool_call=call, tool=tool, state=local_state, runtime=runtime)
+
+        async def tool_call(current):
+            try:
+                spec = make_work("tool", {
+                    "name": current.tool_call["name"], "arguments": current.tool_call["args"],
+                    "call_id": current.tool_call["id"],
+                }, step_index, config)
+            except Exception as exc:
+                await self._component_failure("tools", "agent_factory.work:make_work", exc, step_index)
+                raise
+            tools = [item for item in self.tools if item is not tool]
+            if current.tool is not None:
+                tools.append(current.tool)
+            executor = WorkExecutor(tools=tools, config=config, state=local_state)
+            try:
+                return await self._run_work(spec, executor)
+            except ExecutionControlError:
+                raise
+            except Exception as exc:
+                feedback = self._feedback(current, exc)
+                if feedback is not None:
+                    return feedback
+                raise
+
+        result = await self._wrapped("tool", request, tool_call, step_index)
+        return call, result
 
     async def ainvoke(self, input: dict[str, Any], config=None):
         final = None

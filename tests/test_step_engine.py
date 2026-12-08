@@ -211,3 +211,52 @@ def test_step_limit_stops_before_the_next_model_request():
     with pytest.raises(StepLimitError):
         engine.invoke({"messages": [("user", "hello")]}, {"recursion_limit": 1})
     assert len(model.calls) == 1
+
+def test_tools_run_concurrently_but_merge_updates_in_declared_order():
+    from typing import Annotated
+    from langchain_core.tools import InjectedToolArg
+    from tools import ToolRuntime, ToolUpdate
+
+    async def scenario():
+        entered = set()
+        together = asyncio.Event()
+        snapshots = {}
+
+        async def rendezvous(name, runtime):
+            entered.add(name)
+            if len(entered) == 2:
+                together.set()
+            await asyncio.wait_for(together.wait(), 1)
+            runtime.state["marker"].append(name)
+            snapshots[name] = list(runtime.state["marker"])
+
+        @tool
+        async def first(runtime: Annotated[ToolRuntime, InjectedToolArg]) -> ToolUpdate:
+            """First concurrent state update."""
+            await rendezvous("first", runtime)
+            await asyncio.sleep(0.01)
+            return ToolUpdate({"promoted_tools": ["first"], "winner": "first", "messages": [
+                ToolMessage(content="one", name="first", tool_call_id=runtime.tool_call_id),
+            ]})
+
+        @tool
+        async def second(runtime: Annotated[ToolRuntime, InjectedToolArg]) -> ToolUpdate:
+            """Second concurrent state update."""
+            await rendezvous("second", runtime)
+            return ToolUpdate({"promoted_tools": ["second"], "winner": "second", "messages": [
+                ToolMessage(content="two", name="second", tool_call_id=runtime.tool_call_id),
+            ]})
+
+        model = EchoModel(answers=[AIMessage(content="", tool_calls=[
+            {"name": "first", "args": {}, "id": "first"},
+            {"name": "second", "args": {}, "id": "second"},
+        ])])
+        engine = StepEngine(name="parallel", model=model, prompt="system", tools=[first, second])
+        state = await engine.ainvoke({"messages": [("user", "hello")], "marker": ["base"]})
+        assert state["winner"] == "second"
+        assert state["promoted_tools"] == ["first", "second"]
+        assert state["marker"] == ["base"]
+        assert snapshots == {"first": ["base", "first"], "second": ["base", "second"]}
+        assert [message.content for message in state["messages"] if isinstance(message, ToolMessage)] == ["one", "two"]
+
+    asyncio.run(scenario())
