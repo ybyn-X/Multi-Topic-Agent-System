@@ -76,6 +76,7 @@ Set-Location $instance
 | task_timeout_seconds、node_timeout_seconds、recursion_limit、max_tokens | 可选，仅启动时生效。两项超时填写有限正秒数，步数和 Token 上限填写正整数。省略时使用框架默认步数，关闭自定义时限和预算。成功重载会在 restart_required 中列出发生变化的字段 |
 | 写宿主锁与 SQLite 路径 | 由启动时的 state_dir 派生，不在重载中迁移或重开 |
 | config_dir/routes.toml 或 service.toml 的 routes_file 指定文件 | 成功重载后切换规则；routes_file 本身可热重载，省略时仍使用启动 config_dir 下的 routes.toml |
+| service.toml 的 workflow_modules | 可选受信模块数组（`["pkg.module:export_name", ...]`），导出 `WorkflowDefinition` 或返回 `WorkflowDefinition`（及其可迭代对象）的无参工厂；支持热重载，主题冲突、模块缺失、节点引用未知 Agent 或图编译失败时拒绝启动或重载并保留旧快照 |
 
 边界登记位于 [reload_boundary.py](../../task_service/reload_boundary.py)，测试要求每个服务设置字段都有归属。接口不会修改 service.toml。出现 startup-only 字段变更时，重启服务才会应用这些值；非法值仍会使整次重载失败。
 
@@ -90,6 +91,8 @@ Invoke-RestMethod "$base/topics" -Headers $headers
 ```
 
 `POST /tasks` 支持下文的显式与规则路由。Python 宿主可通过 `runtime.submit(topic, ...)` 提交任意已注册主题。[部署回归测试](../../tests/test_deployment.py)覆盖发现、新增和移除 Agent、在途版本隔离、坏配置保留旧版本、启动字段提示及错误响应不泄露配置内容。
+
+多节点工作流可通过 `service.toml` 的 `workflow_modules`（受信 Python 模块声明）注册；成功注册的多节点主题自动纳入 `GET /topics`、`GET /status`、`POST /tasks`（显式与规则路由）与 `GET /topics/{topic}/graph`，严禁客户端请求传入模块路径。[多节点工作流注册回归测试](../../tests/test_service_workflows.py)覆盖模块配置校验、多节点条件分支执行、热重载与启动冲突/异常隔离。
 
 ## DEPLOY-003 提交、查询和重启验收
 

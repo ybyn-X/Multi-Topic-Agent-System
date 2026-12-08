@@ -1,4 +1,16 @@
 {
   "schema_version": 1,
-  "reviews": []
+  "reviews": [
+    {
+      "rule": "frontend-observatory",
+      "base": "905e06f8a12c196c711ce6f7fff6e4255d94cdb3",
+      "sources": {
+        "task_service/observability.py": "cfd052990cb1d4ead131f6d9709b495ee1f02ed9cbfddb7039203ae8df89a20b"
+      },
+      "documents": {
+        "docs/specs/observatory-ui.md": "d67c944a260efa848aad1c92a8e02c2eb347335168b88e77a5f9f821744cfd8e"
+      },
+      "reason": "OBS-03 updated task_service/observability.py build_status to iterate current_snapshot.topics instead of current_snapshot.names so multi-node workflow topics appear in topics_summary; observatory-ui.md HTTP/SSE contracts and UI behavior are unchanged."
+    }
+  ]
 }

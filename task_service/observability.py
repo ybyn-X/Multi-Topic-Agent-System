@@ -71,7 +71,7 @@ def install_observability(app, runtime_key, status_details, snapshot_provider):
         active_tasks = sum(bucket['accepted'] + bucket['running'] for bucket in counts.values())
         current_snapshot = snapshot_provider()
         topics_summary = {}
-        for topic in sorted(set(current_snapshot.names) | set(counts)):
+        for topic in sorted(set(getattr(current_snapshot, "topics", current_snapshot.names)) | set(counts)):
             bucket = counts.get(topic)
             topics_summary[topic] = (
                 dict(bucket) if bucket is not None
