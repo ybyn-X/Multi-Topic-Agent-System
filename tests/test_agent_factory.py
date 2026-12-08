@@ -33,7 +33,8 @@ def test_create_assembles_and_invoke_runs_model_tool_model(build_agent):
     assert model.bound_tools == [["shipping_fee"], ["shipping_fee"]]
 def test_create_accepts_direct_static_prompt_and_no_tools(build_agent):
     """验证没有工具时仍可用静态提示词运行 Agent。"""
-    model = ScriptedModel(); agent = build_agent(model, "直接给答复")
+    from tests.test_general_agent import GeneralModel
+    model = GeneralModel(); agent = build_agent(model, "直接给答复")
     assert agent.invoke({"messages": [("user", "你好")]})["messages"][-1].type == "ai"
 def test_unknown_tool_is_rejected_during_create(build_agent):
     """验证未知工具名称在组装阶段报告配置错误。"""

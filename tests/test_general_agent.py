@@ -1,4 +1,4 @@
-"""Exercise registered components through the actual LangChain graph."""
+"""Exercise registered components through the actual white-box step engine."""
 
 import asyncio
 from types import SimpleNamespace
@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import pytest
 from langchain_core.messages import AIMessage, ToolMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
-from langgraph.errors import GraphInterrupt
+from agent_factory import ExecutionControlError
 from pydantic import Field
 
 from agent_factory import AgentFactory
@@ -99,7 +99,7 @@ def test_unknown_agent_and_unknown_tool_fail(build_agent):
 def test_error_middleware_preserves_interrupts_and_programming_errors():
     middleware = ToolErrorMiddleware()
     request = SimpleNamespace(tool_call={"name": "read_file", "id": "1"})
-    for error in [GraphInterrupt(), RuntimeError("bug")]:
+    for error in [ExecutionControlError(), RuntimeError("bug")]:
         def handler(_):
             raise error
         with pytest.raises(type(error)):

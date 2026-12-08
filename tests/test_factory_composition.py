@@ -1,9 +1,8 @@
-"""Exercise public configuration and builder extension points."""
+"""Exercise public configuration and explicit invocation state."""
 
 import pytest
-from langgraph.checkpoint.memory import InMemorySaver
 
-from agent_factory import AgentConfigurationError, AgentFactory, LangChainBuilder
+from agent_factory import AgentConfigurationError, AgentFactory, StepEngine
 from tests.test_general_agent import GeneralModel
 
 
@@ -12,14 +11,14 @@ LOG = 'middleware.model_logging:ModelLoggingMiddleware'
 ERRORS = 'middleware.tool_errors:ToolErrorMiddleware'
 
 
-def configured(tmp_path, extra='', defaults=None, builder=None):
+def configured(tmp_path, extra='', defaults=None):
     directory = tmp_path / 'agents' / 'example'
     directory.mkdir(parents=True)
     (directory / 'SOUL.md').write_text('prompt', encoding='utf-8')
     (directory / 'config.toml').write_text(MODEL + extra, encoding='utf-8')
     if defaults is not None:
         (tmp_path / 'defaults.toml').write_text(defaults, encoding='utf-8')
-    return AgentFactory(config_dir=tmp_path, builder=builder)
+    return AgentFactory(config_dir=tmp_path)
 
 
 def make_tool():
@@ -96,8 +95,8 @@ def test_metadata_and_session_isolation(tmp_path):
     agent = configured(
         tmp_path, '\n[metadata]\nowner = "checkout"\n',
         '[metadata]\nenvironment = "test"\nowner = "platform"\n',
-        LangChainBuilder(checkpointer=InMemorySaver()),
     ).create('example')
+    assert isinstance(agent, StepEngine)
     config = {'metadata': {'owner': 'caller'}, 'configurable': {'thread_id': 'one'}}
     prepared = agent._prepare_config(config)
     assert prepared['metadata'] == {'owner': 'caller', 'environment': 'test', 'agent_name': 'example'}
@@ -110,4 +109,8 @@ def test_metadata_and_session_isolation(tmp_path):
 
     assert messages('first', config) == ['first']
     assert messages('other', {'configurable': {'thread_id': 'two'}}) == ['other']
-    assert messages('second', config) == ['first', 'second']
+    assert messages('second', config) == ['second']
+    history = [('user', 'first'), ('assistant', 'answer'), ('user', 'second')]
+    result = agent.invoke({'messages': history}, config=config)
+    assert [m.content for m in result['messages'] if m.type == 'human'] == ['first', 'second']
+    assert history == [('user', 'first'), ('assistant', 'answer'), ('user', 'second')]

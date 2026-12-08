@@ -2,7 +2,7 @@
 
 from types import SimpleNamespace
 
-from langchain.agents.middleware.types import ModelRequest
+from agent_factory.middleware import ModelRequest
 from langchain_core.messages import SystemMessage
 
 from agent_factory import AgentFactory
@@ -57,7 +57,7 @@ def test_explicit_discovery_only_sees_selected_tools(build_agent):
         tools={"tool_research": "tools.tool_research:tool_research", "read_file": "tools.filesystem:read_file"},
         middleware=[
             {"ref": "middleware.deferred_middleware:DeferredMiddleware", "deferred_names": ["read_file"]},
-            {"ref": "langchain.agents.middleware:TodoListMiddleware"},
+            {"ref": "middleware.todo:TodoListMiddleware"},
         ],
     )
     result = agent.invoke({"messages": [("user", "discover")]})

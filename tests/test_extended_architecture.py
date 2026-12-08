@@ -1,6 +1,6 @@
 """验证延迟工具、统一 Agent 配置和中间件注册链。"""
 
-from langchain.agents.middleware import AgentMiddleware
+from agent_factory.middleware import AgentMiddleware
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, ToolMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
