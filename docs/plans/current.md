@@ -21,7 +21,7 @@
 
 1. 认领 `status:ready` 的 Issue，从 `main` 切出 `task/<任务编号>`（并行任务使用独立 `git worktree`）。
 2. 按对应方案文档中的外部契约与门禁实施，跑通测试、文档同步检查与知识快照记录。
-3. 提交、推送并创建 PR，**PR 正文写明 `Closes #<Issue号>` 及完整执行回执**；合并 PR 后由 GitHub 自动关闭 Issue。
+3. 提交、推送并创建 PR，**PR 正文写明 `Closes #<Issue号>` 及完整执行回执**；合并 PR 后由 GitHub 自动关闭 Issue，随即同步本地 `main`、将前置依赖已合入 `main` 的下游 Issue 从 `status:blocked` 解锁为 `status:ready`，并清理已合并任务的旧 `git worktree` 与本地分支。
 
 ## 方案与历史归档
 
