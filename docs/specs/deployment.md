@@ -165,6 +165,7 @@ regex = '订单[0-9]+'
 | `GET /tasks` | 可选 status、topic、limit（默认 50，1..200）、cursor。返回 `{tasks: [...], next_cursor: string或null}`。摘要字段、倒序、筛选和游标约束见[任务列表](task-execution.md#任务列表) |
 | `GET /tasks/{id}/events` | 可选 view（默认 program，可选 model）、after_seq（默认 0）、limit（默认 100，1..500）。直接返回读取器的 `{events: [...], next_after_seq: 整数}`，不改变事件内容及序号；[事件分页约束](event-query.md#event-001-查询与分页) |
 | `GET /tasks/{id}/stream` | 接受与 events 相同的查询参数，以 `text/event-stream` 推送下表事件。未传 after_seq 时可用 Last-Event-ID 请求头恢复；显式 after_seq 优先 |
+| `GET /tasks/{id}/nodes/{node_run_id}/diagnostics` | 无查询参数。返回该任务中一次节点运行的脱敏诊断，结构见下文。任务不存在返回 404 `TASK_NOT_FOUND`，节点运行号不属于该任务返回 404 `NODE_NOT_FOUND` |
 | `GET /topics/{topic}/graph` | 无查询参数。未知主题返回 404 `UNKNOWN_TOPIC`；非法或多余查询参数返回 400 `INVALID_PAGE`。返回静态拓扑与节点身份摘要 `{topic, revision, requires_workspace, input_fields, nodes, edges}`，含义见下文 |
 | `GET /stream` | 无查询参数，Bearer 鉴权，以 `text/event-stream` 推送服务级全局任务摘要与概览变化（见下文）；不推送完整事件正文、输入文本、提示词或大体积产物 |
 | `GET /status` | 无查询参数。返回 active_tasks、agent_count、topic_count、revision、reload_at、last_reload、io_limits、resources、topics_summary，含义见下文 |
@@ -183,11 +184,17 @@ SSE 使用 UTF-8，每帧以空行分隔，JSON 位于单行 `data:`。它是已
 | 全局 SSE event | data 与含义 |
 | --- | --- |
 | `snapshot` | `{tasks: [...], status: {...}}`；连接建立后立即发送当前活跃任务（`accepted`/`running`）摘要数组与 `GET /status` 概览 |
-| `task_update` | `{task_id, topic, status, active_node_keys, failure_code, failure_category, updated_at}`；任务状态、活跃节点集合或终态发生变化时按增量推送，`failure_category` 遵循[5 层故障归因分类](task-execution.md#5-层故障归因分类) |
+| `task_update` | 任务或节点状态变化时推送一条完整任务摘要，字段与 `snapshot.tasks[]` 相同。以 `task_id` 替换旧摘要，按 `topic` 分组展示各条并发链路 |
 | `status_update` | 与 `GET /status` 同结构的概览对象；当活跃任务数、重载版本或概览字段变化时按增量推送 |
 | `error` | `{error: 安全错误码}`；已发送响应头后存储读取失败以此结束 |
 
 `GET /tasks/{id}`、`POST /tasks/{id}/cancel` 与任务 SSE 中的 `TaskRecord` 同样向后兼容包含 `failure_category` 字段。
+
+全景任务摘要保留 `task_id`、`topic`、`status`、`active_node_keys`、`failure_code`、`failure_category` 和 `updated_at`，并提供下列信息。
+
+- `nodes[]` 按节点开始顺序列出实际启动的节点，每项含 `node_key`、`node_run_id`、`status`、`started_at`、`ended_at`。尚未执行的条件分支不计入进度。已中断任务中遗留的 running 节点随任务显示终态。
+- 失败节点另带 `failure`，其中 `unit` 指向故障组装单元，缺少该证据时为 null。`human_reason` 只给出固定类别摘要，例如「模型额度耗尽」。`impact=task` 表示故障限于该任务，`workflow` 表示观察到宿主或编排异常。其他任务的进度由它们各自的摘要给出。
+- `workflow_healthy` 表示这条链路是否未观察到宿主、编排或节点输入输出适配故障。单个模型报 429 时该值为 true，链路仍可有失败节点。该字段不代替服务存活探针。
 
 服务每 0.25 秒检查新状态和事件，空闲 15 秒发送 `: heartbeat` 注释保活。客户端断开会结束该连接的轮询；服务关闭会取消所有活动流（含单任务流与全局摘要流），包括等慢客户端写出的请求，无悬挂协程泄漏。每个流直接读取持久事件或轻量任务活动快照，没有另建事件缓存或常驻订阅任务。单任务流客户端重连须保留任务、视图和最后收到的 workflow id；终态连接可以直接恢复读到 terminal。执行终态之后的可选评估不属于本流等待范围；服务当前注册的单节点主题未配置评估器。
 
@@ -200,6 +207,19 @@ SSE 使用 UTF-8，每帧以空行分隔，JSON 位于单行 `data:`。它是已
 [观测回归测试](../../tests/test_service_observability.py)验证 HTTP 与读取器结果一致、鉴权及参数错误、实时 I/O 水位与分 Topic 统计、两视图增量与断点恢复、四终态跨页排空、全局摘要流多主题实时推送与脱敏、心跳断连、存储失败及关闭时的清理；[拓扑回归测试](../../tests/test_service_topology.py)验证静态拓扑序列化、多节点 DAG 与条件边、热重载同步、404/400 及敏感字段脱敏。
 
 [组合验收](../../tests/test_service_integration.py)覆盖受理期间移除路由目标并重载：旧任务的路由回执、状态与完整 SSE 事件保持一致，新提交使用新规则；重载失败后服务概览和旧规则继续可用。
+
+### 单节点白盒诊断
+
+`GET /tasks/{id}/nodes/{node_run_id}/diagnostics` 供持有本机 Bearer 令牌的观测者按需读取。响应含任务号、Topic、节点身份与起止时间、状态和 `workflow_healthy`，还包括下列证据。
+
+| 字段 | 如何使用 |
+| --- | --- |
+| `units` | `prompt`、`tools`、`middleware`、`model` 均含 `status` 与 `summary`。执行中显示已观察到的证据，尚无证据时为 `unused`。节点结束后以 `node.diagnostic` 的四单元状态为准 |
+| `failure_locator` | 有 Agent 故障证据时含 `unit`、`arch_layer`、`code_location`、`human_reason` 和已记录的安全上游字段 `error_type`、`upstream_status`。成功、尚未归因或没有 Agent 故障证据时为 null |
+| `steps[]` | 依 `step_index` 递增，每步的 `events[]` 依节点事件的 `seq` 排序，以 `work_id`、`call_ref` 关联。读 `step.context.payload` 获得完整脱敏的 `system`、`messages`、`tools`，用 `step.delivery` 核对是否实际生成。`model.output` 含模型消息与工具调用参数，`model.error`、`tool.error` 和 `tool.feedback` 保留细粒度错误与纠错反馈 |
+| `queue_ns`、`execution_ns` | 节点和每步分别报告各工作项的累计排队与执行纳秒数。并行工具的耗时各自计入，不等同于墙钟耗时。没有完整测量时返回 null，已知没有排队时可为 0 |
+
+服务在写入白盒事件时脱敏，并在诊断响应处再次应用当前 `sensitive_values`，包括服务令牌与配置的模型密钥。诊断响应发送 `Cache-Control: no-store`。提示词和业务消息仍可能涉及私密内容，请勿把诊断响应写入全景日志或浏览器持久存储。
 
 ### 可选前端静态托管
 

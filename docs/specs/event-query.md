@@ -61,7 +61,7 @@ HTTP 服务通过 `GET /tasks/{id}/events` 原样返回 EventPage，并通过 `G
 
 工具参数和文件错误在程序事件中记录细粒度原因，经中间件处理后作为下一步模型反馈；原错误记录不自动代表模型已看到反馈。白盒正文同样遵守 sensitive_values 和凭据字段脱敏规则，不记录未遮盖的密钥、Bearer Token。
 
-这些事件沿用既有鉴权单任务事件查询与流接口；`GET /stream`、`GET /status`、`GET /tasks` 和静态 Topic 图只返回轻量摘要，不夹带白盒正文。专用深度 HTTP 诊断接口与前端面板仍由 V1-02 / V1-03 交付。
+这些事件沿用既有鉴权单任务事件查询与流接口。`GET /stream`、`GET /status`、`GET /tasks` 和静态 Topic 图只返回轻量摘要，不夹带白盒正文。服务已支持按运行号读取[单节点白盒诊断](deployment.md#单节点白盒诊断)，前端下钻面板由 V1-03 接入。
 
 ## 验收依据
 

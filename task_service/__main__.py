@@ -90,7 +90,7 @@ def application(settings_path, *, default_ui_dist=None):
         try:
             return await handler(request)
         except WorkflowError as error:
-            status = 400 if error.code == "INVALID_PAGE" else 404 if error.code == "TASK_NOT_FOUND" else 503
+            status = {"INVALID_PAGE": 400, "TASK_NOT_FOUND": 404, "NODE_NOT_FOUND": 404}.get(error.code, 503)
             return web.json_response({"error": error.code}, status=status)
 
     async def health(request):

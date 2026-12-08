@@ -461,7 +461,10 @@ def test_global_stream_snapshot_multi_topic_updates_and_no_payload_leak(service,
         async def controlled_generate(self, messages, **kwargs):
             text = messages[-1].content
             if 'fail-now' in text:
-                raise RuntimeError(secret_error)
+                class QuotaError(RuntimeError):
+                    status_code = 429
+
+                raise QuotaError('insufficient_quota ' + secret_error)
             if 'hold-cancel' in text:
                 entered_cancel.set()
                 await release_cancel.wait()
@@ -497,7 +500,16 @@ def test_global_stream_snapshot_multi_topic_updates_and_no_payload_leak(service,
 
                 await asyncio.wait_for(entered_ok.wait(), 5)
                 await asyncio.wait_for(entered_cancel.wait(), 5)
-                await runtime.wait(fail_id)
+                failed_node, = (await runtime.wait(fail_id)).nodes
+                active_stream = await client.get('/stream', headers=AUTH)
+                try:
+                    current = await frame(active_stream)
+                    active = next(t for t in current['data']['tasks'] if t['task_id'] == ok_id)
+                    assert active['workflow_healthy'] and active['nodes'][0]['status'] == 'running'
+                    assert active['nodes'][0]['node_key'] == 'reply'
+                    assert secret_input not in json.dumps(current)
+                finally:
+                    active_stream.close()
                 await client.post(f'/tasks/{can_id}/cancel', headers=AUTH)
                 release_ok.set()
                 await runtime.wait(ok_id)
@@ -508,7 +520,7 @@ def test_global_stream_snapshot_multi_topic_updates_and_no_payload_leak(service,
                 assert (await client.post('/admin/reload', headers=AUTH)).status == 200
 
                 expected_keys = {'task_id', 'topic', 'status', 'active_node_keys',
-                                 'failure_code', 'failure_category', 'updated_at'}
+                                 'failure_code', 'failure_category', 'updated_at', 'workflow_healthy', 'nodes'}
                 seen_updates: dict[str, list[dict]] = {}
                 status_updates = []
                 heartbeat_seen = False
@@ -542,6 +554,21 @@ def test_global_stream_snapshot_multi_topic_updates_and_no_payload_leak(service,
                 assert fail_terminal['failure_code'] == 'NODE_FAILED'
                 assert fail_terminal['failure_category'] == 'agent_runtime'
                 assert fail_terminal['active_node_keys'] == []
+                node, = fail_terminal['nodes']
+                assert fail_terminal['workflow_healthy'] is True
+                assert node['node_key'] == 'reply' and node['node_run_id'] == failed_node.node_run_id
+                assert node['status'] == 'failed' and node['ended_at']
+                assert node['failure'] == {'unit': 'model', 'human_reason': '模型额度耗尽', 'impact': 'task'}
+                url = f'/tasks/{fail_id}/nodes/{failed_node.node_run_id}/diagnostics'
+                detail = await (await client.get(url, headers=AUTH)).json()
+                assert detail['workflow_healthy'] and detail['status'] == 'failed'
+                assert detail['started_at'] == node['started_at'] and detail['ended_at'] == node['ended_at']
+                assert detail['units']['model'] == {'status': 'failed', 'summary': '模型额度耗尽'}
+                locator = detail['failure_locator']
+                assert locator['upstream_status'] == 429 and locator['unit'] == 'model'
+                assert locator['arch_layer'] == ['step_engine', 'io_scheduler', 'llm_adapter']
+                assert 'controlled_generate' in locator['code_location']
+                assert detail['queue_ns'] >= 0 and detail['execution_ns'] > 0
 
                 can_terminal = [u for u in seen_updates[can_id] if u['status'] == 'cancelled'][-1]
                 assert can_terminal['topic'] == 'general'
@@ -568,6 +595,105 @@ def test_global_stream_snapshot_multi_topic_updates_and_no_payload_leak(service,
                 release_cancel.set()
                 response.close()
             await wait_stream_cleanup(app)
+    asyncio.run(scenario())
+
+
+def test_diagnostics_authorization_paging_tool_recovery_and_redaction(service, tmp_path, monkeypatch):
+    # Use the same self-correcting model as the runtime contract, through real HTTP.
+    from tests.workflows.test_14_whitebox_steps import WhiteboxModel
+    config = tmp_path / 'config' / 'agents' / 'shipping'
+    provider_key = 'synthetic-provider-key'
+    token = 'local-observe-token'
+    monkeypatch.setenv('OPENAI_API_KEY', provider_key)
+    (config / 'SOUL.md').write_text('Private system instructions ' + provider_key, encoding='utf-8')
+    (config / 'config.toml').write_text(
+        f'[model]\nref="{WhiteboxModel.__module__}:WhiteboxModel"\n'
+        '[tools]\nshipping_fee="tools.shipping:shipping_fee"\n', encoding='utf-8')
+
+    async def scenario():
+        async with service() as (app, client, _):
+            runtime = app[RUNTIME]
+            handle = await (await client.post('/tasks', headers=AUTH, json={'text': 'correct ' + token})).json()
+            task_id = handle['task_id']
+            record = await runtime.wait(task_id)
+            assert record.status == 'succeeded'
+            node, = record.nodes
+            ctx = RunContext(task_id, node.node_run_id, node.node_key)
+            # A tail beyond the reader's largest page must still be returned. Include
+            # raw credentials to exercise the read boundary as well as write redaction.
+            await runtime.journal.emit(ctx, *(Event('padding') for _ in range(501)),
+                                       Event('tool.feedback', {'content': provider_key, 'status': 'error'},
+                                             round_id=3, call_ref=token))
+            url = f'/tasks/{task_id}/nodes/{node.node_run_id}/diagnostics'
+            assert (await client.get(url)).status == 401
+            assert (await client.get(url + '?extra=1', headers=AUTH)).status == 400
+            other = await accepted(runtime, 'another-task')
+            for tid, nid, error in [('missing', node.node_run_id, 'TASK_NOT_FOUND'),
+                                    (task_id, 'missing', 'NODE_NOT_FOUND'),
+                                    (other.task_id, node.node_run_id, 'NODE_NOT_FOUND')]:
+                response = await client.get(f'/tasks/{tid}/nodes/{nid}/diagnostics', headers=AUTH)
+                assert response.status == 404 and await response.json() == {'error': error}
+            response = await client.get(url, headers=AUTH)
+            assert response.status == 200 and response.headers['Cache-Control'] == 'no-store'
+            data = await response.json()
+            assert provider_key not in json.dumps(data) and token not in json.dumps(data)
+            assert data['failure_locator'] is None
+            assert {k: v['status'] for k, v in data['units'].items()} == dict.fromkeys(
+                ('prompt', 'middleware', 'tools', 'model'), 'healthy')
+            steps = data['steps']
+            assert [s['step_index'] for s in steps] == [1, 2, 3]
+            for key in ('execution_ns', 'queue_ns'):
+                assert sum(s[key] for s in steps) == data[key]
+            def payloads(step, kind):
+                return [e['payload'] for e in step['events'] if e['kind'] == kind]
+            context, = payloads(steps[0], 'step.context')
+            assert 'Private system instructions [REDACTED]' in context['system']
+            assert 'correct [REDACTED]' in json.dumps(context['messages'])
+            assert context['tools'][0]['function']['name'] == 'shipping_fee'
+            output, = payloads(steps[0], 'model.output')
+            assert output['message']['data']['tool_calls'][0]['name'] == 'shipping_fee'
+            feedback, = payloads(steps[0], 'tool.feedback')
+            assert feedback['status'] == 'error' and 'subtotal_yuan' in feedback['content']
+            assert payloads(steps[0], 'tool.error')
+            assert feedback['content'] in json.dumps(payloads(steps[1], 'step.context'))
+            tail = steps[-1]['events'][-1]
+            assert tail['call_ref'] == tail['payload']['content'] == '[REDACTED]'
+            for path in ('/status', '/tasks', '/topics/shipping/graph'):
+                body = await (await client.get(path, headers=AUTH)).text()
+                assert 'Private system instructions' not in body and 'correct ' not in body
+                assert provider_key not in body and token not in body
+    asyncio.run(scenario())
+
+
+def test_live_and_pre_agent_failure_diagnostics_do_not_invent_evidence(service):
+    async def scenario():
+        async with service() as (app, client, _):
+            runtime = app[RUNTIME]
+            ctx = await accepted(runtime)
+            await runtime.lifecycle.start_task(ctx)
+            node = RunContext(ctx.task_id, 'run', 'reply')
+            await runtime.lifecycle.start_node(node, [], False)
+            url = f'/tasks/{ctx.task_id}/nodes/run/diagnostics'
+            live = await (await client.get(url, headers=AUTH)).json()
+            assert live['workflow_healthy'] and live['status'] == 'running' and live['ended_at'] is None
+            assert live['steps'] == [] and live['queue_ns'] is None and live['execution_ns'] is None
+            assert all(unit['status'] == 'unused' for unit in live['units'].values())
+            stream = await client.get('/stream', headers=AUTH)
+            try:
+                assert (await frame(stream))['data']['tasks'][0]['nodes'][0]['status'] == 'running'
+                await runtime.lifecycle.end_node(node, 'failed')
+                await runtime.lifecycle.end_task(ctx, 'failed', failure={'code': 'BINDING_ERROR'})
+                async with asyncio.timeout(5):
+                    while True:
+                        item = await frame(stream)
+                        if item.get('event') == 'task_update' and item['data']['status'] == 'failed':
+                            break
+                assert item['data']['nodes'][0]['failure']['impact'] == 'workflow'
+                final = await (await client.get(url, headers=AUTH)).json()
+                assert final['workflow_healthy'] is item['data']['workflow_healthy'] is False
+                assert final['ended_at'] and final['failure_locator'] is None
+            finally:
+                stream.close()
     asyncio.run(scenario())
 
 

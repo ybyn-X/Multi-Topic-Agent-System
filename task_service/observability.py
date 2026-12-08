@@ -7,7 +7,9 @@ from aiohttp import web
 
 from agent_factory import AgentFactory
 from workflow_runtime import WorkflowError
+from workflow_runtime.evidence import EvidenceRedactor
 from workflow_runtime.sqlite_store import TASK_STATUSES
+from .diagnostics import hover_failure, node_diagnostics, node_identity, workflow_healthy
 from .topology import describe_topic_graph
 
 
@@ -49,16 +51,23 @@ def _frame(kind, data, seq=None):
             + '\n\n').encode('utf-8')
 
 
-def _activity_summary(activity):
-    return {
-        'task_id': activity.task_id,
-        'topic': activity.topic,
-        'status': activity.status,
-        'active_node_keys': list(activity.active_node_keys),
-        'failure_code': activity.failure_code,
-        'failure_category': activity.failure_category,
-        'updated_at': activity.updated_at,
+async def _activity_summary(runtime, activity):
+    task = await runtime.get(activity.task_id)
+    nodes = []
+    updated = task.ended_at or task.started_at or task.accepted_at
+    for node in task.nodes:
+        item = node_identity(task, node)
+        if item['status'] == 'failed':
+            item['failure'] = await hover_failure(runtime, task, node)
+        updated = max(updated, node.ended_at or node.started_at)
+        nodes.append(item)
+    summary = {
+        'task_id': task.task_id, 'topic': task.topic, 'status': task.status,
+        'active_node_keys': sorted(n['node_key'] for n in nodes if n['status'] == 'running'),
+        'failure_code': (task.failure or {}).get('code'), 'failure_category': task.failure_category,
+        'updated_at': updated, 'workflow_healthy': workflow_healthy(task), 'nodes': nodes,
     }
+    return EvidenceRedactor(runtime.policies.sensitive_values).value(summary)
 
 
 def install_observability(app, runtime_key, status_details, snapshot_provider):
@@ -121,11 +130,18 @@ def install_observability(app, runtime_key, status_details, snapshot_provider):
         _parameters(request, set())
         return web.json_response(await build_status(request.app[runtime_key]))
 
+    async def diagnostics(request):
+        _parameters(request, set())
+        result = await node_diagnostics(
+            request.app[runtime_key], request.match_info['id'], request.match_info['node_run_id'])
+        return web.json_response(result, headers={'Cache-Control': 'no-store'})
+
     async def global_stream(request):
         _parameters(request, set())
         runtime = request.app[runtime_key]
         _, latest, boundary_ids, activities = await runtime.task_activities()
         initial_status = await build_status(runtime)
+        initial_tasks = [await _activity_summary(runtime, activity) for activity in activities]
         if closing:
             raise WorkflowError('RUNTIME_CLOSED')
         response = web.StreamResponse(headers={'Content-Type': 'text/event-stream',
@@ -137,13 +153,10 @@ def install_observability(app, runtime_key, status_details, snapshot_provider):
             last_status = initial_status
             tracked_active = set()
             last_sent = {}
-            initial_tasks = []
-            for activity in activities:
-                summary = _activity_summary(activity)
-                initial_tasks.append(summary)
+            for activity, summary in zip(activities, initial_tasks):
                 if activity.status not in TERMINAL_STATUSES:
                     tracked_active.add(activity.task_id)
-                    last_sent[activity.task_id] = summary
+                    last_sent[activity.task_id] = (activity, summary)
             boundary_at = latest
             boundary_seen = set(boundary_ids)
             await response.write(_frame('snapshot', {'tasks': initial_tasks, 'status': last_status}))
@@ -159,8 +172,11 @@ def install_observability(app, runtime_key, status_details, snapshot_provider):
                     if (activity.task_id in boundary_seen and activity.task_id not in tracked_active
                             and activity.status in TERMINAL_STATUSES):
                         continue
-                    summary = _activity_summary(activity)
-                    if last_sent.get(activity.task_id) != summary:
+                    previous, last_summary = last_sent.get(activity.task_id, (None, None))
+                    if activity == previous:
+                        continue
+                    summary = await _activity_summary(runtime, activity)
+                    if last_summary != summary:
                         await response.write(_frame('task_update', summary))
                         last_write = asyncio.get_running_loop().time()
                         wrote = True
@@ -169,7 +185,7 @@ def install_observability(app, runtime_key, status_details, snapshot_provider):
                         last_sent.pop(activity.task_id, None)
                     else:
                         tracked_active.add(activity.task_id)
-                        last_sent[activity.task_id] = summary
+                        last_sent[activity.task_id] = (activity, summary)
                 if latest is not None and (boundary_at is None or latest > boundary_at):
                     boundary_at = latest
                     boundary_seen = {a.task_id for a in activities if a.accepted_at == boundary_at}
@@ -261,5 +277,6 @@ def install_observability(app, runtime_key, status_details, snapshot_provider):
 
     app.on_shutdown.append(shutdown)
     app.add_routes([web.get('/tasks', list_tasks), web.get('/tasks/{id}/events', events),
+                    web.get('/tasks/{id}/nodes/{node_run_id}/diagnostics', diagnostics),
                     web.get('/tasks/{id}/stream', stream), web.get('/stream', global_stream),
                     web.get('/status', status), web.get('/topics/{topic}/graph', topic_graph)])
