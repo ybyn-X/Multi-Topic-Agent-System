@@ -3,7 +3,7 @@ import asyncio
 from time import perf_counter_ns
 
 from .cpu_tools import CPUKernelTool
-from .protection import time_limit
+from .protection import ProtectionFailure, time_limit
 
 
 class WorkScheduler:
@@ -38,7 +38,13 @@ class WorkScheduler:
         encode_json(spec)
         if spec['task_id'] != self.context.task_id or spec['node_run_id'] != self.context.node_run_id:
             raise ValueError('work descriptor belongs to a different node')
-        executor.before_generate = self.guard.check if self.guard is not None else None
+        def before_generate():
+            if self.guard is not None:
+                self.guard.check()
+            if work_deadline is not None and self._loop.time() >= work_deadline:
+                raise ProtectionFailure(deadline_code)
+
+        executor.before_generate = before_generate
         measurement = {'queue_ns': 0, 'execution_ns': None}
         tool = executor.get_tool(spec['request']['name']) if spec['kind'] == 'tool' else None
         resource = 'cpu' if isinstance(tool, CPUKernelTool) else 'io'

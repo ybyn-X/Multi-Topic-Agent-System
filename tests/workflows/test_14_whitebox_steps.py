@@ -161,3 +161,46 @@ def test_each_work_spec_carries_remaining_node_timeout(tmp_path, monkeypatch):
         assert remaining == sorted(remaining, reverse=True)
         assert remaining[-1] < remaining[0] - 0.02
     asyncio.run(scenario())
+
+
+
+def test_sync_rate_limiter_cannot_start_generation_after_node_deadline(tmp_path):
+    from threading import Event
+    from langchain_core.rate_limiters import BaseRateLimiter
+    from pydantic import Field
+
+    class BlockingLimiter(BaseRateLimiter):
+        def __init__(self):
+            self.entered = Event()
+            self.release = Event()
+
+        def acquire(self, *, blocking=True):
+            self.entered.set()
+            assert self.release.wait(3)
+            return True
+
+        async def aacquire(self, *, blocking=True):
+            return await asyncio.to_thread(self.acquire, blocking=blocking)
+
+    class TrackedModel(WhiteboxModel):
+        calls: list[str] = Field(default_factory=list)
+
+        def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+            self.calls.append('generated')
+            return super()._generate(messages, stop, run_manager, **kwargs)
+
+    async def scenario():
+        limiter = BlockingLimiter()
+        model = TrackedModel(rate_limiter=limiter)
+        policies = RuntimePolicies(model_factory=lambda _: model, node_timeout_seconds=0.08)
+        async with open_runtime([echo_definition()], tmp_path, RuntimeLimits(1, 1), policies) as runtime:
+            task = await runtime.submit('echo', {'text': 'direct'})
+            try:
+                assert await asyncio.to_thread(limiter.entered.wait, 2)
+                failed = await runtime.wait(task.task_id)
+                assert failed.failure['code'] == 'NODE_TIMEOUT'
+                assert model.calls == []
+            finally:
+                limiter.release.set()
+        assert model.calls == []
+    asyncio.run(scenario())
