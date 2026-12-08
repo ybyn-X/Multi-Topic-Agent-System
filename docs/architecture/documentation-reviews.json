@@ -1,16 +1,4 @@
 {
   "schema_version": 1,
-  "reviews": [
-    {
-      "rule": "documentation-checker",
-      "base": "93ddc0beee8e144c21313d6d511d6dd247ccddcb",
-      "sources": {
-        "docs/architecture/documentation-map.json": "1526305338d201f1efb455739632abb77c9cfd48c5d54058d2a80d10a4be8ceb"
-      },
-      "documents": {
-        "docs/architecture/documentation-sync.md": "8e63808706045dad1723ed8855b8aad6b09ff2b416bec998b2a798d6c59edec9"
-      },
-      "reason": "单文件归属检查已确认 diagnostics.py 同时关联部署和观测台规范。本次只把新模块列入既有 also_review 规则，版本 2 的归属机制、检查器和示例没有变化。"
-    }
-  ]
+  "reviews": []
 }

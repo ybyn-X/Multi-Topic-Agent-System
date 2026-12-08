@@ -36,7 +36,7 @@
 - **三段式闭环（自动推 PR + 异步复审 + 人工终审）**：
   1. **执行者自动推 PR 停机**：边界已定任务在独立分支自动完成「实施与本地门禁 → 刷新快照（`check_knowledge.py record`）→ `commit` → 提交后校验（`check_knowledge.py check --require-git`、`check_doc_sync.py --base main`）→ `push` 远端同名分支 → 创建 PR（**PR 正文写明 `Closes #<Issue号>` 及唯一详细执行回执**，含契约对照、改动范围与实跑门禁证据；**不再向共享 `proposals/*.md` 文末追加回执**）」后停机。
   2. **远端 CI + 独立复审者 PR 异步把关（写回 PR 复审回执）**：代码、架构或跨模块 PR 由 CI 与独立复审者基于固定 commit SHA、PR diff、PR 执行回执与锁定契约核验；**复审完成后必须将复审回执（含复审结论、绑定的 commit SHA、契约/安全核验摘要与实跑门禁结果）通过 `gh pr review` 或 PR 评论写回远端 PR，不得仅停留在本地会话回复**。发现缺陷打回执行者在原分支重修重验，不代改业务代码自签；遇越界交开发者拍板。纯计划文档 PR（仅 `docs/plans/**` 与伴随快照）走 CI 快车道，不强制代码复审。
-  3. **唯一人工终审红线、自动关单与合入后收尾**：严禁代理直接 `push main`、自行 `merge PR` 或自行关闭未合并任务的 Issue。开发者在 `CI 全绿 + 独立复审通过`（纯计划为 CI 通过）后合并 PR，由 GitHub 依据 `Closes #<Issue号>` 自动关单归档，不再手工搬运 `current.md` 与 `archive/completed-*.md`。PR 合并至 `main` 后，顺手完成确定性收尾：同步本地 `main`、核验前置依赖已全部合入 `main` 的下游 Issue 并将其标签从 `status:blocked` 解锁为 `status:ready`（附注释说明已满足的前置合并提交）、清理已合并任务的旧 `git worktree` 与本地分支（未合入前不得提前解锁下游 `status:blocked`）。
+  3. **唯一人工终审红线、自动关单与合入后收尾**：严禁代理直接 `push main`、自行 `merge PR` 或自行关闭未合并任务的 Issue。开发者在 `CI 全绿 + 独立复审通过`（纯计划为 CI 通过）后合并 PR，由 GitHub 依据 `Closes #<Issue号>` 自动关单归档，不再手工搬运 `current.md` 与 `archive/completed-*.md`。PR 合入 `main` 或前置 Issue 正常关闭后，由 [Unlock downstream issues](../../.github/workflows/unlock-downstream-issues.yml) 自动扫描并解锁前置依赖已全部满足的 `status:blocked` 下游 Issue（切换为 `status:ready` 并附触发来源评论；未合入前不得提前解锁）；本地按需同步 `main` 并清理已合并任务的旧 `git worktree` 与本地分支。
 - **结项沉淀**：专题全部任务合入 `main` 后，稳定对外契约沉淀至 `docs/specs/`，架构取舍记入 `docs/architecture/adr/`，结项方案文档移入 `archive/`。
 
 ## 任务边界与交付对照
