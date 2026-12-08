@@ -1,18 +1,4 @@
 {
   "schema_version": 1,
-  "reviews": [
-    {
-      "rule": "workflow-runtime",
-      "base": "f5ee763ff15ba980ebf229bd7e8c1341ff267b78",
-      "sources": {
-        "tests/test_deployment.py": "973d6e27d74eb22ffdda4a0f357c59b55a59eda373848773d0780d7ea76df432"
-      },
-      "documents": {
-        "docs/architecture/task-runtime.md": "5f9db49ea9aba8888ab1e885fd40dcda81f533ae226ebd84a248bc107b6c8699",
-        "docs/domains/workflow.md": "54d839ccc5aded9b6203df802db2c8e26eed315ee63044cc8cc5b184df9782b9",
-        "docs/specs/task-execution.md": "debd1f35fc6269260861c7cfff9df25aa8b1f22fb5e367a73c674bff1fa2fd2f"
-      },
-      "reason": "UI-02 only added aiohttp static UI hosting and ui_dist_dir reload boundary tests in tests/test_deployment.py; workflow_runtime code, execution semantics, and architecture boundaries are unchanged."
-    }
-  ]
+  "reviews": []
 }
