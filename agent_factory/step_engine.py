@@ -2,6 +2,7 @@
 import asyncio
 from copy import deepcopy
 import json
+from threading import Lock
 from typing import Any
 
 from langchain_core.messages import AIMessage, BaseMessage, SystemMessage, ToolMessage, convert_to_messages, message_to_dict, messages_to_dict
@@ -27,6 +28,7 @@ class StepEngine:
         self._metadata = dict(metadata or {})
         self.scheduler = scheduler or WorkScheduler()
         self.observer = observer
+        self._background = set()
 
     @property
     def name(self):
@@ -80,6 +82,61 @@ class StepEngine:
             "error_type": type(error).__name__, "detail": str(error),
         })
 
+    async def _sync_wrapper(self, method, request, handler):
+        loop = asyncio.get_running_loop()
+        gate = Lock()
+        closed = False
+        active = set()
+
+        async def admitted(next_request):
+            task = asyncio.current_task()
+            with gate:
+                if closed:
+                    raise ExecutionControlError("Middleware handler is closed")
+                active.add(task)
+            try:
+                return await handler(next_request)
+            finally:
+                with gate:
+                    active.discard(task)
+
+        def call(next_request):
+            with gate:
+                if closed:
+                    raise ExecutionControlError("Middleware handler is closed")
+                invocation = admitted(next_request)
+                try:
+                    future = asyncio.run_coroutine_threadsafe(invocation, loop)
+                except BaseException:
+                    invocation.close()
+                    raise
+            # Do not cancel this concurrent Future directly: its completion must
+            # mean the handler's async cleanup has actually finished.
+            return future.result()
+
+        worker = asyncio.create_task(asyncio.to_thread(method, request, call))
+        self._background.add(worker)
+
+        def settled(done):
+            self._background.discard(done)
+            if not done.cancelled():
+                done.exception()
+
+        worker.add_done_callback(settled)
+        try:
+            track = getattr(self.scheduler, "track_background", None)
+            if track is not None:
+                track(worker)
+            return await asyncio.shield(worker)
+        finally:
+            with gate:
+                closed = True
+                entered = tuple(active)
+            # A node can time out immediately; the tracked real thread remains
+            # owned by host drain until any entered handler finishes cleanup.
+            for task in entered:
+                task.cancel()
+
     async def _wrapped(self, kind, request, terminal, step_index):
         handler = terminal
         for layer in reversed(self.middleware):
@@ -102,10 +159,7 @@ class StepEngine:
                     if async_override:
                         return await async_method(value, tracked)
                     if sync_override:
-                        loop = asyncio.get_running_loop()
-                        def call(next_request):
-                            return asyncio.run_coroutine_threadsafe(tracked(next_request), loop).result()
-                        return await asyncio.to_thread(sync_method, value, call)
+                        return await self._sync_wrapper(sync_method, value, tracked)
                     return await tracked(value)
                 except ExecutionControlError:
                     raise

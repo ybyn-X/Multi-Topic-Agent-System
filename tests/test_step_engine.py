@@ -308,3 +308,115 @@ def test_cache_preserves_normalized_content_metadata_and_generation_evidence(mod
         assert [generated for _, generated in observer.deliveries] == [True, False, False]
 
     asyncio.run(scenario())
+
+def test_cancelled_sync_wrapper_rejects_late_handler_and_keeps_real_worker_tracked():
+    from threading import Event
+
+    class TrackingScheduler(RecordingScheduler):
+        def __init__(self):
+            super().__init__()
+            self.pending = set()
+
+        def track_background(self, task):
+            self.pending.add(task)
+            def settled(done):
+                self.pending.discard(done)
+                if not done.cancelled():
+                    done.exception()
+            task.add_done_callback(settled)
+
+    class SleepingWrapper(AgentMiddleware):
+        def __init__(self):
+            self.entered = Event()
+            self.release = Event()
+            self.finished = Event()
+            self.rejections = []
+
+        def wrap_model_call(self, request, handler):
+            self.entered.set()
+            self.release.wait(2)
+            try:
+                for _ in range(2):
+                    try:
+                        handler(request)
+                    except ExecutionControlError as error:
+                        self.rejections.append(error)
+            finally:
+                self.finished.set()
+
+    async def scenario():
+        wrapper = SleepingWrapper()
+        scheduler = TrackingScheduler()
+        observer = Observer()
+        model = EchoModel()
+        engine = StepEngine(name="cancelled-wrapper", model=model, prompt="system",
+                            middleware=[wrapper], scheduler=scheduler, observer=observer)
+        invocation = asyncio.create_task(engine.ainvoke({"messages": [("user", "hello")]}))
+        assert await asyncio.to_thread(wrapper.entered.wait, 1)
+        invocation.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await invocation
+        try:
+            assert scheduler.pending, "Real wrapper thread must remain tracked after node cancellation"
+        finally:
+            wrapper.release.set()
+            await asyncio.to_thread(wrapper.finished.wait, 1)
+        while scheduler.pending:
+            await asyncio.gather(*scheduler.pending, return_exceptions=True)
+        assert len(wrapper.rejections) == 2
+        assert model.calls == []
+        assert observer.events == []
+        assert observer.deliveries == []
+
+    asyncio.run(scenario())
+
+
+def test_sync_wrapper_cancellation_waits_for_entered_handler_cleanup_before_drain():
+    from threading import Event
+
+    class BlockingScheduler(RecordingScheduler):
+        def __init__(self):
+            super().__init__()
+            self.pending = set()
+            self.entered = asyncio.Event()
+            self.cancelled = asyncio.Event()
+            self.release_cleanup = asyncio.Event()
+
+        def track_background(self, task):
+            self.pending.add(task)
+            def settled(done):
+                self.pending.discard(done)
+                if not done.cancelled():
+                    done.exception()
+            task.add_done_callback(settled)
+
+        async def run(self, spec, executor):
+            self.entered.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                self.cancelled.set()
+                await self.release_cleanup.wait()
+
+    class ImmediateWrapper(AgentMiddleware):
+        def wrap_model_call(self, request, handler):
+            return handler(request)
+
+    async def scenario():
+        scheduler = BlockingScheduler()
+        engine = StepEngine(name="entered-handler", model=EchoModel(), prompt="system",
+                            middleware=[ImmediateWrapper()], scheduler=scheduler, observer=Observer())
+        invocation = asyncio.create_task(engine.ainvoke({"messages": [("user", "hello")]}))
+        await asyncio.wait_for(scheduler.entered.wait(), 1)
+        invocation.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await invocation
+        try:
+            await asyncio.wait_for(scheduler.cancelled.wait(), 1)
+            assert scheduler.pending, "Host must retain the thread until handler cleanup completes"
+        finally:
+            scheduler.release_cleanup.set()
+        while scheduler.pending:
+            await asyncio.gather(*scheduler.pending, return_exceptions=True)
+
+    asyncio.run(scenario())
