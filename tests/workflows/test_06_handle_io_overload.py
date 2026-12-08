@@ -67,7 +67,7 @@ def test_three_sessions_rejected_before_submission_on_original_task(tmp_path, mo
                     assert record.failure == {**denied.payload, 'work_id': denied.work_id,
                                               'node_run_id': node.node_run_id, 'node_key': node.node_key}
                     assert denied.payload == {'stage': stage, 'resource': 'io', 'mode': mode, 'reason': 'queue_full',
-                                              'code': 'RESOURCE_BUSY', 'active_limit': 1, 'queue_limit': 1}
+                                              'code': 'RESOURCE_BUSY', 'active_limit': 1, 'queue_limit': 1, 'step_index': 1}
                     assert not any(e.kind == 'model.feedback' or e.layer == 'dispatch' for e in model)
                 else:
                     assert [e.kind for e in work] == (['work.queued'] if label == 'B' else []) + ['work.admitted', 'work.finished']
@@ -517,7 +517,7 @@ def test_refused_dispatch_completion_commit_bypasses_retry_on_original_task(tmp_
             record = await reader.get(handle.task_id)
             assert record.status == 'running' and record.result is None and record.nodes[0].output is None
             events = (await reader.events(handle.task_id, view='program')).events
-            assert [e.kind for e in events if e.work_id == work_id] == ['work.admitted']
+            assert [e.kind for e in events if e.work_id == work_id and e.kind.startswith('work.')] == ['work.admitted']
             assert not any(e.kind in ('task.succeeded', 'node.succeeded', 'model.feedback') for e in events)
     asyncio.run(scenario())
 

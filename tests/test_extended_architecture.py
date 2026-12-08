@@ -88,7 +88,7 @@ def test_tool_is_resolved_during_agent_build(monkeypatch):
 
 
 def test_deferred_tools_hide_schema_until_tool_research_promotes_them(build_agent):
-    """验证完整工具仍由 ToolNode 持有，但 schema 由 promotion 控制释放。"""
+    """验证引擎持有完整工具，schema 由 promotion 控制释放。"""
     model = DiscoveryScriptedModel()
     agent = build_agent(
         model,

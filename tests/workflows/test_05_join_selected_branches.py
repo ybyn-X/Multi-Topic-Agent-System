@@ -96,7 +96,7 @@ def test_selected_sibling_overload_finishes_started_nodes_before_evaluation(tmp_
         assert nodes['route'].status == 'succeeded' and all(nodes[side].status == 'failed' for side in SIDES)
         failed, = [e for e in events if e.kind == 'task.failed']
         for node in record.nodes:
-            start, end = [e for e in events if e.node_run_id == node.node_run_id and e.kind.startswith('node.')]
+            start, end = [e for e in events if e.node_run_id == node.node_run_id and e.kind in ('node.started', 'node.succeeded', 'node.failed', 'node.cancelled')]
             assert start.kind == 'node.started' and end.kind == 'node.' + node.status
             assert node.ended_at and end.at == node.ended_at
             assert end.seq < failed.seq
@@ -150,7 +150,7 @@ def test_sibling_cancellation_preserves_committed_node_transitions(tmp_path, mon
         assert {n.node_key for n in record.nodes} == expected
         for node in record.nodes:
             assert node.status == 'succeeded' and node.output is not None and node.ended_at
-            assert [e.kind for e in events if e.node_run_id == node.node_run_id and e.kind.startswith('node.')] == [
+            assert [e.kind for e in events if e.node_run_id == node.node_run_id and e.kind in ('node.started', 'node.succeeded', 'node.failed', 'node.cancelled')] == [
                 'node.started', 'node.succeeded']
 
     asyncio.run(scenario())

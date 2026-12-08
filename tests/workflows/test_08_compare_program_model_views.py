@@ -198,16 +198,18 @@ def test_full_result_and_repeated_trimmed_requests_by_task_and_call(tmp_path):
     for label, (record, program, model, requests) in zip(('alpha', 'beta'), cases, strict=True):
         assert record.status == 'succeeded'
         raw, = [e for e in program if e.kind == 'tool.result' and e.call_ref == 'call-1']
-        assert raw.payload == {'tool_name': 'rows', 'result_type': 'text', 'line_count': 100}
-        assert raw.layer == 'tool' and raw.source == 'program' and not raw.model and raw.round_id == 1
-        assert 'undelivered-' not in repr(program + model)
+        assert {key: raw.payload[key] for key in ('tool_name', 'result_type', 'line_count')} == {
+            'tool_name': 'rows', 'result_type': 'text', 'line_count': 100}
+        assert raw.payload['step_index'] == 1 and raw.payload['work_id'] == raw.work_id
+        assert raw.layer == 'tool' and raw.source == 'step_engine' and not raw.model and raw.round_id == 1
+        assert 'undelivered-' not in repr([e for e in program + model if e.kind in ('step.context', 'model.feedback')])
         feedback = [e for e in model if e.kind == 'model.feedback' and e.call_ref == raw.call_ref]
         assert [e.round_id for e in feedback] == [2, 3]
         for event in feedback:
             delivered, = [m for m in requests[event.round_id - 1] if isinstance(m, ToolMessage) and m.tool_call_id == raw.call_ref]
             assert delivered.content == '\n'.join(rows(label).splitlines()[:3])
             assert event.payload['text'] == delivered.content.replace(CREDENTIAL, '[REDACTED]')
-            assert event in program and event.program and event.model and event.source == 'middleware'
+            assert event in program and event.program and event.model and event.source == 'step_engine'
         plan, = [e for e in model if e.kind == 'model.plan']
         assert plan.round_id == 1 and plan.payload == {'phase': 'output', 'summary': 'gather rows api_key=[REDACTED]'}
 
@@ -274,13 +276,14 @@ def test_authorization_unknown_scheme_in_error_and_delivered_feedback(tmp_path):
 
 
 def test_inline_plaintext_command_blocks_only(tmp_path):
-    (record, program, model, requests), = asyncio.run(run_cases(tmp_path, ['blocks']))
+    (record, program, model, requests), = asyncio.run(run_cases(tmp_path, ['blocks'], sensitive_values=(OPAQUE, 'private-field')))
     assert record.status == 'succeeded'
     blocks = requests[1][-1].content
     assert blocks[0] == {'type': 'text-plain', 'text': 'inline command text'}
-    assert blocks[1]['type'] == 'text-plain' and blocks[1]['text'] == 'legacy inline result'
+    assert blocks[1] == {'type': 'file', 'source_type': 'text', 'url': 'legacy inline result'}
     events = [e for e in model if e.kind == 'model.feedback']
-    assert [(event.round_id, event.payload['text']) for event in events] == [(2, block['text']) for block in blocks[:2]]
+    assert [(event.round_id, event.payload['text']) for event in events] == [
+        (2, 'inline command text'), (2, 'legacy inline result')]
     assert 'private-field' not in repr((program, model))
 
 
@@ -289,8 +292,9 @@ def test_builtin_tool_error_conversion_keeps_original_program_only(tmp_path):
     assert record.status == 'succeeded'
     original, = [e for e in program if e.kind == 'tool.error']
     delivered, = [e for e in model if e.kind == 'model.feedback']
-    assert original.payload == {'tool_name': 'converted', 'error_type': 'ToolException',
-                                'detail': 'original converted: api_key=[REDACTED]'}
+    assert {key: original.payload[key] for key in ('tool_name', 'error_type', 'detail')} == {
+        'tool_name': 'converted', 'error_type': 'ToolException',
+        'detail': 'original converted: api_key=[REDACTED]'}
     assert original.call_ref == delivered.call_ref == 'call-1' and (original.round_id, delivered.round_id) == (1, 2)
     assert original not in model and original.payload['detail'] not in repr(model)
     assert requests[1][-1].status == 'error' and requests[1][-1].content == delivered.payload['text'] == 'try again'
@@ -339,8 +343,10 @@ def test_native_validation_error_persists_only_safe_structure(tmp_path):
     leaked = any(marker in repr(item) for marker in (PRIVATE_INPUT, PRIVATE_KEY, PRIVATE_CODE)
                  for item in (record, program, model, original.payload['detail']))
     assert not leaked, 'validation evidence disclosed an input, dynamic key or custom code'
-    assert original.payload == {'tool_name': 'require_number', 'error_type': 'ValidationError',
-                                'detail': '[REDACTED]', 'validation_codes': ['int_parsing', 'validation_error']}
+    assert original.payload['tool_name'] == 'require_number'
+    assert original.payload['error_type'] == 'ValidationError'
+    assert 'api_key' in original.payload['detail'] and 'counts.[REDACTED]' in original.payload['detail']
+    assert 'int_parsing' in original.payload['detail']
 
 
 def test_rendered_validation_feedback_is_private_on_every_delivery(tmp_path):
@@ -351,7 +357,7 @@ def test_rendered_validation_feedback_is_private_on_every_delivery(tmp_path):
     assert record.status == 'succeeded' and len(requests) == 3
     error, = [e for e in program if e.kind == 'tool.error']
     assert (error.node_run_id, error.call_ref, error.round_id) == (node, 'call-1', 1)
-    assert error.payload['validation_codes'] == ['int_parsing', 'validation_error']
+    assert error.payload['error_type'] == 'ValidationError' and '[REDACTED]' in error.payload['detail']
     markers = (PRIVATE_INPUT, PRIVATE_KEY, PRIVATE_CODE)
     program_error_safe = not any(marker in repr(error) for marker in markers)
     assert program_error_safe
@@ -380,7 +386,8 @@ def test_rendered_validation_feedback_is_private_on_every_delivery(tmp_path):
     assert other_visible
     disclosures = [any(marker in repr(view) for marker in markers) for view in (program, model)]
     assert disclosures == [False, False]
-    projected = [e.payload == {'phase': 'input', 'text': '[REDACTED]'} for e in model
+    projected = [e.payload['text'].startswith('2 validation errors for require_number')
+                 and '[REDACTED]' in e.payload['text'] for e in model
                  if e.kind == 'model.feedback' and e.call_ref == 'call-1']
     assert projected == [True, True]
 

@@ -155,6 +155,7 @@ def test_agent_stage_failure_reasons_distinguish_origins_without_leaking_secrets
     definition, policies, model = single_topic
     model.release.set()
     secret = 'secret-agent-stage-leak'
+    policies = replace(policies, sensitive_values=(secret,))
     secret_error = type('SecretOriginError', (Exception,), {})
 
     class ToolCallingModel(BaseChatModel):

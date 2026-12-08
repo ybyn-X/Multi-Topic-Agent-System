@@ -130,6 +130,18 @@ def violations(path, source, rules=None):
                 else:
                     aliases[local] = qualified
 
+        # An imported callable may be rebound before invocation. Keep this
+        # simple alias chain visible rather than allowing a local rename to
+        # reintroduce black-box assembly through the production gate.
+        for node in nodes:
+            if isinstance(node, (ast.Assign, ast.AnnAssign)):
+                qualified = call_target(node.value, aliases)
+                if qualified in ASSEMBLY_FUNCTIONS:
+                    targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+                    for target in targets:
+                        if isinstance(target, ast.Name):
+                            aliases[target.id] = qualified
+
         for node in nodes:
             if isinstance(node, SCOPES):
                 check_scope(node, aliases)
@@ -176,6 +188,8 @@ def test_production_architecture():
     ("agent_factory/builder.py", "from langchain.agents import create_agent as make\n"
      "class LangChainBuilder:\n    def build(self):\n        return make()", 4, "直接调用"),
     ("agent_factory/plugin.py", "from langchain.agents import *\ncreate_agent()", 2, "直接调用"),
+    ("agent_factory/plugin.py", "from langchain.agents import create_agent\nmake = create_agent\nmake()", 3, "直接调用"),
+    ("agent_factory/plugin.py", "import langchain.agents as api\nmake = api.create_agent\nmake()", 3, "直接调用"),
     ("workflow_runtime/plugin.py", "def assemble(factory):\n    return factory.create_agent()", 2, "直接调用"),
 ])
 def test_reports_boundary_crossing(path, source, line, reason):
