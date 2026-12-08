@@ -1,9 +1,9 @@
 {
   "schema_version": 1,
   "review": {
-    "at_utc": "2026-12-08T07:30:56+00:00",
-    "note": "V1-01 review cleanup: remove dead client_step/merge_promoted and unused imports",
-    "git_head_at_review": "136c5e639bbec58c5b1831bc02d6ed97d8783034"
+    "at_utc": "2026-12-08T07:57:12+00:00",
+    "note": "V1-01 review cleanup: record scoped documentation reviews for c6fae270",
+    "git_head_at_review": "c6fae27090351afc4e34ab00e7a33be5c91bc7bb"
   },
   "files": {
     ".gitattributes": "d60f352d0db1404c70afb4bb8b2ca3fd1c610572aa40720e8a0b7baa7885418c",
@@ -47,7 +47,7 @@
     "docs/architecture/adr/README.md": "0bc6cdedb2dc4434cdf66a0384e2fedca1d4dd7cb34332f364c9228509847b9d",
     "docs/architecture/adr/template.md": "51a0ec85a406386cd0bf70977492273601838adba82e98feb4469b866e056825",
     "docs/architecture/documentation-map.json": "91d39e389e1d9ec2a8788a18db2a6277cc94ef9d531e3f90c6c01d83a57629ce",
-    "docs/architecture/documentation-reviews.json": "0603210bd7c5fc38fb772183d2d0a3ff41e11d66031dbc9e70f59b5727ea2679",
+    "docs/architecture/documentation-reviews.json": "765fcdaca056504138965560aead6c729df5b5794770c414b676f87ca561f383",
     "docs/architecture/documentation-sync.md": "8e63808706045dad1723ed8855b8aad6b09ff2b416bec998b2a798d6c59edec9",
     "docs/architecture/import-layers.toml": "fe45814bee206656565e24cafb137c33c92039b3ba61078984fedb4483b9739c",
     "docs/architecture/knowledge-lifecycle.md": "77c4393fecdc0d8679f4d2d15a824cf8c55e5f0f6ab310e6c5fa6e9c37f08537",
