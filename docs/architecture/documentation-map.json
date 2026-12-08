@@ -198,6 +198,7 @@
       ],
       "also_review": [
         "task_service/observability.py",
+        "task_service/diagnostics.py",
         "task_service/topology.py"
       ],
       "documents": [

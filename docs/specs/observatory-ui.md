@@ -6,6 +6,8 @@
 
 ## UI-001 通信与安全边界
 
+V1-02 已提供全景节点摘要和授权白盒诊断。下文 UI-002 的三层视图仍描述现有前端；V1-03 接入新接口后再更新界面行为。
+
 - 服务地址与 Bearer 令牌仅保存在页面内存，不写入 `localStorage`、`sessionStorage`、Cookie 或 URL Query，也不输出至控制台日志。
 - 所有受保护请求（含 `GET /topics/{topic}/graph`、`POST /tasks/{id}/cancel`）与 SSE 连接（`GET /tasks/{id}/stream`、`GET /stream`）均通过 `fetch` 流式客户端携带 `Authorization: Bearer <token>` 请求头发送；单任务流断线后使用 `Last-Event-ID` 携带已收到的最大 `workflow` 事件序号续传，并对重复 `seq` 去重；全局流断线后按退避重连并以服务端新 `snapshot` 同步状态。
 - 收到 `terminal` 帧时正常关闭单任务流；收到 HTTP `400` / `401` / `403` / `404` 时停止重试并展示安全错误提示；网络抖动、5xx 或服务端 `error` 帧按指数退避重连。
@@ -36,7 +38,9 @@
 | `storage_host` | `STORE_UNAVAILABLE`、`interrupted`、`task.interrupted`、`evaluation.interrupted` |
 | `guardrail_eval` | `TASK_TIMEOUT`、`NODE_TIMEOUT`、`RECURSION_LIMIT_EXCEEDED`、`TOKEN_BUDGET_EXCEEDED`、`cancelled`、`EVALUATION_FAILED`、`evaluation.error` |
 
-故障详情仅渲染白名单内的安全定位字段（如 `node_key`、`node_run_id`、`stage`、`reason`、`resource`、`work_id`、`input_name`、`source_node`、`field` 等），不渲染未声明字段、提示词正文、凭据或原始异常堆栈。
+全景列表、拓扑与 Hover 只展示白名单内的状态、节点标识和分类摘要。`GET /stream` 的 `snapshot.tasks[]` 与 `task_update` 均含 `nodes[]`；按 Topic 分组即可还原并发任务各自的节点进度。失败节点的 `failure` 提供 `unit`、`human_reason` 与影响范围，任务上的 `workflow_healthy` 区分编排异常与单节点 Agent 异常。这些高频视图不得携带完整提示词、输入、工具参数或原始异常。
+
+授权观测者展开特定节点时，可以用当前内存中的 Bearer 令牌读取 `GET /tasks/{id}/nodes/{node_run_id}/diagnostics`，展示四单元健康状态、故障定位与排队、执行耗时，以及按步组织的完整脱敏系统提示词、消息、工具声明、模型输出和细粒度工具反馈。仅在节点详情中按文本渲染这些内容，不持久化凭据或诊断正文。字段与错误码以[单节点白盒诊断](deployment.md#单节点白盒诊断)为准。
 
 ## 验收依据
 
@@ -47,6 +51,7 @@
 | UI-002 L2 动态 DAG 与静态骨架 | `workflow.edge` 选路与未命中分支、`interrupted` 历史节点修正、`httpTopologySource` 静态骨架缓存与合并 | [graph.test.ts](../../frontend/src/test/graph.test.ts)、[observatory.test.ts](../../frontend/src/test/observatory.test.ts) |
 | UI-002 L3 调度甘特时间轴 | 按 `work_id`/`call_ref`/`round_id` 拆分 `queue_ns` 与 `execution_ns` | [timeline.test.ts](../../frontend/src/test/timeline.test.ts) |
 | UI-003 5 层归因与脱敏 | 覆盖 `RESOURCE_BUSY`、`BINDING_ERROR`、`NODE_FAILED(stage=agent)`、`interrupted` 并过滤未声明敏感字段 | [attribution.test.ts](../../frontend/src/test/attribution.test.ts) |
+| V1-02 后端分级观测 | 并发 Topic 中的 429 节点产生固定 Hover 摘要；授权读取具体节点可见四单元、逐步上下文与工具纠错证据，敏感值已遮盖 | [服务观测契约](../../tests/test_service_observability.py) |
 | UI-02 静态托管与纯 API 回退 | `aiohttp` 托管静态产物与 SPA 回退、API 严格 Bearer 鉴权隔离、路径穿越防护、无产物时纯 API 启动 | [test_deployment.py](../../tests/test_deployment.py) |
 
 完整前端门禁：`npm --prefix frontend run typecheck`、`npm --prefix frontend run test`、`npm --prefix frontend run build`。离线联调可使用内置模拟服务 `npm --prefix frontend run mock`（见 [frontend/README.md](../../frontend/README.md)）。
