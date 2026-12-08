@@ -76,7 +76,7 @@ class ObservabilityMiddleware(AgentMiddleware):
                 "event": "tool.error",
                 "status": "error",
                 "duration_ms": duration_ms,
-                "error": str(result.content),
+                "error": "Tool returned an error",
             })
         else:
             self._emit({
@@ -102,7 +102,6 @@ class ObservabilityMiddleware(AgentMiddleware):
                 "status": "error",
                 "duration_ms": round((perf_counter() - started_at) * 1000, 3),
                 "error_type": type(exc).__name__,
-                "error": str(exc),
             })
             raise
         self._emit({
@@ -129,7 +128,6 @@ class ObservabilityMiddleware(AgentMiddleware):
                 "status": "error",
                 "duration_ms": round((perf_counter() - started_at) * 1000, 3),
                 "error_type": type(exc).__name__,
-                "error": str(exc),
             })
             raise
         self._emit({
@@ -156,7 +154,6 @@ class ObservabilityMiddleware(AgentMiddleware):
                 "status": "error",
                 "duration_ms": round((perf_counter() - started_at) * 1000, 3),
                 "error_type": type(exc).__name__,
-                "error": str(exc),
             })
             raise
         self._finalize_tool_event(base, started_at, result)
@@ -178,7 +175,6 @@ class ObservabilityMiddleware(AgentMiddleware):
                 "status": "error",
                 "duration_ms": round((perf_counter() - started_at) * 1000, 3),
                 "error_type": type(exc).__name__,
-                "error": str(exc),
             })
             raise
         self._finalize_tool_event(base, started_at, result)

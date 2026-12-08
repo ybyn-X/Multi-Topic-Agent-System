@@ -1,0 +1,213 @@
+"""White-box data boundary and model adapter behavior, without an external provider."""
+import asyncio
+import json
+from threading import current_thread
+
+import pytest
+from langchain_core.caches import InMemoryCache
+from langchain_core.language_models import BaseChatModel
+from langchain_core.messages import AIMessage, ToolMessage
+from langchain_core.outputs import ChatGeneration, ChatResult
+from langchain_core.runnables import RunnableLambda
+from langchain_core.tools import tool
+from langchain_core.utils.function_calling import convert_to_openai_tool
+from pydantic import Field
+
+from agent_factory import ExecutionControlError, StepEngine, StepLimitError, WorkScheduler
+from agent_factory.middleware import AgentMiddleware
+from middleware.tool_errors import ToolErrorMiddleware
+
+
+class EchoModel(BaseChatModel):
+    calls: list = Field(default_factory=list)
+    answers: list[AIMessage] = Field(default_factory=list)
+
+    @property
+    def _llm_type(self):
+        return "whitebox-test"
+
+    def bind_tools(self, tools, **kwargs):
+        return self.bind(tools=[convert_to_openai_tool(item) for item in tools], tool_choice="auto")
+
+    def _generate(self, messages, stop=None, **kwargs):
+        index = len(self.calls)
+        self.calls.append((messages, kwargs, current_thread().name))
+        message = self.answers[index] if index < len(self.answers) else AIMessage(content="done")
+        return ChatResult(generations=[ChatGeneration(message=message)])
+
+
+class Observer:
+    def __init__(self):
+        self.events = []
+        self.deliveries = []
+
+    async def emit(self, kind, payload):
+        self.events.append((kind, payload))
+
+    async def delivery(self, spec, generated):
+        self.deliveries.append((spec["work_id"], generated))
+
+
+class RecordingScheduler(WorkScheduler):
+    def __init__(self):
+        self.specs = []
+        self.blocking = []
+
+    async def run(self, spec, executor):
+        self.specs.append(json.loads(json.dumps(spec, allow_nan=False)))
+        self.blocking.append(executor.is_blocking(spec))
+        return await super().run(spec, executor)
+
+
+@tool
+def quantity(amount: int) -> str:
+    """Return a validated integer quantity."""
+    return str(amount)
+
+
+def test_json_boundary_and_binding_kwargs_reach_physical_provider():
+    model = EchoModel(answers=[
+        AIMessage(content="", tool_calls=[{"name": "quantity", "args": {"amount": 4}, "id": "q"}]),
+        AIMessage(content="done"),
+    ])
+    scheduler = RecordingScheduler()
+    observer = Observer()
+    engine = StepEngine(name="test", model=model, prompt="system", tools=[quantity],
+                        scheduler=scheduler, observer=observer)
+    result = engine.invoke({"messages": [("user", "hello")]},
+                           {"metadata": {"task_id": "t", "node_run_id": "n"}})
+    assert result["messages"][-1].content == "done"
+    assert [spec["kind"] for spec in scheduler.specs] == ["model", "tool", "model"]
+    first = scheduler.specs[0]
+    assert first["task_id"] == "t" and first["node_run_id"] == "n" and first["step_index"] == 1
+    assert first["request"]["system"] == "system"
+    assert first["request"]["model_settings"]["tool_choice"] == "auto"
+    assert model.calls[0][1]["tools"] == first["request"]["tools"]
+    assert scheduler.blocking == [True, True, True]
+    assert model.calls[0][2] != current_thread().name
+    assert all(generated for _, generated in observer.deliveries)
+
+
+def test_explicit_cache_does_not_claim_a_second_provider_call():
+    model = EchoModel(cache=InMemoryCache())
+    observer = Observer()
+    engine = StepEngine(name="cached", model=model, prompt="system", observer=observer)
+    first = engine.invoke({"messages": [("user", "same")]})
+    second = engine.invoke({"messages": [("user", "same")]})
+    assert first["messages"][-1].content == second["messages"][-1].content == "done"
+    assert len(model.calls) == 1
+    assert [generated for _, generated in observer.deliveries] == [True, False]
+    first["messages"][-1].content = "caller mutation"
+    assert engine.invoke({"messages": [("user", "same")]})["messages"][-1].content == "done"
+
+
+def test_tool_validation_is_visible_to_the_next_model_step():
+    model = EchoModel(answers=[
+        AIMessage(content="", tool_calls=[{"name": "quantity", "args": {"amount": "invalid"}, "id": "q1"}]),
+        AIMessage(content="", tool_calls=[{"name": "quantity", "args": {"amount": 7}, "id": "q2"}]),
+        AIMessage(content="done"),
+    ])
+    observer = Observer()
+    engine = StepEngine(name="recover", model=model, prompt="system", tools=[quantity], observer=observer)
+    result = engine.invoke({"messages": [("user", "quantity")]})
+    feedback = [message for message in result["messages"] if isinstance(message, ToolMessage)]
+    assert [message.status for message in feedback] == ["error", "success"]
+    assert "amount" in feedback[0].content and feedback[1].content == "7"
+    second_context = [payload for kind, payload in observer.events if kind == "step.context"][1]
+    assert any(item["type"] == "tool" and "amount" in item["data"]["content"]
+               for item in second_context["messages"])
+    assert any(kind == "tool.error" for kind, _ in observer.events)
+
+
+class BrokenMiddleware(AgentMiddleware):
+    async def awrap_model_call(self, request, handler):
+        raise RuntimeError("middleware broke")
+
+
+class PassThrough(AgentMiddleware):
+    async def awrap_model_call(self, request, handler):
+        return await handler(request)
+
+
+class FailingModel(EchoModel):
+    def _generate(self, messages, stop=None, **kwargs):
+        raise TimeoutError("provider timeout")
+
+
+def test_middleware_failure_is_located_without_relabeling_provider_failure():
+    observer = Observer()
+    engine = StepEngine(name="bad", model=EchoModel(), prompt="system",
+                        middleware=[BrokenMiddleware()], observer=observer)
+    with pytest.raises(RuntimeError):
+        engine.invoke({"messages": [("user", "hello")]})
+    diagnostics = [payload for kind, payload in observer.events if kind == "agent.failure"]
+    assert diagnostics[0]["unit"] == "middleware"
+    assert diagnostics[0]["code_location"].endswith("BrokenMiddleware.wrap_model_call")
+
+    observer = Observer()
+    engine = StepEngine(name="timeout", model=FailingModel(), prompt="system",
+                        middleware=[PassThrough()], observer=observer)
+    with pytest.raises(TimeoutError):
+        engine.invoke({"messages": [("user", "hello")]})
+    assert not any(kind == "agent.failure" and payload["unit"] == "middleware"
+                   for kind, payload in observer.events)
+    assert any(kind == "model.error" for kind, _ in observer.events)
+
+
+class CompositeBinding(EchoModel):
+    def bind_tools(self, tools, **kwargs):
+        return RunnableLambda(lambda messages: AIMessage(content="hidden"))
+
+
+def test_unsupported_binding_fails_before_admission_with_model_location():
+    scheduler = RecordingScheduler()
+    observer = Observer()
+    engine = StepEngine(name="unsupported", model=CompositeBinding(), prompt="system",
+                        tools=[quantity], scheduler=scheduler, observer=observer)
+    with pytest.raises(TypeError, match="standard RunnableBinding"):
+        engine.invoke({"messages": [("user", "hello")]})
+    assert scheduler.specs == []
+    assert any(kind == "agent.failure" and payload["unit"] == "model"
+               for kind, payload in observer.events)
+
+
+def test_control_failure_is_never_converted_to_tool_feedback():
+    @tool
+    def cancelled() -> str:
+        """Fail with a host cancellation signal."""
+        raise ExecutionControlError("cancelled")
+
+    model = EchoModel(answers=[
+        AIMessage(content="", tool_calls=[{"name": "cancelled", "args": {}, "id": "stop"}]),
+    ])
+    engine = StepEngine(name="cancel", model=model, prompt="system", tools=[cancelled],
+                        middleware=[ToolErrorMiddleware()])
+    with pytest.raises(ExecutionControlError):
+        engine.invoke({"messages": [("user", "hello")]})
+    assert len(model.calls) == 1
+
+
+def test_stream_emits_each_completed_model_and_tool_step():
+    model = EchoModel(answers=[
+        AIMessage(content="", tool_calls=[{"name": "quantity", "args": {"amount": 5}, "id": "q"}]),
+        AIMessage(content="done"),
+    ])
+    engine = StepEngine(name="stream", model=model, prompt="system", tools=[quantity])
+    iterator = engine.stream({"messages": [("user", "hello")]})
+    assert list(next(iterator)) == ["model"]
+    assert len(model.calls) == 1
+    assert list(next(iterator)) == ["tools"]
+    assert len(model.calls) == 1
+    assert list(next(iterator)) == ["model"]
+    with pytest.raises(StopIteration):
+        next(iterator)
+
+
+def test_step_limit_stops_before_the_next_model_request():
+    model = EchoModel(answers=[
+        AIMessage(content="", tool_calls=[{"name": "quantity", "args": {"amount": 5}, "id": "q"}]),
+    ])
+    engine = StepEngine(name="bounded", model=model, prompt="system", tools=[quantity])
+    with pytest.raises(StepLimitError):
+        engine.invoke({"messages": [("user", "hello")]}, {"recursion_limit": 1})
+    assert len(model.calls) == 1

@@ -5,8 +5,7 @@ from langchain_core.messages import ToolMessage
 from langchain_core.tools import InjectedToolArg, tool
 from pydantic import BaseModel
 
-from agent_factory.middleware import AgentMiddleware
-from tools import ToolRuntime, ToolUpdate
+from agent_factory.middleware import AgentMiddleware, ToolRuntime, ToolUpdate
 
 
 class Todo(BaseModel):

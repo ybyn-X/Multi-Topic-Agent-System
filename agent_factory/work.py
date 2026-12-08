@@ -60,6 +60,7 @@ class WorkExecutor:
         self.model_settings = dict(model_settings or {})
         self.client = model.bind_tools(self.tools) if model is not None and self.tools else model
         self._generated = set()
+        self.before_generate = None
         if model is not None:
             if isinstance(self.client, RunnableBinding) and isinstance(self.client.bound, BaseChatModel):
                 self.model = self.client.bound
@@ -152,6 +153,8 @@ class WorkExecutor:
                 return self._cached_message(hit)
         if self.model.rate_limiter is not None:
             self.model.rate_limiter.acquire(blocking=True)
+        if self.before_generate is not None:
+            self.before_generate()
         self._generated.add(spec["work_id"])
         result = self.model._generate(messages, **kwargs)
         if cache is not None:
@@ -168,6 +171,8 @@ class WorkExecutor:
                 return self._cached_message(hit)
         if self.model.rate_limiter is not None:
             await self.model.rate_limiter.aacquire(blocking=True)
+        if self.before_generate is not None:
+            self.before_generate()
         self._generated.add(spec["work_id"])
         result = await self.model._agenerate(messages, **kwargs)
         if cache is not None:

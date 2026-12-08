@@ -74,7 +74,13 @@ class StepEngine:
                 })
                 raise
 
-    async def _wrapped(self, kind, request, terminal):
+    async def _component_failure(self, unit, location, error, step_index):
+        await self._emit("agent.failure", {
+            "unit": unit, "step_index": step_index, "code_location": location,
+            "error_type": type(error).__name__, "detail": str(error),
+        })
+
+    async def _wrapped(self, kind, request, terminal, step_index):
         handler = terminal
         for layer in reversed(self.middleware):
             inner = handler
@@ -84,15 +90,36 @@ class StepEngine:
             sync_override = getattr(type(layer), f"wrap_{kind}_call") is not getattr(AgentMiddleware, f"wrap_{kind}_call")
 
             async def wrapped(value, inner=inner, async_method=async_method, sync_method=sync_method,
-                              async_override=async_override, sync_override=sync_override):
-                if async_override:
-                    return await async_method(value, inner)
-                if sync_override:
-                    loop = asyncio.get_running_loop()
-                    def call(next_request):
-                        return asyncio.run_coroutine_threadsafe(inner(next_request), loop).result()
-                    return await asyncio.to_thread(sync_method, value, call)
-                return await inner(value)
+                              async_override=async_override, sync_override=sync_override, layer=layer):
+                downstream = []
+                async def tracked(next_request):
+                    try:
+                        return await inner(next_request)
+                    except BaseException as exc:
+                        downstream.append(exc)
+                        raise
+                try:
+                    if async_override:
+                        return await async_method(value, tracked)
+                    if sync_override:
+                        loop = asyncio.get_running_loop()
+                        def call(next_request):
+                            return asyncio.run_coroutine_threadsafe(tracked(next_request), loop).result()
+                        return await asyncio.to_thread(sync_method, value, call)
+                    return await tracked(value)
+                except ExecutionControlError:
+                    raise
+                except Exception as exc:
+                    current = exc
+                    chain = set()
+                    while current is not None and id(current) not in chain:
+                        chain.add(id(current))
+                        current = current.__cause__ or current.__context__
+                    if not any(id(error) in chain for error in downstream):
+                        await self._component_failure(
+                            "middleware", f"{type(layer).__module__}:{type(layer).__qualname__}.wrap_{kind}_call",
+                            exc, step_index)
+                    raise
             handler = wrapped
         return await handler(request)
 
@@ -117,6 +144,15 @@ class StepEngine:
         if spec["kind"] == "model":
             await self._observe("delivery", spec, executor.was_generated(spec["work_id"]))
         await self._observe("after_work", spec, result)
+        if spec["kind"] == "tool":
+            if isinstance(result, ToolUpdate):
+                payload = {"result_type": "command"}
+            elif isinstance(result, ToolMessage) and isinstance(result.content, str):
+                payload = {"result_type": "text", "line_count": len(result.content.splitlines())}
+            else:
+                payload = {"result_type": "blocks"}
+            kind = "tool.error" if isinstance(result, ToolMessage) and result.status == "error" else "tool.result"
+            await self._emit(kind, {**fields, **payload})
         return result
 
     @staticmethod
@@ -149,11 +185,15 @@ class StepEngine:
 
     async def _steps(self, input, config):
         config = self._prepare_config(config)
-        state = deepcopy(input)
-        incoming = state.get("messages", [])
-        if isinstance(incoming, BaseMessage):
-            incoming = [incoming]
-        state["messages"] = convert_to_messages(incoming)
+        try:
+            state = deepcopy(input)
+            incoming = state.get("messages", [])
+            if isinstance(incoming, BaseMessage):
+                incoming = [incoming]
+            state["messages"] = convert_to_messages(incoming)
+        except Exception as exc:
+            await self._component_failure("prompt", "agent_factory.step_engine:StepEngine._steps", exc, 1)
+            raise
         state.setdefault("promoted_tools", [])
         runtime = ToolRuntime(self.tools, state, config, "")
         limit = config.get("recursion_limit", 50)
@@ -179,24 +219,34 @@ class StepEngine:
                         "error_type": type(exc).__name__, "detail": str(exc),
                     })
                     raise
-                spec = make_work("model", {
-                    "system": system, "messages": messages_to_dict(current.messages),
-                    "tools": [convert_to_openai_tool(tool) for tool in current.tools],
-                    "model_settings": executor.model_settings,
-                }, step_index, config)
+                try:
+                    spec = make_work("model", {
+                        "system": system, "messages": messages_to_dict(current.messages),
+                        "tools": [convert_to_openai_tool(tool) for tool in current.tools],
+                        "model_settings": executor.model_settings,
+                    }, step_index, config)
+                except Exception as exc:
+                    await self._component_failure("prompt", "agent_factory.work:make_work", exc, step_index)
+                    raise
                 result = await self._run_work(spec, executor)
                 if not isinstance(result, AIMessage):
-                    raise TypeError("Model adapter must return AIMessage")
+                    error = TypeError("Model adapter must return AIMessage")
+                    await self._component_failure("model", "agent_factory.step_engine:StepEngine.model_call",
+                                                  error, step_index)
+                    raise error
                 await self._emit("model.output", {
                     "step_index": step_index, "work_id": spec["work_id"],
                     "message": message_to_dict(result),
                 })
                 return ModelResponse(result=[result])
 
-            response = await self._wrapped("model", request, model_call)
+            response = await self._wrapped("model", request, model_call, step_index)
             messages = response.result if isinstance(response, ModelResponse) else [response]
             if not messages or not all(isinstance(message, AIMessage) for message in messages):
-                raise TypeError("Model middleware must return ModelResponse or AIMessage")
+                error = TypeError("Model middleware must return ModelResponse or AIMessage")
+                await self._component_failure("middleware", "agent_factory.step_engine:StepEngine._wrapped",
+                                              error, step_index)
+                raise error
             state["messages"].extend(messages)
             await self._hooks("after_model", state, runtime, step_index)
             yield {"model": {"messages": messages}}, state
@@ -230,7 +280,7 @@ class StepEngine:
                             return feedback
                         raise
 
-                result = await self._wrapped("tool", tool_request, tool_call)
+                result = await self._wrapped("tool", tool_request, tool_call, step_index)
                 if isinstance(result, ToolUpdate):
                     prior = len(state["messages"])
                     self._merge(state, result.update)

@@ -1,12 +1,8 @@
 """Filter deferred tools using discovery state belonging to each conversation."""
 
 from collections.abc import Awaitable, Callable, Iterable
-from typing import Annotated, Any, NotRequired
+from typing import Any
 
-from typing import TypedDict
-
-class AgentState(TypedDict):
-    messages: list
 from agent_factory.middleware import AgentMiddleware
 from agent_factory.middleware import ModelCallResult, ModelRequest, ModelResponse
 from langchain_core.messages import ToolMessage
@@ -19,14 +15,8 @@ def merge_promoted(left: list[str], right: list[str]) -> list[str]:
     return list(dict.fromkeys([*left, *right]))
 
 
-class DiscoveryAgentState(AgentState):
-    promoted_tools: NotRequired[Annotated[list[str], merge_promoted]]
-
-
 class DeferredMiddleware(AgentMiddleware):
     """控制延迟工具的 schema 可见性和实际调用。"""
-
-    state_schema = DiscoveryAgentState
 
     def __init__(self, deferred_names: Iterable[str]):
         names = tuple(deferred_names)
