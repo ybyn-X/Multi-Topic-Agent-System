@@ -362,7 +362,7 @@ def test_cancelled_sync_wrapper_rejects_late_handler_and_keeps_real_worker_track
             wrapper.release.set()
             await asyncio.to_thread(wrapper.finished.wait, 1)
         while scheduler.pending:
-            await asyncio.gather(*scheduler.pending, return_exceptions=True)
+            await asyncio.wait(tuple(scheduler.pending))
         assert len(wrapper.rejections) == 2
         assert model.calls == []
         assert observer.events == []
@@ -417,6 +417,25 @@ def test_sync_wrapper_cancellation_waits_for_entered_handler_cleanup_before_drai
         finally:
             scheduler.release_cleanup.set()
         while scheduler.pending:
-            await asyncio.gather(*scheduler.pending, return_exceptions=True)
+            await asyncio.wait(tuple(scheduler.pending))
 
     asyncio.run(scenario())
+
+def misleading_model_constructor():
+    raise ValueError("invalid prompt")
+
+
+def test_factory_model_constructor_error_uses_structured_unit_not_error_text(tmp_path):
+    from agent_factory import AgentConfigurationError, AgentFactory
+
+    directory = tmp_path / "agents" / "misleading"
+    directory.mkdir(parents=True)
+    (directory / "SOUL.md").write_text("valid system prompt", encoding="utf-8")
+    (directory / "config.toml").write_text(
+        '[model]\nref = "tests.test_step_engine:misleading_model_constructor"\n', encoding="utf-8",
+    )
+    with pytest.raises(AgentConfigurationError) as caught:
+        AgentFactory(config_dir=tmp_path).create("misleading")
+    assert str(caught.value.__cause__) == "invalid prompt"
+    assert caught.value.unit == "model"
+    assert caught.value.stage == "model configuration"

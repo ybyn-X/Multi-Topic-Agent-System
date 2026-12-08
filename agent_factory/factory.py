@@ -82,13 +82,13 @@ class AgentFactory:
     def create_from_definition(self, definition: AgentDefinition, *, model_name: Any = None) -> Agent:
         """Assemble fresh components from a previously loaded TOML definition."""
         model = model_name
-        with _assembly_stage(definition.name, "model configuration"):
+        with _assembly_stage(definition.name, "model configuration", unit="model"):
             if model is None:
                 model = construct(definition.model, BaseChatModel)
             elif not isinstance(model, BaseChatModel):
                 raise TypeError("model_name must be a BaseChatModel instance")
 
-        with _assembly_stage(definition.name, "prompt configuration"):
+        with _assembly_stage(definition.name, "prompt configuration", unit="prompt"):
             prompt = definition.prompt_path.read_text(encoding="utf-8-sig").strip()
             if not prompt:
                 raise ValueError(f"{definition.prompt_path.name} must not be empty")
@@ -97,19 +97,21 @@ class AgentFactory:
                 sections = [f"### {skill.name}\n{skill.content}" for skill in skills]
                 prompt += "\n\n## Enabled skills\n\n" + "\n\n".join(sections)
 
-        with _assembly_stage(definition.name, "tool configuration"):
+        with _assembly_stage(definition.name, "tool configuration", unit="tools"):
             tools = [load_tool(name, spec) for name, spec in definition.tools.items()]
 
-        with _assembly_stage(definition.name, "middleware configuration"):
+        with _assembly_stage(definition.name, "middleware configuration", unit="middleware"):
             middlewares = [construct(spec, AgentMiddleware) for spec in definition.middleware]
 
-        with _assembly_stage(definition.name, "StepEngine assembly"):
+        with _assembly_stage(definition.name, "tool validation", unit="tools"):
             names = _check_tool_names(tools, middlewares)
+        with _assembly_stage(definition.name, "middleware validation", unit="middleware"):
             for spec, middleware in zip(definition.middleware, middlewares, strict=True):
                 if spec["ref"] == DEFERRED_MIDDLEWARE_REF:
                     missing = middleware.deferred_names - names
                     if missing:
                         raise ValueError(f"Unknown deferred tools: {sorted(missing)}")
+        with _assembly_stage(definition.name, "StepEngine assembly", unit="middleware"):
             return StepEngine(
                 scheduler=self._scheduler, observer=self._observer,
                 name=definition.name, model=model, prompt=prompt, tools=tools,
@@ -118,12 +120,14 @@ class AgentFactory:
 
 
 @contextmanager
-def _assembly_stage(agent_name: str, stage: str) -> Iterator[None]:
+def _assembly_stage(agent_name: str, stage: str, *, unit: str) -> Iterator[None]:
     """为底层异常补充 Agent 名称和失败阶段。"""
     try:
         yield
     except Exception as exc:
-        raise AgentConfigurationError(f"agent {agent_name!r} {stage} failed: {exc}") from exc
+        raise AgentConfigurationError(
+            f"agent {agent_name!r} {stage} failed: {exc}", unit=unit, stage=stage,
+        ) from exc
 
 
 def _check_tool_names(
