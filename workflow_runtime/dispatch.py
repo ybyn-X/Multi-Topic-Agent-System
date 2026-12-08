@@ -109,6 +109,8 @@ class _BoundedDispatch:
                 await emit('work.queued')
                 admitted = await asyncio.shield(waiter)
             except BaseException:
+                # Failed/expired waiters still spent real time in the FIFO queue.
+                measurement['queue_ns'] = perf_counter_ns() - arrived
                 if waiter.done():
                     self._release()  # Cancel raced with a handoff.
                 else:

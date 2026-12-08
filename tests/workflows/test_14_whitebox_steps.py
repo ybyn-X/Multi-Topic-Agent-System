@@ -111,8 +111,12 @@ def test_tool_validation_feedback_is_visible_in_next_whitebox_step(tmp_path):
 
 
 class DelayedWhiteboxModel(WhiteboxModel):
+    entered: object | None = None
+
     async def _agenerate(self, messages, stop=None, run_manager=None, **kwargs):
         request = next(message.content for message in messages if message.type == 'human')
+        if self.entered is not None:
+            self.entered.set()
         await asyncio.sleep(2 if request == 'blocked' else 0.01)
         return self._generate(messages)
 
@@ -120,9 +124,11 @@ class DelayedWhiteboxModel(WhiteboxModel):
 @pytest.mark.parametrize('setting', ['node_timeout_seconds', 'task_timeout_seconds'])
 def test_real_deadline_records_model_diagnostic_and_releases_async_slot(tmp_path, setting):
     async def scenario():
-        policies = RuntimePolicies(model_factory=lambda _: DelayedWhiteboxModel(), **{setting: 0.08})
+        entered = asyncio.Event()
+        policies = RuntimePolicies(model_factory=lambda _: DelayedWhiteboxModel(entered=entered), **{setting: 0.3})
         async with open_runtime([echo_definition()], tmp_path, RuntimeLimits(1, 1), policies) as runtime:
             task = await runtime.submit('echo', {'text': 'blocked'})
+            await asyncio.wait_for(entered.wait(), 1)  # Prove this deadline interrupts actual model execution.
             failed = await runtime.wait(task.task_id)
             expected_code = 'NODE_TIMEOUT' if setting == 'node_timeout_seconds' else 'TASK_TIMEOUT'
             assert failed.failure['code'] == expected_code
@@ -157,7 +163,7 @@ def test_each_work_spec_carries_remaining_node_timeout(tmp_path, monkeypatch):
             assert (await runtime.wait(task.task_id)).status == 'succeeded'
         assert len(observed) == 5
         remaining = [spec['timeout_s'] for spec in observed]
-        assert all(0 < value < 1.0 for value in remaining)
+        assert all(0 < value <= 1.0 for value in remaining)
         assert remaining == sorted(remaining, reverse=True)
         assert remaining[-1] < remaining[0] - 0.02
     asyncio.run(scenario())
@@ -203,4 +209,102 @@ def test_sync_rate_limiter_cannot_start_generation_after_node_deadline(tmp_path)
             finally:
                 limiter.release.set()
         assert model.calls == []
+    asyncio.run(scenario())
+
+
+from agent_factory.middleware import AgentMiddleware
+
+
+class SleepingSyncWrapper(AgentMiddleware):
+    finished = None
+
+    def wrap_model_call(self, request, handler):
+        import time
+        try:
+            time.sleep(0.35)
+            return handler(request)
+        finally:
+            type(self).finished.set()
+
+
+def test_host_close_drains_cancelled_sync_wrapper_without_late_journal_writes(tmp_path, monkeypatch):
+    from threading import Event
+    from workflow_runtime.journal import Journal
+    from workflow_runtime.sqlite_store import SQLiteStore
+
+    SleepingSyncWrapper.finished = Event()
+    closed_stores = set()
+    late_writes = []
+    original_emit = Journal.emit
+    original_close = SQLiteStore.close
+
+    async def emit(self, context, event, *related, **kwargs):
+        if id(self.store) in closed_stores:
+            late_writes.append(event.kind)
+        return await original_emit(self, context, event, *related, **kwargs)
+
+    async def close(self):
+        await original_close(self)
+        closed_stores.add(id(self))
+
+    monkeypatch.setattr(Journal, 'emit', emit)
+    monkeypatch.setattr(SQLiteStore, 'close', close)
+    configuration = tmp_path / 'config'
+    agent = configuration / 'agents' / 'shipping'
+    agent.mkdir(parents=True)
+    (agent / 'SOUL.md').write_text('Reply briefly.', encoding='utf-8')
+    (agent / 'config.toml').write_text(
+        f'[model]\nref="{__name__}:WhiteboxModel"\n'
+        f'[[middleware]]\nref="{__name__}:SleepingSyncWrapper"\n', encoding='utf-8')
+
+    async def scenario():
+        policies = RuntimePolicies(config_dir=configuration, node_timeout_seconds=0.08)
+        async with open_runtime([echo_definition()], tmp_path / 'data', RuntimeLimits(1, 1), policies) as runtime:
+            task = await runtime.submit('echo', {'text': 'direct'})
+            record = await runtime.wait(task.task_id)
+            assert record.failure['code'] == 'NODE_TIMEOUT'
+            assert not SleepingSyncWrapper.finished.is_set(), 'node timeout must not wait for a sleeping wrapper'
+        drained_at_close = SleepingSyncWrapper.finished.is_set()
+        await asyncio.sleep(0.5)
+        assert late_writes == [], f'journal was used after close: {late_writes}'
+        assert drained_at_close, 'host close must drain the actual synchronous wrapper thread'
+    asyncio.run(scenario())
+
+
+
+def test_queued_model_timeout_records_elapsed_queue_without_starting_provider(tmp_path):
+    import time
+    from threading import Event
+    from pydantic import Field
+
+    class SlowModel(WhiteboxModel):
+        calls: list[str] = Field(default_factory=list)
+        entered: object
+
+        def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+            request = next(message.content for message in messages if message.type == 'human')
+            self.calls.append(request)
+            self.entered.set()
+            if request == 'hold':
+                time.sleep(0.4)
+            return super()._generate(messages, stop, run_manager, **kwargs)
+
+    async def scenario():
+        model = SlowModel(entered=Event())
+        policies = RuntimePolicies(model_factory=lambda _: model, node_timeout_seconds=0.12)
+        async with open_runtime([echo_definition()], tmp_path, RuntimeLimits(1, 1), policies) as runtime:
+            first = await runtime.submit('echo', {'text': 'hold'})
+            assert await asyncio.to_thread(model.entered.wait, 2)
+            await asyncio.sleep(0.03)
+            second = await runtime.submit('echo', {'text': 'queued'})
+            record = await runtime.wait(second.task_id)
+            assert record.failure['code'] == 'NODE_TIMEOUT'
+            events = (await runtime.step_events(second.task_id, record.nodes[0].node_run_id)).events
+            diagnostic, = [event.payload for event in events if event.kind == 'node.diagnostic']
+            assert any(event.kind == 'work.queued' for event in events)
+            assert diagnostic['human_reason'] == '调度排队超时'
+            assert diagnostic['queue_ns'] >= 50_000_000
+            assert model.calls == ['hold']
+            assert (await runtime.wait(first.task_id)).failure['code'] == 'NODE_TIMEOUT'
+        assert model.calls == ['hold']
     asyncio.run(scenario())

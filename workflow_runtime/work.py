@@ -24,6 +24,19 @@ class WorkScheduler:
     def _host(self, coroutine):
         return asyncio.run_coroutine_threadsafe(coroutine, self._loop).result()
 
+    def track_background(self, task):
+        """Keep real synchronous wrapper/driver work alive until host shutdown drains it."""
+        if task in self.pending:
+            return
+        self.pending.add(task)
+
+        def settled(done):
+            self.pending.discard(done)
+            if not done.cancelled():
+                done.exception()
+
+        task.add_done_callback(settled)
+
     async def run(self, spec, executor):
         # The transport carries the remaining shared budget, never a reset node budget.
         now = self._loop.time()
@@ -89,12 +102,7 @@ class WorkScheduler:
             # A cancelled waiter cannot stop a real thread. The host drains this set
             # before closing SQLite, so late usage and failure writes remain durable.
             task = asyncio.create_task(execute())
-            self.pending.add(task)
-            def settled(done):
-                self.pending.discard(done)
-                if not done.cancelled():
-                    done.exception()
-            task.add_done_callback(settled)
+            self.track_background(task)
             return await asyncio.shield(task)
 
         try:
