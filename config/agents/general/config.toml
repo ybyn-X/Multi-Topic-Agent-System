@@ -18,4 +18,4 @@ ref = "middleware.deferred_middleware:DeferredMiddleware"
 deferred_names = ["write_file", "str_replace"]
 
 [[middleware]]
-ref = "langchain.agents.middleware:TodoListMiddleware"
+ref = "middleware.todo:TodoListMiddleware"

@@ -1,15 +1,15 @@
-"""统一解析组件并调用官方 ``create_agent`` 完成 Agent 组装。"""
+"""统一解析组件并直接组装白盒 StepEngine。"""
 
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
-from langchain.agents.middleware import AgentMiddleware
+from .middleware import AgentMiddleware
 from langchain_core.language_models import BaseChatModel
 
 from ._loading import construct
-from .builder import LangChainBuilder
+from .step_engine import StepEngine
 from .configuration import load_definition
 from .contracts import Agent, AgentCapabilities, AgentConfigurationError, AgentDefinition
 from .skill import load_skill
@@ -23,10 +23,11 @@ DEFAULT_CONFIG_DIR = Path(__file__).resolve().parent.parent / "config"
 class AgentFactory:
     """从命名目录组装可调用 Agent，对外隐藏底层框架实现。"""
 
-    def __init__(self, *, config_dir: Path | None = None, builder: LangChainBuilder | None = None):
+    def __init__(self, *, config_dir: Path | None = None, scheduler=None, observer=None):
         """初始化工厂；未指定时使用项目内置的默认配置目录。"""
         self._config_dir = Path(config_dir or DEFAULT_CONFIG_DIR).resolve()
-        self._builder = builder if builder is not None else LangChainBuilder()
+        self._scheduler = scheduler
+        self._observer = observer
 
     def list_agents(self) -> tuple[str, ...]:
         """列出当前配置目录下已注册的 Agent 名称。"""
@@ -72,10 +73,11 @@ class AgentFactory:
         *,
         model_name: Any = None,
         config_dir: Path | None = None,
-        builder: LangChainBuilder | None = None,
+        scheduler=None,
+        observer=None,
     ) -> Agent:
         """读取 config/agents/<name>/config.toml 和 SOUL.md 并组装 Agent。"""
-        return cls(config_dir=config_dir, builder=builder).create(agent_name, model_name=model_name)
+        return cls(config_dir=config_dir, scheduler=scheduler, observer=observer).create(agent_name, model_name=model_name)
 
     def create_from_definition(self, definition: AgentDefinition, *, model_name: Any = None) -> Agent:
         """Assemble fresh components from a previously loaded TOML definition."""
@@ -101,14 +103,15 @@ class AgentFactory:
         with _assembly_stage(definition.name, "middleware configuration"):
             middlewares = [construct(spec, AgentMiddleware) for spec in definition.middleware]
 
-        with _assembly_stage(definition.name, "create_agent assembly"):
+        with _assembly_stage(definition.name, "StepEngine assembly"):
             names = _check_tool_names(tools, middlewares)
             for spec, middleware in zip(definition.middleware, middlewares, strict=True):
                 if spec["ref"] == DEFERRED_MIDDLEWARE_REF:
                     missing = middleware.deferred_names - names
                     if missing:
                         raise ValueError(f"Unknown deferred tools: {sorted(missing)}")
-            return self._builder.build(
+            return StepEngine(
+                scheduler=self._scheduler, observer=self._observer,
                 name=definition.name, model=model, prompt=prompt, tools=tools,
                 middleware=middlewares, metadata=definition.metadata,
             )

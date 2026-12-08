@@ -1,8 +1,8 @@
 """Expose recoverable tool failures without swallowing graph control flow."""
 
-from langchain.agents.middleware import AgentMiddleware
+from agent_factory.middleware import AgentMiddleware
 from langchain_core.messages import ToolMessage
-from langgraph.errors import GraphBubbleUp
+from agent_factory.work import ExecutionControlError
 
 
 class ToolErrorMiddleware(AgentMiddleware):
@@ -20,7 +20,7 @@ class ToolErrorMiddleware(AgentMiddleware):
     def wrap_tool_call(self, request, handler):
         try:
             return handler(request)
-        except GraphBubbleUp:
+        except ExecutionControlError:
             raise
         except (OSError, ValueError, UnicodeError) as exc:
             return self._error(request, exc)
@@ -28,7 +28,7 @@ class ToolErrorMiddleware(AgentMiddleware):
     async def awrap_tool_call(self, request, handler):
         try:
             return await handler(request)
-        except GraphBubbleUp:
+        except ExecutionControlError:
             raise
         except (OSError, ValueError, UnicodeError) as exc:
             return self._error(request, exc)

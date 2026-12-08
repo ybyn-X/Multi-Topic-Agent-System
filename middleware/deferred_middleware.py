@@ -3,12 +3,15 @@
 from collections.abc import Awaitable, Callable, Iterable
 from typing import Annotated, Any, NotRequired
 
-from langchain.agents import AgentState
-from langchain.agents.middleware import AgentMiddleware
-from langchain.agents.middleware.types import ModelCallResult, ModelRequest, ModelResponse
+from typing import TypedDict
+
+class AgentState(TypedDict):
+    messages: list
+from agent_factory.middleware import AgentMiddleware
+from agent_factory.middleware import ModelCallResult, ModelRequest, ModelResponse
 from langchain_core.messages import ToolMessage
-from langgraph.prebuilt.tool_node import ToolCallRequest
-from langgraph.types import Command
+from agent_factory.middleware import ToolCallRequest
+from agent_factory.middleware import ToolUpdate
 
 
 def merge_promoted(left: list[str], right: list[str]) -> list[str]:
@@ -20,7 +23,7 @@ class DiscoveryAgentState(AgentState):
     promoted_tools: NotRequired[Annotated[list[str], merge_promoted]]
 
 
-class DeferredMiddleware(AgentMiddleware[DiscoveryAgentState]):
+class DeferredMiddleware(AgentMiddleware):
     """控制延迟工具的 schema 可见性和实际调用。"""
 
     state_schema = DiscoveryAgentState
@@ -43,7 +46,7 @@ class DeferredMiddleware(AgentMiddleware[DiscoveryAgentState]):
     def wrap_model_call(self, request: ModelRequest, handler: Callable[[ModelRequest], ModelResponse]) -> ModelCallResult:
         return handler(self._prepare_request(request))
 
-    def wrap_tool_call(self, request: ToolCallRequest, handler: Callable[[ToolCallRequest], ToolMessage | Command]) -> ToolMessage | Command:
+    def wrap_tool_call(self, request: ToolCallRequest, handler: Callable[[ToolCallRequest], ToolMessage | ToolUpdate]) -> ToolMessage | ToolUpdate:
         name = str(request.tool_call.get("name") or "")
         if name in self._hidden(request.state):
             return ToolMessage(content=f"Tool '{name}' has not been promoted; call tool_research first.", tool_call_id=str(request.tool_call.get("id") or "missing_tool_call_id"), name=name, status="error")
@@ -52,7 +55,7 @@ class DeferredMiddleware(AgentMiddleware[DiscoveryAgentState]):
     async def awrap_model_call(self, request: ModelRequest, handler: Callable[[ModelRequest], Awaitable[ModelResponse]]) -> ModelCallResult:
         return await handler(self._prepare_request(request))
 
-    async def awrap_tool_call(self, request: ToolCallRequest, handler: Callable[[ToolCallRequest], Awaitable[ToolMessage | Command]]) -> ToolMessage | Command:
+    async def awrap_tool_call(self, request: ToolCallRequest, handler: Callable[[ToolCallRequest], Awaitable[ToolMessage | ToolUpdate]]) -> ToolMessage | ToolUpdate:
         name = str(request.tool_call.get("name") or "")
         if name in self._hidden(request.state):
             return ToolMessage(content=f"Tool '{name}' has not been promoted; call tool_research first.", tool_call_id=str(request.tool_call.get("id") or "missing_tool_call_id"), name=name, status="error")
