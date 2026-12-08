@@ -1,6 +1,8 @@
 """Build private, validated file snapshots before publishing service registrations."""
+from collections.abc import Iterable, Mapping
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
+from importlib import import_module
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -8,6 +10,9 @@ import tomllib
 
 from agent_factory import AgentFactory
 from agent_factory.factory import DEFAULT_CONFIG_DIR
+from workflow_runtime import WorkflowDefinition
+from workflow_runtime.compiler import compile_workflow
+from .reload_boundary import parse_workflow_module_ref
 from .routing import RouteRule, parse_rules
 
 
@@ -19,13 +24,58 @@ class AgentSnapshot:
     revision: int
     reload_at: str
     routes: tuple[RouteRule, ...] = ()
+    workflows: tuple[WorkflowDefinition, ...] = ()
 
     @property
     def names(self):
         return tuple(agent["name"] for agent in self.agents)
 
+    @property
+    def topics(self):
+        return self.names + tuple(workflow.topic for workflow in self.workflows)
 
-def prepare_snapshot(config_dir, default_agent, revision, lifetime, *, routes_file=None):
+
+def _load_workflow_definitions(references: Iterable[str], agent_names: Iterable[str]) -> tuple[WorkflowDefinition, ...]:
+    """Load and validate trusted workflow modules against registered agent names."""
+    known_agents = set(agent_names)
+    seen_topics = set(known_agents)
+    loaded: list[WorkflowDefinition] = []
+    for reference in references:
+        module_name, export_name = parse_workflow_module_ref(reference)
+        module = import_module(module_name)
+        exported = getattr(module, export_name)
+        if isinstance(exported, WorkflowDefinition):
+            candidates = [exported]
+        elif callable(exported):
+            produced = exported()
+            if isinstance(produced, WorkflowDefinition):
+                candidates = [produced]
+            elif isinstance(produced, Iterable) and not isinstance(produced, (str, bytes, bytearray, Mapping)):
+                candidates = list(produced)
+            else:
+                raise ValueError(f"Workflow factory {reference!r} returned an invalid object")
+            if not candidates:
+                raise ValueError(f"Workflow factory {reference!r} returned no workflows")
+        else:
+            raise ValueError(f"Workflow export {reference!r} must be a WorkflowDefinition or factory")
+
+        for definition in candidates:
+            if not isinstance(definition, WorkflowDefinition):
+                raise ValueError(f"Workflow export {reference!r} produced a non-WorkflowDefinition")
+            if not isinstance(definition.topic, str) or not definition.topic.strip():
+                raise ValueError("Workflow topic must be a non-empty string")
+            if definition.topic in seen_topics:
+                raise ValueError(f"Workflow topic conflicts with existing topic: {definition.topic}")
+            for node in definition.nodes:
+                if node.agent_name not in known_agents:
+                    raise ValueError(f"Workflow node references unknown agent: {node.agent_name}")
+            compile_workflow(definition)
+            seen_topics.add(definition.topic)
+            loaded.append(definition)
+    return tuple(loaded)
+
+
+def prepare_snapshot(config_dir, default_agent, revision, lifetime, *, routes_file=None, workflow_modules=()):
     """Copy only runtime configuration, preserving relative skill references.
 
     lifetime owns successful copies through host drain. Failed candidates are removed.
@@ -40,7 +90,6 @@ def prepare_snapshot(config_dir, default_agent, revision, lifetime, *, routes_fi
     route_path = Path(routes_file) if routes_file is not None else config_dir / "routes.toml"
     route_present = route_path.exists()
     route_content = route_path.read_bytes() if routes_file is not None or route_present else None
-    routes = parse_rules(route_content, names) if route_content is not None else ()
 
     def capture(path):
         # Normalize lexical '..' without following symlinks: copied references keep
@@ -93,6 +142,9 @@ def prepare_snapshot(config_dir, default_agent, revision, lifetime, *, routes_fi
             # Arbitrary metadata and component kwargs can contain credentials.
             description.pop("metadata")
             agents.append(description)
+        workflows = _load_workflow_definitions(workflow_modules, names)
+        all_topics = (*names, *(workflow.topic for workflow in workflows))
+        routes = parse_rules(route_content, all_topics) if route_content is not None else ()
         # Reject edits during collection/validation instead of publishing mixed files.
         if (names != factory.list_agents() or defaults_present != defaults.is_file()
                 or route_present != route_path.exists()
@@ -100,7 +152,7 @@ def prepare_snapshot(config_dir, default_agent, revision, lifetime, *, routes_fi
                 or any(path.read_bytes() != content for path, content in files.items())):
             raise ValueError("Configuration changed during reload")
         snapshot = AgentSnapshot(copied_config, tuple(agents), default_agent, revision,
-                                 datetime.now(timezone.utc).isoformat(), routes)
+                                 datetime.now(timezone.utc).isoformat(), routes, workflows)
     except BaseException:
         temporary.cleanup()
         raise

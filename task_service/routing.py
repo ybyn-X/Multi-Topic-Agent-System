@@ -80,7 +80,7 @@ def explicit_target(body, names):
 
 
 def select_route(body, snapshot):
-    target = explicit_target(body, snapshot.names)
+    target = explicit_target(body, getattr(snapshot, "topics", snapshot.names))
     if target is not None:
         return {"mode": "explicit", "topic": target}
     for rule in snapshot.routes:

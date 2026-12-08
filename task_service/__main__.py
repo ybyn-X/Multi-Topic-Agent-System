@@ -62,10 +62,15 @@ def application(settings_path, *, default_ui_dist=None):
         nonlocal snapshot
         # Retain old files until runtime.close drains every accepted task.
         with lifetime:
-            snapshot = prepare_snapshot(settings.config_dir, settings.selected_agent, 1, lifetime,
-                                        routes_file=settings.routes_file)
+            snapshot = prepare_snapshot(
+                settings.config_dir, settings.selected_agent, 1, lifetime,
+                routes_file=settings.routes_file, workflow_modules=settings.workflow_modules,
+            )
             async with open_runtime([], state_dir / "data", limits, policies) as runtime:
-                runtime.sync_topics([agent_topic(name) for name in snapshot.names], config_dir=snapshot.config_dir)
+                runtime.sync_topics(
+                    [agent_topic(name) for name in snapshot.names] + list(snapshot.workflows),
+                    config_dir=snapshot.config_dir,
+                )
                 workspace_dir.mkdir(parents=True, exist_ok=True)
                 app[RUNTIME] = runtime
                 yield
@@ -136,7 +141,7 @@ def application(settings_path, *, default_ui_dist=None):
         return web.json_response({"agents": snapshot.agents, "revision": snapshot.revision})
 
     async def get_topics(request):
-        return web.json_response({"topics": snapshot.names, "default_topic": snapshot.default_agent,
+        return web.json_response({"topics": snapshot.topics, "default_topic": snapshot.default_agent,
                                   "revision": snapshot.revision})
 
     async def reload_agents(request):
@@ -147,16 +152,21 @@ def application(settings_path, *, default_ui_dist=None):
         with ExitStack() as candidate_lifetime:
             try:
                 candidate_settings = read_settings(settings_path)
-                candidate = prepare_snapshot(settings.config_dir, candidate_settings.selected_agent,
-                                             snapshot.revision + 1, candidate_lifetime,
-                                             routes_file=candidate_settings.routes_file)
-                request.app[RUNTIME].sync_topics([agent_topic(name) for name in candidate.names],
-                                                 config_dir=candidate.config_dir)
+                candidate = prepare_snapshot(
+                    settings.config_dir, candidate_settings.selected_agent,
+                    snapshot.revision + 1, candidate_lifetime,
+                    routes_file=candidate_settings.routes_file,
+                    workflow_modules=candidate_settings.workflow_modules,
+                )
+                request.app[RUNTIME].sync_topics(
+                    [agent_topic(name) for name in candidate.names] + list(candidate.workflows),
+                    config_dir=candidate.config_dir,
+                )
             except Exception:
                 last_reload = {"at": attempted_at, "status": "failed"}
                 # Parser and plugin exceptions may contain credentials or file contents.
                 return web.json_response({"reloaded": False, "error": "RELOAD_REJECTED",
-                                          "detail": "Invalid service, Agent or route configuration; previous revision retained.",
+                                          "detail": "Invalid service, Agent, workflow or route configuration; previous revision retained.",
                                           "revision": snapshot.revision}, status=400)
             lifetime.enter_context(candidate_lifetime.pop_all())
             snapshot = candidate
@@ -166,7 +176,7 @@ def application(settings_path, *, default_ui_dist=None):
                                   "restart_required": restart_required(settings, candidate_settings)})
 
     def status_details():
-        return {"agent_count": len(snapshot.agents), "topic_count": len(snapshot.names),
+        return {"agent_count": len(snapshot.agents), "topic_count": len(snapshot.topics),
                 "revision": snapshot.revision, "reload_at": snapshot.reload_at,
                 "last_reload": last_reload,
                 "io_limits": {"active": settings.io_active_limit, "queued": settings.io_queue_limit}}
