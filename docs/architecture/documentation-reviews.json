@@ -126,6 +126,41 @@
         "docs/specs/task-execution.md": "3479288d39f0c9a0a44c10607391fe0f1525f513e5f62bb0036fe9bde4d398a4"
       },
       "reason": "仅放宽测试外层 wait_for 上限至 10s，运行时架构与任务执行契约无变化；已验证 test_13_execution_protection.py 24/24 通过。"
+    },
+    {
+      "rule": "workflow-events",
+      "base": "2fabae9ffe4577afc75b00f1e10375b4550b6505",
+      "sources": {
+        "tests/workflows/test_14_whitebox_steps.py": "4277104568536cff8ef9f78eab58bb1691e41bf977a3ef495c330a5cb8f7f5a4"
+      },
+      "documents": {
+        "docs/specs/event-query.md": "f810d0a5f8bf6dd2fc723ac1a72cf984043fa9c2ee3f85c547d59dcbcb5b35fa"
+      },
+      "reason": "将 test_14_whitebox_steps.py 中 5 个超短硬编码定时测试改为事件同步驱动与慢盘免疫预算，消除 Windows CI SQLite 慢盘偶发超时，事件查询契约无变化；已连续 5 轮 195/195 压测通过。"
+    },
+    {
+      "rule": "workflow-resources",
+      "base": "2fabae9ffe4577afc75b00f1e10375b4550b6505",
+      "sources": {
+        "tests/workflows/test_14_whitebox_steps.py": "4277104568536cff8ef9f78eab58bb1691e41bf977a3ef495c330a5cb8f7f5a4"
+      },
+      "documents": {
+        "docs/specs/resource-limits.md": "fc04c9d22d7ed9b780ac1c48445d63b4fac5fa203170894c77208c5d24bd35a1"
+      },
+      "reason": "仅加固 test_14_whitebox_steps.py 定时测试的启动同步与预算，资源限额、排队超时与槽位释放契约无变化；已连续 5 轮 195/195 压测通过。"
+    },
+    {
+      "rule": "workflow-runtime",
+      "base": "2fabae9ffe4577afc75b00f1e10375b4550b6505",
+      "sources": {
+        "tests/workflows/test_14_whitebox_steps.py": "4277104568536cff8ef9f78eab58bb1691e41bf977a3ef495c330a5cb8f7f5a4"
+      },
+      "documents": {
+        "docs/architecture/task-runtime.md": "f22c535cecba7beeacbea0bbd20a485aab2e394472202dcae066260ea333ced8",
+        "docs/domains/workflow.md": "1eaa2de325e50022101248ac5f7af4d3d8a656e652bbbe68748c8bbbd58ee4ae",
+        "docs/specs/task-execution.md": "3479288d39f0c9a0a44c10607391fe0f1525f513e5f62bb0036fe9bde4d398a4"
+      },
+      "reason": "仅加固 test_14_whitebox_steps.py 定时测试的启动同步与预算，运行时架构与任务执行契约无变化；已连续 5 轮 195/195 压测通过。"
     }
   ]
 }
