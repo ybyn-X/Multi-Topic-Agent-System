@@ -1,16 +1,16 @@
 {
   "schema_version": 1,
   "review": {
-    "at_utc": "2026-12-08T05:25:36+00:00",
-    "note": "archive-stage2-3: archive completed stage2 and superseded stage3 proposals into docs/plans/archive/ on top of ac5a8d1",
-    "git_head_at_review": "e47ebda8b5f4ca3cbdfe22c8c28c15ef459608e3"
+    "at_utc": "2026-12-08T06:08:42+00:00",
+    "note": "stage4-contracts: adopt strict no-dead-code full-replacement principle (remove LangChainBuilder/create_agent in V1-01, replace legacy single-task UI directly in V1-03) and lock SQLite events reuse, scoped white-box prompt exposure, pure-data WorkSpec, and pi TypeScript Extension bridge",
+    "git_head_at_review": "48b5a77b5b64c919967733f8c4579c50aaa283fb"
   },
   "files": {
     ".gitattributes": "d60f352d0db1404c70afb4bb8b2ca3fd1c610572aa40720e8a0b7baa7885418c",
     ".github/workflows/knowledge-check.yml": "05bc54e08805b74bdc89a22bd8053017b6ec4feb26d87e018010339407c8bedf",
     ".github/workflows/test.yml": "f3c2f2d5e70deca83a767e38576abeadf24f90fdb7e065a8401eb51d1aebde89",
     ".gitignore": "c82d3a6b9dacf35970453f770253fbce0f04e81a80b50f3eadf5d51c84873c0e",
-    "AGENTS.md": "2ae85cbed71e81f9f68927dc18cd50b71ac7aa97cf5233e598ef78cac856456f",
+    "AGENTS.md": "9869daa3dbe2ad416c4a36d35e5289aa65679544c2a68725bc9dc81711d5a985",
     "README.md": "efc09489ee1e6af391f02e2fea6f944b0345a2581264a078c9ab61cbb3f2a2c0",
     "agent_factory/__init__.py": "f3efccb906f2a12487d8b7aa8cb909f0084034e3971e5a307194dc5a1a6419ee",
     "agent_factory/_loading.py": "e5de73f291d740b98c4ec44ba7254937f2111c2c4a2be1855ef0599b58b54ae0",
@@ -77,7 +77,7 @@
     "docs/plans/archive/stage3-performance-resilience.md": "4b200cac3f704f48040dc050031a9c7e94dc95cdcb477965c45afc6d6f572e09",
     "docs/plans/current.md": "b40c7b87ce6f843ecd95e0a54b72948e5eb1b002f3f0461ce0cdcce3932a15ad",
     "docs/plans/proposals/TEMPLATE.md": "26a01cca3ebf87342fc4599d94ed791b2a03f23c63d3aa2626ab92020b2da635",
-    "docs/plans/proposals/stage4-whitebox-panoramic-v1.md": "be8d65a8ff053e7c5670a522a0b42dee787a31de31837ea94b3753adb8b57544",
+    "docs/plans/proposals/stage4-whitebox-panoramic-v1.md": "97ea3f08b8ee4892093a48ee37e71cfa116ce353858776a0baeb4251ccf2333a",
     "docs/specs/README.md": "4bce5aa35cee9758ea5301170a0ca79d1f7901756361645f5598b59f53df14b8",
     "docs/specs/agent-contract.md": "eeca57d2624e370ea5d4294b52f1ceca9756bca9e3149d257f0a128e56dc5bcb",
     "docs/specs/agent-workflow-usage.md": "7c0ed163e8c30bdccb7bc557f0e7f3def4ed8b90ac6e732b574e6d230095b0a5",
