@@ -91,6 +91,41 @@
         "docs/specs/task-execution.md": "3479288d39f0c9a0a44c10607391fe0f1525f513e5f62bb0036fe9bde4d398a4"
       },
       "reason": "仅消除白盒超时测试的启动竞态死锁，运行时架构与任务执行契约无变化；已连续 5 轮压测通过。"
+    },
+    {
+      "rule": "workflow-events",
+      "base": "5c38dad0b7578ab52f715a51439fdb4ce5438416",
+      "sources": {
+        "tests/workflows/test_13_execution_protection.py": "b86462dc6fc302d879fd568974162ba59bbf51336494d0be8c3c91e3022d9227"
+      },
+      "documents": {
+        "docs/specs/event-query.md": "f810d0a5f8bf6dd2fc723ac1a72cf984043fa9c2ee3f85c547d59dcbcb5b35fa"
+      },
+      "reason": "仅将 test_timeout_releases_slot_for_peer 外层 wait_for 上限从 3s 放宽至 10s 以容忍 Windows CI 瞬时磁盘抖动，事件查询契约无变化；已验证 test_13_execution_protection.py 24/24 通过。"
+    },
+    {
+      "rule": "workflow-resources",
+      "base": "5c38dad0b7578ab52f715a51439fdb4ce5438416",
+      "sources": {
+        "tests/workflows/test_13_execution_protection.py": "b86462dc6fc302d879fd568974162ba59bbf51336494d0be8c3c91e3022d9227"
+      },
+      "documents": {
+        "docs/specs/resource-limits.md": "fc04c9d22d7ed9b780ac1c48445d63b4fac5fa203170894c77208c5d24bd35a1"
+      },
+      "reason": "仅放宽测试外层 wait_for 上限至 10s，节点/任务 0.6s 超时语义与槽位释放契约无变化；已验证 test_13_execution_protection.py 24/24 通过。"
+    },
+    {
+      "rule": "workflow-runtime",
+      "base": "5c38dad0b7578ab52f715a51439fdb4ce5438416",
+      "sources": {
+        "tests/workflows/test_13_execution_protection.py": "b86462dc6fc302d879fd568974162ba59bbf51336494d0be8c3c91e3022d9227"
+      },
+      "documents": {
+        "docs/architecture/task-runtime.md": "f22c535cecba7beeacbea0bbd20a485aab2e394472202dcae066260ea333ced8",
+        "docs/domains/workflow.md": "1eaa2de325e50022101248ac5f7af4d3d8a656e652bbbe68748c8bbbd58ee4ae",
+        "docs/specs/task-execution.md": "3479288d39f0c9a0a44c10607391fe0f1525f513e5f62bb0036fe9bde4d398a4"
+      },
+      "reason": "仅放宽测试外层 wait_for 上限至 10s，运行时架构与任务执行契约无变化；已验证 test_13_execution_protection.py 24/24 通过。"
     }
   ]
 }

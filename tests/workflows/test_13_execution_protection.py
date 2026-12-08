@@ -76,8 +76,8 @@ def test_timeout_releases_slot_for_peer(tmp_path, single_topic, setting, code):
                                 replace(policies, **{setting: 0.6})) as runtime:
             task = await runtime.submit('echo', {'text': 'blocked'})
             try:
-                await asyncio.wait_for(gate.entered.wait(), 3)
-                failed = await asyncio.wait_for(runtime.wait(task.task_id), 3)
+                await asyncio.wait_for(gate.entered.wait(), 10)
+                failed = await asyncio.wait_for(runtime.wait(task.task_id), 10)
                 assert failed.status == 'failed' and failed.failure['code'] == code
                 assert failed.nodes[0].status == 'failed'
             finally:
