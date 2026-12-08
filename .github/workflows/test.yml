@@ -9,6 +9,7 @@ jobs:
     outputs:
       run_tests: ${{ steps.filter.outputs.run_tests }}
       run_frontend: ${{ steps.filter.outputs.run_frontend }}
+      run_pi: ${{ steps.filter.outputs.run_pi }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -27,6 +28,7 @@ jobs:
           if event == "workflow_dispatch":
               run_tests = True
               run_frontend = True
+              run_pi = True
           else:
               base = os.environ["PR_BASE_SHA"] if event == "pull_request" else os.environ["PUSH_BEFORE_SHA"]
               reachable = bool(base) and set(base) != {"0"} and subprocess.run(
@@ -38,16 +40,19 @@ jobs:
               if not base:
                   run_tests = True
                   run_frontend = True
+                  run_pi = True
               else:
                   diff = subprocess.run(["git", "diff", "--name-only", f"{base}..HEAD"], check=True, capture_output=True, text=True)
                   files = [line.strip() for line in diff.stdout.splitlines() if line.strip()]
                   ignored = lambda p: p.startswith("docs/plans/") or p == "docs/architecture/knowledge-baseline.json"
                   run_tests = any(not ignored(path) for path in files) if files else False
                   run_frontend = any(path.startswith("frontend/") or path == ".github/workflows/test.yml" for path in files)
+                  run_pi = any(path.startswith(("integrations/pi/", "task_service/")) or path == ".github/workflows/test.yml" for path in files)
 
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
               fh.write(f"run_tests={'true' if run_tests else 'false'}\n")
               fh.write(f"run_frontend={'true' if run_frontend else 'false'}\n")
+              fh.write(f"run_pi={'true' if run_pi else 'false'}\n")
           print(f"run_tests={'true' if run_tests else 'false'} run_frontend={'true' if run_frontend else 'false'}")
           PY
 
@@ -101,6 +106,34 @@ jobs:
           python -B "$source_dir/deploy/install.py" --revision "$GITHUB_SHA" --target "$root/release"
           test "$(cat "$root/release/REVISION")" = "$GITHUB_SHA"
           DEPLOY_TEST_PYTHON="$root/release/venv/bin/python" python -B -m pytest -q -s -p no:cacheprovider "$source_dir/tests/test_deployment.py"
+
+  pi:
+    needs: changes
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Skip pi checks when bridge and service are unchanged
+        if: needs.changes.outputs.run_pi != 'true'
+        run: echo "No pi bridge, service or workflow changes detected."
+      - uses: actions/checkout@v4
+        if: needs.changes.outputs.run_pi == 'true'
+      - uses: actions/setup-node@v4
+        if: needs.changes.outputs.run_pi == 'true'
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: integrations/pi/package-lock.json
+      - name: Require a TypeScript-only bridge
+        if: needs.changes.outputs.run_pi == 'true'
+        run: node -e "const cp=require('node:child_process');const files=cp.execFileSync('git',['ls-files','integrations/pi'],{encoding:'utf8'}).trim().split(/\r?\n/);if(files.some(p=>p.endsWith('.py')))process.exit(1)"
+      - if: needs.changes.outputs.run_pi == 'true'
+        run: npm --prefix integrations/pi ci
+      - if: needs.changes.outputs.run_pi == 'true'
+        run: npm --prefix integrations/pi run typecheck
+      - if: needs.changes.outputs.run_pi == 'true'
+        run: npm --prefix integrations/pi test
 
   frontend:
     needs: changes

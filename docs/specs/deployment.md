@@ -45,7 +45,7 @@ POSIX 系统使用 `python3.12 -B deploy/install.py --revision "$(git rev-parse 
 | 实例下的 `service.toml` | 由部署者维护 Agent、端口、I/O 活跃数和排队上限。部署配置独立于版本切换 |
 | 进程环境 | `TASK_API_TOKEN` 用于调用本机服务，取独立生成的随机令牌。`OPENAI_API_KEY` 用于样例模型；兼容服务可另设 `OPENAI_BASE_URL` 并在 Agent 配置指定对应模型 |
 | `state_dir/data/` | SQLite 任务记录与写宿主锁，服务账号可写。一个目录同时只运行一个写宿主 |
-| `state_dir/workspaces/` | 每次提交分配独立工作目录，受理回执中的 `workspace` 对应该目录名 |
+| `state_dir/workspaces/` | 未绑定工作区的提交在此分配独立目录，受理回执中的 `workspace` 对应该目录名；绑定已有目录时使用调用方目录 |
 
 首次安装后从凭据管理器取值，在启用服务的终端中执行。API 令牌限可打印、无空格的 ASCII 字符。
 
@@ -114,7 +114,16 @@ do {
 $record | Select-Object task_id,status,result,failure
 ```
 
-成功受理返回 HTTP 202、`task_id`、`topic`、`workspace` 和 `route`，响应头 `Location` 指向查询地址。无有效令牌返回 401，非 JSON 请求返回 415，正文超过 64 KiB 时返回 413。文本须为非空字符串，正文仅接受 `text`、可选 `agent` / `topic` 字段；格式错误返回 400，任务号不存在返回 404。每次有效提交都创建新任务，等待超时后沿用原任务号查询。样例订单在成功时应得到免运费的回答，执行异常时查看 `status` 和 `failure`。[状态及失败含义](task-execution.md)
+成功受理返回 HTTP 202、`task_id`、`topic`、`workspace` 和 `route`，响应头 `Location` 指向查询地址。无有效令牌返回 401，非 JSON 请求返回 415，正文超过 64 KiB 时返回 413。文本须为非空字符串，正文接受 `text`、可选 `agent` / `topic`、`history`、`workspace`；格式错误返回 400，任务号不存在返回 404。每次有效提交都创建新任务，等待超时后沿用原任务号查询。样例订单在成功时应得到免运费的回答，执行异常时查看 `status` 和 `failure`。[状态及失败含义](task-execution.md)
+
+多轮入口沿用相同鉴权和 64 KiB 总正文上限：
+
+- `history` 省略时为 `[]`，仅接受由 `{"role":"user"|"assistant","content":"非空文本"}` 组成的数组；不接受 system/tool 角色、额外键或附件，非法值返回 `INVALID_HISTORY`。服务为自动注册的单 Agent 主题按原角色拼接历史，再追加本轮 `text`，不覆盖部署的系统提示词。
+- 自定义工作流通过 `input_fields={"text": str, "history": list}` 与节点的 `InputBinding("history", "history")` 显式接入上下文；服务为此类主题补齐省略的空历史。未声明 `history: list` 的旧主题继续接受原请求和空历史；非空历史返回 `HISTORY_UNSUPPORTED`，不受理任务。服务不隐式改写工作流节点的输入适配器。
+- `workspace` 必须是本机已存在目录的绝对路径。服务在鉴权之后解析 `..` 和符号链接、校验目录存在，再绑定规范路径；无效值返回 `INVALID_WORKSPACE`。省略时仍分配独立目录。回执 `workspace` 保持仅返回目录名，绑定路径由调用方持有。失败受理只清理服务新建的空目录，不删除调用方目录。
+- 目录绑定表示允许任务在服务账号权限下使用该目录，范围由调用方安排；不会创建沙箱、复制文件或隔离两个指向同一路径的会话。pi 应在预先准备的独立工作区启动。文件工具继续校验目录内路径，shell 能力仍以受信 Agent 配置为准。
+
+[pi 使用入口](agent-workflow-usage.md#6-通过-pi-运行多轮工作流)自动保存当前分支的成功对话并复用工作区，不需要用户处理后台任务号。[多轮集成测试](../../tests/test_service_conversation.py)通过真实文件工具验证首轮写入、次轮读取和历史消息、两轮 SSE 与全景进展，以及非法输入和失败受理的目录所有权。
 
 记下成功任务号与结果。用 Ctrl+C 正常停止前台进程，保持 `service.toml` 和数据目录，使用相同启动命令重开，在第二个终端再次查询原任务。验收条件是任务号、成功状态和结果均与重启前一致。强制中断时已经完成的任务仍可查询，尚未完成的任务由新宿主标为 `interrupted`。本仓库的[部署回归测试](../../tests/test_deployment.py)用本机模型接口替身调用真实运费工具，涵盖鉴权、提交及跨进程读回。
 

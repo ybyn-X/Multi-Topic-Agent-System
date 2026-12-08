@@ -216,7 +216,7 @@ def test_runtime_topic_refresh_is_atomic_across_threads(tmp_path):
                 await asyncio.wait_for(release.wait(), 10)
 
             runtime.lifecycle.accept = pause
-            pending = asyncio.create_task(runtime.submit("shipping", {"text": "inflight"}))
+            pending = asyncio.create_task(runtime.submit("shipping", {"text": "inflight", "history": []}))
             try:
                 await asyncio.wait_for(ready.wait(), 5)
                 await asyncio.to_thread(runtime.sync_topics, [general])
@@ -230,7 +230,7 @@ def test_runtime_topic_refresh_is_atomic_across_threads(tmp_path):
                 release.set()
             old = await pending
             assert (await runtime.wait(old.task_id)).topic == "shipping"
-            new = await runtime.submit("general", {"text": "new"})
+            new = await runtime.submit("general", {"text": "new", "history": []})
             assert (await runtime.wait(new.task_id)).status == "succeeded"
             await asyncio.gather(*(asyncio.to_thread(runtime.sync_topics, [general, shipping]) for _ in range(4)))
             assert runtime.topics == ("general", "shipping")

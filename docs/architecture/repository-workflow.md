@@ -22,6 +22,8 @@
 
 知识检查只依赖 Python 标准库和 Git；使用 `python -m unittest tests.test_check_knowledge tests.test_doc_sync -v`，避免通过 unittest 发现运行库测试而隐式要求未安装的运行依赖。运行测试安装 pyproject 中声明的依赖和 pytest，也会执行知识检查器测试。
 
+运行测试 CI 另设 `pi` 矩阵作业（Ubuntu、Windows + Node 22）：改动涉及 `integrations/pi/**`、`task_service/**`、运行测试工作流或手动触发时，检查桥接目录不含 `.py` 文件，并执行 `npm ci`、扩展类型检查和协议/真实 pi 加载器测试。宿主版本由扩展的 peer dependency 与 lockfile 固定，服务的历史输入、工作区绑定和全景流仍由 Python 全量集成测试验收。
+
 安装统一使用根目录 [constraints.txt](../../constraints.txt)，固定从原已验收环境提取的运行与测试依赖版本。白盒 Agent 使用 langchain-core 的模型、消息和工具接口，工作流 DAG 继续使用 LangGraph；不再依赖 langchain 聚合包的 Agent 循环。固定底层依赖版本仍影响消息 ID、工具参数和缓存行为。删除依赖后应从当前分支重新安装生产扩展，升级约束文件须重新运行契约与端到端验证。
 
 ## 本地开发顺序

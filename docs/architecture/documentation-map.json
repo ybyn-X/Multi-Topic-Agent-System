@@ -2,6 +2,12 @@
   "schema_version": 2,
   "rules": [
     {
+      "id": "pi-harness-bridge",
+      "sources": ["integrations/pi/*", "tests/test_service_conversation.py"],
+      "also_review": ["task_service/__main__.py"],
+      "documents": ["docs/specs/agent-workflow-usage.md"]
+    },
+    {
       "id": "single-host-deployment",
       "sources": [
         "deploy/*",
