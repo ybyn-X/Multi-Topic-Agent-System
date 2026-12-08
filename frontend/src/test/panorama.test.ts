@@ -1,0 +1,155 @@
+import { createElement, isValidElement, type ReactElement, type ReactNode } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, it } from 'vitest';
+import { ServiceClient } from '../api/client';
+import type { GlobalTaskUpdate, NodeDiagnostics, ProgressNode, TopicGraph } from '../api/types';
+import { DiagnosticsContent, Timing } from '../components/DiagnosticsPanel';
+import { FailureHover, Panorama } from '../components/Panorama';
+import { WorkflowHealth } from '../components/WorkflowHealth';
+import { buildTaskGraph } from '../model/graph';
+import { initialGlobalState, mergeTaskSummaries, reduceGlobal } from '../model/globalStream';
+import { groupByTopic } from '../model/overview';
+import { initialStreamState, reduceStream } from '../model/taskStream';
+import { toStaticTopology } from '../model/topology';
+import { formatDuration } from '../model/format';
+import { event, node, task } from './fixtures';
+
+const failedNode: ProgressNode = {
+  node_key: 'model', node_run_id: 'run/model', status: 'failed', started_at: '2026-12-08T10:00:00Z', ended_at: '2026-12-08T10:00:01Z',
+  failure: { unit: 'model', human_reason: '模型额度耗尽', impact: 'task' },
+};
+const update: GlobalTaskUpdate = {
+  task_id: 'private/task', topic: 'review', status: 'failed', active_node_keys: [],
+  failure_code: 'NODE_FAILED', failure_category: 'agent_runtime', updated_at: '2026-12-08T10:00:01Z',
+  workflow_healthy: true, nodes: [{ ...failedNode, node_key: 'prepare', node_run_id: 'r1', status: 'succeeded', failure: undefined }, failedNode],
+};
+const graph: TopicGraph = {
+  topic: 'review', revision: 1,
+  nodes: ['prepare', 'model', 'publish', 'archive'].map((key) => ({ node_key: key, agent_name: key })),
+  edges: [['prepare', 'model'], ['model', 'publish'], ['publish', 'archive']].map(([source, target]) => ({ source, target, conditional: false })),
+};
+const diagnostic: NodeDiagnostics = {
+  ...failedNode, task_id: update.task_id, topic: 'review', workflow_healthy: true, queue_ns: 2_000_000, execution_ns: 50_000_000,
+  units: {
+    prompt: { status: 'healthy', summary: '上下文已组装' }, tools: { status: 'healthy', summary: '工具已恢复' },
+    middleware: { status: 'unused', summary: '暂无执行证据' }, model: { status: 'failed', summary: '模型额度耗尽' },
+  },
+  failure_locator: { unit: 'model', arch_layer: ['step_engine', 'io_scheduler', 'llm_adapter'], code_location: 'agent_factory.step_engine:StepEngine.ainvoke', human_reason: '模型额度耗尽', upstream_status: 429 },
+  steps: [
+    { step_index: 1, queue_ns: 0, execution_ns: 10_000_000, events: [
+      { seq: 1, kind: 'step.context', work_id: 'w1', call_ref: null, payload: { system: '凭据 [REDACTED] <script>alert(1)</script>', messages: [{ role: 'user', content: '读取报告' }], tools: [{ name: 'read_file', args_schema: { path: 'string' } }] } },
+      { seq: 2, kind: 'tool.error', work_id: 'w2', call_ref: 'c1', payload: { tool_name: 'read_file', detail: 'path 字段不能为空' } },
+      { seq: 3, kind: 'tool.feedback', work_id: 'w2', call_ref: 'c1', payload: { status: 'error', content: 'path 字段不能为空' } },
+    ] },
+    { step_index: 2, queue_ns: 2_000_000, execution_ns: 40_000_000, events: [
+      { seq: 4, kind: 'step.context', work_id: 'w3', call_ref: null, payload: { system: '完整上下文', messages: [{ role: 'tool', content: 'path 字段不能为空' }], tools: [{ name: 'read_file' }] } },
+      { seq: 5, kind: 'model.error', work_id: 'w3', call_ref: null, payload: { error_type: 'RateLimitError', detail: 'insufficient_quota' } },
+    ] },
+  ],
+};
+
+// Exercise the real presentational button callbacks without adding a DOM framework.
+function elements(value: ReactNode): ReactElement<Record<string, unknown>>[] {
+  if (Array.isArray(value)) return value.flatMap(elements);
+  if (!isValidElement<Record<string, unknown>>(value)) return [];
+  return [value, ...elements(value.props.children as ReactNode)];
+}
+
+describe('V1-03 four-level drilldown', () => {
+  it('connects concurrent panorama → hover → chain DAG → node diagnostics and white-box steps', async () => {
+    const peer = { ...update, task_id: 'peer', status: 'running', nodes: [{ ...failedNode, status: 'running', failure: undefined }] };
+    let global = reduceGlobal(initialGlobalState, { event: 'task_update', data: peer });
+    global = reduceGlobal(global, { event: 'task_update', data: { ...peer, task_id: 'other', topic: 'shipping' } });
+    global = reduceGlobal(global, { event: 'task_update', data: update });
+    const lanes = groupByTopic(mergeTaskSummaries([], global.updates));
+    let selection: { id: string; key?: string } | undefined;
+    const panorama = Panorama({ lanes, now: Date.parse(update.updated_at), live: true, onSelect: (id, key) => { selection = { id, key }; } });
+    const html = renderToStaticMarkup(panorama);
+    expect(html).toContain('review 主题链路'); expect(html).toContain('shipping 主题链路');
+    expect(html).toContain('已完成 1 / 已启动 2 个节点');
+    expect(html).toContain('role="tooltip"'); expect(html).toContain('aria-describedby=');
+    expect(html).toContain('模型额度耗尽'); expect(html).toContain('同主题 1 条同伴任务正常推进');
+    expect(html).not.toContain('task-card'); expect(html).not.toContain('system prompt');
+    const failureButton = elements(panorama).find((el) => el.type === 'button' && typeof el.props['aria-describedby'] === 'string');
+    (failureButton!.props.onClick as () => void)();
+    expect(selection).toEqual({ id: 'private/task', key: 'model' });
+
+    const record = task({ task_id: update.task_id, status: 'failed', topic: 'review', failure: { code: 'NODE_FAILED', node_run_id: failedNode.node_run_id, stage: 'agent' },
+      nodes: [node('prepare', 'r1', 'succeeded'), node('model', failedNode.node_run_id, 'failed', ['r1'])] });
+    const requests: Array<{ url: string; init?: RequestInit }> = [];
+    const client = new ServiceClient({ baseUrl: '', token: 'unit-test-token' }, async (url, init) => {
+      requests.push({ url, init });
+      if (url.endsWith('/stream?view=program')) return new Response(`event: snapshot\ndata: ${JSON.stringify({ task: record, next_after_seq: 0 })}\n\nevent: terminal\ndata: ${JSON.stringify({ task: record, next_after_seq: 0 })}\n\n`);
+      if (url.endsWith('/graph')) return Response.json(graph);
+      if (url.endsWith('/diagnostics')) return Response.json(diagnostic);
+      throw new Error('Unexpected route');
+    });
+    let stream = initialStreamState;
+    await client.streamTask(selection!.id, { onFrame: (frame) => { stream = reduceStream(stream, frame); } });
+    const model = buildTaskGraph(stream.task!, stream.events, toStaticTopology(await client.getTopicGraph(record.topic)));
+    expect(model.nodes.map((n) => n.status)).toEqual(['succeeded', 'failed', 'blocked', 'blocked']);
+    expect(renderToStaticMarkup(createElement(WorkflowHealth, { healthy: update.workflow_healthy, agentFailed: true }))).toContain('工作流程序正常运行');
+    const selected = model.nodes.find((n) => n.key === selection!.key)!;
+    const content = renderToStaticMarkup(createElement(DiagnosticsContent, { data: await client.getNodeDiagnostics(selection!.id, selected.nodeRunId!) }));
+    for (const text of ['L3', 'Prompt', 'Tools', 'Middleware', 'Model', 'u-failed', 'L4', 'step_engine → io_scheduler → llm_adapter', 'agent_factory.step_engine:StepEngine.ainvoke', '模型额度耗尽', '429', '排队耗时', '执行耗时', '第 1 步', '第 2 步', 'messages', 'tools', 'path 字段不能为空', '[REDACTED]']) expect(content).toContain(text);
+    expect(content).toContain('<details class="step-evidence">');
+    expect(content).not.toContain('<script>'); expect(content).toContain('&lt;script&gt;');
+    expect(requests.at(-1)?.url).toBe('/tasks/private%2Ftask/nodes/run%2Fmodel/diagnostics');
+    for (const { url, init } of requests) {
+      expect(url).not.toContain('unit-test-token');
+      expect((init?.headers as Record<string, string>).Authorization).toBe('Bearer unit-test-token');
+      expect(init?.cache).toBe('no-store');
+    }
+  });
+
+  it('does not claim healthy peers without evidence or while the stream is disconnected', () => {
+    const taskSummary = mergeTaskSummaries([], { t: update })[0];
+    const disconnected = renderToStaticMarkup(createElement(FailureHover, { task: taskSummary, node: failedNode, peers: [], live: false }));
+    expect(disconnected).toContain('同伴进度待更新'); expect(disconnected).not.toContain('同伴任务正常推进');
+    const unknown = renderToStaticMarkup(createElement(FailureHover, { task: { ...taskSummary, workflow_healthy: undefined }, node: failedNode, peers: [], live: true }));
+    expect(unknown).toContain('健康状态待确认');
+  });
+
+  it('retains terminal panorama evidence after polling and rejects stale running evidence', () => {
+    const summary = { ...task({ task_id: update.task_id, status: 'failed' }), nodes: undefined };
+    const merged = mergeTaskSummaries([summary], { [update.task_id]: update });
+    expect(merged[0].nodes?.[1].failure?.human_reason).toBe('模型额度耗尽');
+    expect(mergeTaskSummaries([summary], { [update.task_id]: { ...update, status: 'running' } })[0].nodes).toBeUndefined();
+  });
+
+  it('diagnostic events never replace lifecycle status', () => {
+    let state = reduceStream(initialStreamState, { event: 'snapshot', data: { task: task({ nodes: [node('model', 'r1', 'running')] }), next_after_seq: 0 } });
+    const diagnosticEvent = event('node.diagnostic', { node_run_id: 'r1' });
+    state = reduceStream(state, { event: 'workflow', data: diagnosticEvent, id: diagnosticEvent.seq });
+    expect(state.task?.nodes[0].status).toBe('running');
+    const finished = event('node.failed', { node_run_id: 'r1' });
+    state = reduceStream(state, { event: 'workflow', data: finished, id: finished.seq });
+    expect(state.task?.nodes[0].status).toBe('failed');
+  });
+
+  it('keeps unselected branches skipped instead of propagating failure through them', () => {
+    const record = task({ status: 'failed', nodes: [node('prepare', 'r1', 'failed')] });
+    const skipped = event('workflow.edge', {}, { source: 'prepare', target: 'model', selected: false });
+    const model = buildTaskGraph(record, [skipped], toStaticTopology(graph));
+    expect(model.nodes.map((n) => n.status)).toEqual(['failed', 'skipped', 'skipped', 'skipped']);
+  });
+
+  it('distinguishes unmeasured timing from zero and preserves explicit unused unit states', () => {
+    const markup = renderToStaticMarkup(createElement(Timing, { queue: null, execution: 0 }));
+    expect(markup).toContain('未记录'); expect(markup).toContain('0µs');
+    expect(formatDuration(119_999)).toBe('2m00s');
+    const markup2 = renderToStaticMarkup(createElement(DiagnosticsContent, { data: { ...diagnostic, failure_locator: null, steps: [] } }));
+    expect(markup2).toContain('暂无执行证据'); expect(markup2).toContain('暂无白盒步进记录');
+  });
+
+  it.each(['TASK_NOT_FOUND', 'NODE_NOT_FOUND'])('surfaces %s without retrying or exposing the response body', async (error) => {
+    let calls = 0;
+    const controller = new AbortController();
+    const client = new ServiceClient({ baseUrl: '', token: 'token' }, async (_, init) => {
+      calls++; expect(init?.signal).toBe(controller.signal);
+      return Response.json({ error, detail: 'secret' }, { status: 404 });
+    });
+    await expect(client.getNodeDiagnostics('t', 'r', controller.signal)).rejects.toThrow(`HTTP 404 ${error}`);
+    expect(calls).toBe(1);
+  });
+});

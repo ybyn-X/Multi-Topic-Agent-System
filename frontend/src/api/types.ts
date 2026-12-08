@@ -58,6 +58,8 @@ export interface TaskSummary {
   failure_category?: string | null;
   /** 仅来自 GET /stream 的 task_update 叠加，GET /tasks 不返回 */
   active_node_keys?: string[];
+  nodes?: ProgressNode[];
+  workflow_healthy?: boolean;
 }
 
 export interface TaskPage {
@@ -153,6 +155,50 @@ export interface GlobalTaskUpdate {
   failure_code: string | null;
   failure_category: string | null;
   updated_at: string;
+  nodes?: ProgressNode[];
+  workflow_healthy?: boolean;
+}
+
+export type AgentUnit = 'prompt' | 'tools' | 'middleware' | 'model';
+
+export interface ProgressNode {
+  node_key: string;
+  node_run_id: string;
+  status: string;
+  started_at: string | null;
+  ended_at: string | null;
+  failure?: { unit: AgentUnit | null; human_reason: string; impact: 'task' | 'workflow' };
+}
+
+export interface DiagnosticStep {
+  step_index: number;
+  queue_ns: number | null;
+  execution_ns: number | null;
+  events: Array<{
+    seq: number;
+    kind: string;
+    work_id: string | null;
+    call_ref: string | null;
+    payload: Record<string, unknown>;
+  }>;
+}
+
+export interface NodeDiagnostics extends ProgressNode {
+  task_id: string;
+  topic: string;
+  workflow_healthy: boolean;
+  queue_ns: number | null;
+  execution_ns: number | null;
+  units: Record<AgentUnit, { status: 'healthy' | 'failed' | 'unused'; summary: string }>;
+  failure_locator: {
+    unit: AgentUnit;
+    arch_layer: string[];
+    code_location: string;
+    human_reason: string;
+    error_type?: string;
+    upstream_status?: unknown;
+  } | null;
+  steps: DiagnosticStep[];
 }
 
 /** SSE 帧（GET /stream） */

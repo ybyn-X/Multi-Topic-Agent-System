@@ -53,13 +53,20 @@ export function mergeTaskSummaries(page: TaskSummary[], updates: Record<string, 
   const merged = page.map((task) => {
     seen.add(task.task_id);
     const update = updates[task.task_id];
-    if (!update || isTerminal(task.status)) return task;
+    if (!update) return task;
+    // A terminal list record must not lose its final node evidence to polling,
+    // nor inherit an older running snapshot's health or node states.
+    if (isTerminal(task.status)) return isTerminal(update.status) && update.status === task.status
+      ? { ...task, nodes: update.nodes ?? task.nodes, workflow_healthy: update.workflow_healthy ?? task.workflow_healthy, active_node_keys: [] }
+      : task;
     return {
       ...task,
       status: update.status,
       failure_code: update.failure_code ?? task.failure_code ?? null,
       failure_category: update.failure_category ?? task.failure_category ?? null,
       active_node_keys: isTerminal(update.status) ? [] : update.active_node_keys ?? [],
+      nodes: update.nodes,
+      workflow_healthy: update.workflow_healthy,
       ended_at: isTerminal(update.status) ? task.ended_at ?? update.updated_at : task.ended_at,
     };
   });
@@ -77,6 +84,8 @@ export function mergeTaskSummaries(page: TaskSummary[], updates: Record<string, 
       failure_code: update.failure_code,
       failure_category: update.failure_category,
       active_node_keys: terminal ? [] : update.active_node_keys ?? [],
+      nodes: update.nodes,
+      workflow_healthy: update.workflow_healthy,
     });
   }
   return merged;

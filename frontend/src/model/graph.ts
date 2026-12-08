@@ -28,14 +28,8 @@ export interface TopologySource {
   load(topic: string, signal?: AbortSignal): Promise<StaticTopology | null>;
 }
 
-export const dynamicTopologySource: TopologySource = {
-  async load() {
-    return null;
-  },
-};
-
-export type GraphNodeStatus = 'pending' | 'running' | 'succeeded' | 'failed' | 'interrupted' | 'skipped';
-export type GraphEdgeStatus = 'pending' | 'active' | 'done' | 'skipped' | 'error';
+export type GraphNodeStatus = 'pending' | 'running' | 'succeeded' | 'failed' | 'interrupted' | 'skipped' | 'blocked';
+export type GraphEdgeStatus = 'pending' | 'active' | 'done' | 'skipped' | 'error' | 'blocked';
 
 export interface GraphNode {
   key: string;
@@ -210,6 +204,27 @@ export function buildTaskGraph(task: TaskRecord, events: EventRecord[], topology
     }
   }
 
+  // Failed ancestors block unexecuted descendants. Explicitly unselected
+  // branches remain skipped, and cannot propagate a failure into a join.
+  const blocked = new Set([...nodes.values()].filter((n) => n.status === 'failed' || n.status === 'interrupted').map((n) => n.key));
+  for (const edge of edges.values()) if (edge.status === 'error') blocked.add(edge.target);
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const edge of edges.values()) {
+      if (edge.status === 'skipped' || !blocked.has(edge.source)) continue;
+      const target = nodes.get(edge.target);
+      if (target && !target.nodeRunId && !blocked.has(target.key)) {
+        blocked.add(target.key);
+        changed = true;
+      }
+    }
+  }
+  for (const key of blocked) {
+    const node = nodes.get(key);
+    if (node && !node.nodeRunId) node.status = 'blocked';
+  }
+
   // 根据两端节点状态推导边状态
   for (const edge of edges.values()) {
     if (edge.status === 'skipped' || edge.status === 'error') continue;
@@ -219,6 +234,7 @@ export function buildTaskGraph(task: TaskRecord, events: EventRecord[], topology
     if (target.status === 'running') edge.status = 'active';
     else if (target.status === 'succeeded' || target.status === 'failed' || target.status === 'interrupted') edge.status = 'done';
     else if (target.status === 'skipped') edge.status = 'skipped';
+    else if (target.status === 'blocked') edge.status = 'blocked';
     else if (source.status === 'succeeded' && !terminal) edge.status = 'active';
     else edge.status = 'pending';
   }

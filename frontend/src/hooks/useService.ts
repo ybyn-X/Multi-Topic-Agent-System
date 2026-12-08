@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
+import { useEffect, useReducer, useState } from 'react';
 import { ApiError, ServiceClient, type StreamState } from '../api/client';
 import type { GlobalStreamFrame } from '../api/types';
 import { initialGlobalState, reduceGlobal, type GlobalStreamState } from '../model/globalStream';
@@ -16,16 +16,15 @@ export function describeError(error: unknown): string {
 }
 
 /** 低频轮询：组件卸载或依赖变化时中止在途请求。 */
-export function usePolling<T>(fetcher: ((signal: AbortSignal) => Promise<T>) | null, intervalMs: number) {
+export function usePolling<T>(fetcher: ((signal: AbortSignal) => Promise<T>) | null, intervalMs: number | null) {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [updatedAt, setUpdatedAt] = useState<number | null>(null);
-  const fetcherRef = useRef(fetcher);
-  fetcherRef.current = fetcher;
 
   useEffect(() => {
     setData(null);
     setError(null);
+    setUpdatedAt(null);
     if (!fetcher) return undefined;
     let alive = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -42,7 +41,7 @@ export function usePolling<T>(fetcher: ((signal: AbortSignal) => Promise<T>) | n
         if (!alive) return;
         setError(describeError(err));
       }
-      if (alive) timer = setTimeout(tick, intervalMs);
+      if (alive && intervalMs !== null) timer = setTimeout(tick, intervalMs);
     };
     void tick();
     return () => {
@@ -73,9 +72,9 @@ export function useTaskStream(client: ServiceClient | null, taskId: string | nul
     const controller = new AbortController();
     client
       .streamTask(taskId, {
-        onFrame: (frame) => dispatch({ type: 'frame', frame }),
-        onState: (s, detail) => setConnection({ state: s, detail }),
-        onHeartbeat: () => setLastBeat(Date.now()),
+        onFrame: (frame) => { if (!controller.signal.aborted) dispatch({ type: 'frame', frame }); },
+        onState: (s, detail) => { if (!controller.signal.aborted) setConnection({ state: s, detail }); },
+        onHeartbeat: () => { if (!controller.signal.aborted) setLastBeat(Date.now()); },
       }, { signal: controller.signal })
       .catch((err) => {
         if (!controller.signal.aborted) setConnection({ state: 'failed', detail: describeError(err) });
@@ -104,8 +103,8 @@ export function useGlobalStream(client: ServiceClient | null) {
     const controller = new AbortController();
     client
       .streamGlobal({
-        onFrame: (frame) => dispatch({ type: 'frame', frame }),
-        onState: (s, detail) => setConnection({ state: s, detail }),
+        onFrame: (frame) => { if (!controller.signal.aborted) dispatch({ type: 'frame', frame }); },
+        onState: (s, detail) => { if (!controller.signal.aborted) setConnection({ state: s, detail }); },
       }, { signal: controller.signal })
       .catch((err) => {
         if (!controller.signal.aborted) setConnection({ state: 'failed', detail: describeError(err) });
@@ -125,10 +124,4 @@ export function useNow(active: boolean, intervalMs = 1000): number {
     return () => clearInterval(timer);
   }, [active, intervalMs]);
   return now;
-}
-
-export function useStableCallback<A extends unknown[], R>(fn: (...args: A) => R) {
-  const ref = useRef(fn);
-  ref.current = fn;
-  return useCallback((...args: A) => ref.current(...args), []);
 }

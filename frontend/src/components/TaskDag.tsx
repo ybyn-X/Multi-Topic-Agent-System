@@ -14,14 +14,10 @@ import '@xyflow/react/dist/style.css';
 import { LAYER_LABELS } from '../model/attribution';
 import type { GraphModel, GraphNode } from '../model/graph';
 import { layoutGraph, NODE_HEIGHT, NODE_WIDTH } from '../model/layout';
-import { formatDuration } from '../model/timeline';
+import { formatDuration, STATUS_TEXT } from '../model/format';
 
 type StageNodeData = { node: GraphNode; selected: boolean };
 type StageNode = Node<StageNodeData, 'stage'>;
-
-const STATUS_TEXT: Record<string, string> = {
-  pending: '等待', running: '执行中', succeeded: '成功', failed: '失败', interrupted: '中断', skipped: '未命中',
-};
 
 const StageNodeView = memo(function StageNodeView({ data }: NodeProps<StageNode>) {
   const { node, selected } = data;
@@ -81,6 +77,7 @@ export function TaskDag({ model, selectedKey, onSelect }: Props) {
   return (
     <div className="dag">
       <ReactFlow
+        key={`${structureKey}:${Boolean(selectedKey)}`}
         nodes={nodes}
         edges={edges}
         nodeTypes={nodeTypes}
@@ -91,7 +88,6 @@ export function TaskDag({ model, selectedKey, onSelect }: Props) {
         nodesConnectable={false}
         onNodeClick={(_, node) => onSelect(node.id)}
         onPaneClick={() => onSelect(null)}
-        proOptions={{ hideAttribution: true }}
         colorMode="dark"
       >
         <Background gap={24} size={1} />

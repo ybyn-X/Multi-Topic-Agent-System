@@ -1,144 +1,106 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { ServiceClient, type ServiceConfig } from './api/client';
-import type { AgentsResponse, StatusOverview, TaskPage, TopicsResponse } from './api/types';
+import type { TaskSummary } from './api/types';
 import { isTerminal } from './api/types';
 import { CancelButton } from './components/CancelButton';
 import { ConnectionBar } from './components/ConnectionBar';
-import { NodeDrawer } from './components/NodeDrawer';
+import { DiagnosticsPanel } from './components/DiagnosticsPanel';
+import { Panorama } from './components/Panorama';
 import { StatusStrip } from './components/StatusStrip';
 import { TaskDag } from './components/TaskDag';
-import { TopicLanes } from './components/TopicLanes';
+import { WorkflowHealth } from './components/WorkflowHealth';
 import { useGlobalStream, usePolling, useNow, useTaskStream } from './hooks/useService';
-import { attributeTask, LAYER_LABELS } from './model/attribution';
 import { mergeTaskSummaries, pickStatus } from './model/globalStream';
-import { buildTaskGraph, type StaticTopology, type TopologySource } from './model/graph';
+import { buildTaskGraph, durationMs, type StaticTopology, type TopologySource } from './model/graph';
 import { groupByTopic, isAlarm } from './model/overview';
 import { httpTopologySource } from './model/topology';
-import { formatDuration } from './model/timeline';
-import { durationMs } from './model/graph';
+import { formatDuration, STATUS_TEXT } from './model/format';
+import { createOverviewFetcher, workflowHealthy } from './model/taskOverview';
 
-const STATUS_POLL_MS = 5000;
-const TASKS_POLL_MS = 3000;
-const CATALOG_POLL_MS = 30000;
+export function App({ topologySource }: { topologySource?: TopologySource }) {
+  const [connection, setConnection] = useState({ config: { baseUrl: '', token: '' }, generation: 0 });
+  // Changing the connection unmounts all evidence and aborts its requests.
+  return <Observatory key={connection.generation} config={connection.config}
+    onApply={(config) => setConnection((old) => ({ config, generation: old.generation + 1 }))}
+    topologyOverride={topologySource} />;
+}
 
-/** topologySource 仅供测试覆盖；默认按当前 revision 读取 GET /topics/{topic}/graph。 */
-export function App({ topologySource: topologyOverride }: { topologySource?: TopologySource }) {
-  const [config, setConfig] = useState<ServiceConfig>({ baseUrl: '', token: '' });
-  const client = useMemo(() => (config.token ? new ServiceClient(config) : null), [config]);
-  const [selectedTask, setSelectedTask] = useState<string | null>(null);
-  const [selectedNode, setSelectedNode] = useState<string | null>(null);
+function Observatory({ config, onApply, topologyOverride }: {
+  config: ServiceConfig; onApply: (config: ServiceConfig) => void; topologyOverride?: TopologySource;
+}) {
+  const client = useMemo(() => config.token ? new ServiceClient(config) : null, [config]);
+  const [selection, setSelection] = useState<{ taskId: string; nodeKey?: string } | null>(null);
   const [topicFilter, setTopicFilter] = useState('');
-
-  const statusFetcher = useMemo(() => (client ? (s: AbortSignal) => client.getStatus(s) : null), [client]);
-  const tasksFetcher = useMemo(() => (client ? (s: AbortSignal) => client.listTasks({ limit: 100 }, s) : null), [client]);
-  const topicsFetcher = useMemo(() => (client ? (s: AbortSignal) => client.getTopics(s) : null), [client]);
-  const agentsFetcher = useMemo(() => (client ? (s: AbortSignal) => client.getAgents(s) : null), [client]);
-
-  const polledStatus = usePolling<StatusOverview>(statusFetcher, STATUS_POLL_MS);
-  const tasks = usePolling<TaskPage>(tasksFetcher, TASKS_POLL_MS);
-  const topics = usePolling<TopicsResponse>(topicsFetcher, CATALOG_POLL_MS);
-  const agents = usePolling<AgentsResponse>(agentsFetcher, CATALOG_POLL_MS);
+  const statusFetcher = useMemo(() => client ? (s: AbortSignal) => client.getStatus(s) : null, [client]);
+  const tasksFetcher = useMemo(() => client ? createOverviewFetcher(client) : null, [client]);
+  const topicsFetcher = useMemo(() => client ? (s: AbortSignal) => client.getTopics(s) : null, [client]);
+  const polledStatus = usePolling(statusFetcher, 5000);
+  const tasks = usePolling(tasksFetcher, 3000);
+  const topics = usePolling(topicsFetcher, 30000);
   const global = useGlobalStream(client);
-  const statusData = pickStatus(polledStatus.data, polledStatus.updatedAt, global.status, global.statusAt);
+  const now = useNow(Boolean(client));
+  const status = pickStatus(polledStatus.data, polledStatus.updatedAt, global.status, global.statusAt);
+  const merged = useMemo(() => mergeTaskSummaries(tasks.data?.tasks ?? [], global.updates), [tasks.data, global.updates]);
+  const lanes = useMemo(() => groupByTopic(merged, topics.data?.topics, status?.topics_summary)
+    .filter((lane) => lane.topic.includes(topicFilter)), [merged, topics.data, status?.topics_summary, topicFilter]);
+  const revision = status?.revision ?? topics.data?.revision;
+  const topologySource = useMemo(() => topologyOverride ?? (client ? httpTopologySource(client) : null), [topologyOverride, client, revision]);
+  const error = client ? polledStatus.error ?? tasks.error : null;
+  return <div className="app">
+    <header className="topbar"><h1>全景观测台</h1><ConnectionBar config={config} onApply={onApply} error={error} connected={Boolean(client && status && !error)} /></header>
+    <StatusStrip status={status} error={error} alarms={merged.filter((t) => isAlarm(t.status)).length} feed={client ? global.connection.state : undefined} />
+    <main className="workspace">
+      {selection && client && topologySource ? <TaskDetail key={selection.taskId} client={client} taskId={selection.taskId}
+        initialNode={selection.nodeKey} summary={merged.find((t) => t.task_id === selection.taskId)}
+        topologySource={topologySource} now={now} onBack={() => setSelection(null)} /> : <>
+        <div className="panorama-head"><div><h2>L1 · 多主题并发全景</h2><p className="muted">悬停异常节点预判影响，展开链路逐层定位。</p></div>
+          <label>筛选 Topic <input value={topicFilter} onChange={(e) => setTopicFilter(e.target.value)} placeholder="全部主题" /></label>
+        </div>
+        {client && global.connection.state !== 'open' && <p className="feed-notice" role="status">全景流{global.connection.state === 'failed' ? '不可用' : '连接中'}，任务状态继续轮询；节点摘要可能滞后。</p>}
+        {client ? <Panorama lanes={lanes} now={now} live={global.connection.state === 'open'} onSelect={(taskId, nodeKey) => setSelection({ taskId, nodeKey })} />
+          : <div className="empty">输入服务令牌后点击「连接」，即可查看各主题的并发链路。令牌仅保存在页面内存。</div>}
+      </>}
+    </main>
+  </div>;
+}
 
-  const stream = useTaskStream(client, selectedTask);
-  const live = Boolean(stream.task && !isTerminal(stream.task.status));
-  const now = useNow(true);
-
-  // 静态拓扑按 revision 缓存：热重载后 revision 变化即重建来源并重新读取
-  const revision = statusData?.revision ?? topics.data?.revision ?? null;
-  const topologySource = useMemo<TopologySource | null>(
-    () => topologyOverride ?? (client ? httpTopologySource(client) : null),
-    [topologyOverride, client, revision],
-  );
+function TaskDetail({ client, taskId, initialNode, summary, topologySource, now, onBack }: {
+  client: ServiceClient; taskId: string; initialNode?: string; summary?: TaskSummary;
+  topologySource: TopologySource; now: number; onBack: () => void;
+}) {
+  const stream = useTaskStream(client, taskId);
+  const [selectedNode, setSelectedNode] = useState<string | null>(initialNode ?? null);
   const [topology, setTopology] = useState<StaticTopology | null>(null);
-  const taskTopic = stream.task?.topic ?? null;
+  const [topologyLoaded, setTopologyLoaded] = useState(false);
+  const task = stream.task;
+  const topic = task?.topic;
   useEffect(() => {
     setTopology(null);
-    if (!taskTopic || !topologySource) return undefined;
+    setTopologyLoaded(false);
+    if (!topic) return;
     const controller = new AbortController();
-    topologySource.load(taskTopic, controller.signal).then(
-      (value) => { if (!controller.signal.aborted) setTopology(value); },
-      () => { if (!controller.signal.aborted) setTopology(null); },
-    );
+    topologySource.load(topic, controller.signal).then((value) => {
+      if (!controller.signal.aborted) { setTopology(value); setTopologyLoaded(true); }
+    }, () => { if (!controller.signal.aborted) setTopologyLoaded(true); });
     return () => controller.abort();
-  }, [taskTopic, topologySource, stream.task?.task_id]);
-
-  const mergedTasks = useMemo(() => mergeTaskSummaries(tasks.data?.tasks ?? [], global.updates), [tasks.data, global.updates]);
-  const lanes = useMemo(() => {
-    const all = groupByTopic(mergedTasks, topics.data?.topics ?? [], statusData?.topics_summary ?? null);
-    return topicFilter ? all.filter((l) => l.topic.includes(topicFilter)) : all;
-  }, [mergedTasks, topics.data, statusData?.topics_summary, topicFilter]);
-  const alarms = mergedTasks.filter((t) => isAlarm(t.status)).length;
-
-  const graph = useMemo(
-    () => (stream.task ? buildTaskGraph(stream.task, stream.events, topology, now) : null),
-    [stream.task, stream.events, topology, now],
-  );
-  const node = graph?.nodes.find((n) => n.key === selectedNode) ?? null;
-  const agent = useMemo(() => {
-    if (!node) return null;
-    if (node.agentSummary) return node.agentSummary;
-    const name = node.agentName ?? node.key;
-    return agents.data?.agents.find((a) => a.name === name) ?? null;
-  }, [agents.data, node]);
-  const taskAttr = stream.task ? attributeTask(stream.task) : null;
-
-  const selectTask = useCallback((id: string) => {
-    setSelectedTask(id);
-    setSelectedNode(null);
-  }, []);
-
-  const connectionError = client ? polledStatus.error ?? tasks.error : null;
-
-  return (
-    <div className="app">
-      <header className="topbar">
-        <h1>任务流观测台</h1>
-        <ConnectionBar config={config} onApply={setConfig} error={connectionError} connected={Boolean(client && statusData && !polledStatus.error)} />
-      </header>
-      <StatusStrip status={statusData} error={client ? polledStatus.error : null} alarms={alarms} feed={client ? global.connection.state : undefined} />
-      <main className="workspace">
-        <aside className="sidebar">
-          <div className="sidebar-head">
-            <span>Topic × 并发任务</span>
-            <input value={topicFilter} onChange={(e) => setTopicFilter(e.target.value)} placeholder="筛选 Topic" />
-          </div>
-          {client ? <TopicLanes lanes={lanes} selected={selectedTask} onSelect={selectTask} now={now} /> : (
-            <div className="empty">输入服务令牌后点击「连接」。令牌只保存在本页内存，经 Authorization 头发送。</div>
-          )}
-        </aside>
-        <section className="taskview">
-          {stream.task ? (
-            <>
-              <div className={`task-head s-${stream.task.status}`}>
-                <span className="task-head-id">{stream.task.task_id}</span>
-                <span className="pill">{stream.task.topic}</span>
-                <span className={`pill s-${stream.task.status}`}>{stream.task.status}</span>
-                <span className="muted">耗时 {formatDuration(durationMs(stream.task.started_at ?? stream.task.accepted_at, stream.task.ended_at, now))}</span>
-                <span className="muted">评估 {stream.task.evaluation_status}</span>
-                {taskAttr && (
-                  <span className={`layer-badge l-${taskAttr.layer}`}>{LAYER_LABELS[taskAttr.layer]} · {taskAttr.code}</span>
-                )}
-                <span className={`stream-state st-${stream.connection.state}`}>
-                  SSE {stream.connection.state}{stream.connection.detail ? ` (${stream.connection.detail})` : ''} · seq {stream.lastSeq}
-                  {live && stream.lastBeat ? ' · ♥' : ''}
-                </span>
-                {client && <CancelButton client={client} task={stream.task} />}
-                {topology && <span className="muted" title="GET /topics/{topic}/graph">静态骨架 r{topology.revision ?? '—'}</span>}
-              </div>
-              {graph && <TaskDag model={graph} selectedKey={selectedNode} onSelect={setSelectedNode} />}
-              {node && (
-                <NodeDrawer node={node} events={stream.events} agent={agent} now={now} onClose={() => setSelectedNode(null)} />
-              )}
-            </>
-          ) : (
-            <div className="empty center">
-              {selectedTask ? (stream.connection.state === 'failed' ? `无法订阅任务：${stream.connection.detail ?? ''}` : '正在订阅任务流…') : '从左侧选择任务查看实时 DAG 链路'}
-            </div>
-          )}
-        </section>
-      </main>
+  }, [topic, topologySource]);
+  const graph = useMemo(() => task ? buildTaskGraph(task, stream.events, topology, now) : null, [task, stream.events, topology, now]);
+  const node = graph?.nodes.find((n) => n.key === selectedNode);
+  const healthy = (summary?.status === task?.status ? summary?.workflow_healthy : undefined) ?? (task ? workflowHealthy(task) : undefined);
+  return <section className="task-detail" aria-label="L2 主题链路详情">
+    <div className="task-head"><button className="back" onClick={onBack}>← 返回全景</button><h2>L2 · {topic ?? summary?.topic ?? '主题链路'}</h2>
+      {task && <><span className={`pill s-${task.status}`}>{STATUS_TEXT[task.status] ?? task.status}</span>
+        <span className="muted">耗时 {formatDuration(durationMs(task.started_at ?? task.accepted_at, task.ended_at, now))}</span><CancelButton client={client} task={task} /></>}
+      <span className={`stream-state st-${stream.connection.state}`}>链路流 {stream.connection.state}</span>
     </div>
-  );
+    {task && <WorkflowHealth healthy={healthy} agentFailed={healthy === true && task.status === 'failed' && task.failure?.stage === 'agent'} />}
+    {topologyLoaded && !topology && <p className="feed-notice">静态拓扑暂不可用，仅显示已观察到的节点；未执行的下游范围待确认。</p>}
+    {graph ? <div className={`detail-body ${node?.nodeRunId ? 'with-diagnostics' : ''}`}>
+      <div className="dag-wrap"><TaskDag model={graph} selectedKey={selectedNode} onSelect={setSelectedNode} />
+        {node && !node.nodeRunId && <p className="feed-notice">{node.key} · {STATUS_TEXT[node.status]}，尚未执行，无节点诊断证据。</p>}
+      </div>
+      {node?.nodeRunId && <DiagnosticsPanel key={node.nodeRunId} client={client} taskId={taskId} nodeRunId={node.nodeRunId}
+        nodeKey={node.key} live={!isTerminal(task!.status)} onClose={() => setSelectedNode(null)} />}
+    </div> : <p className="empty" role="status">{stream.connection.state === 'failed' ? `链路读取失败：${stream.connection.detail ?? '无法连接服务'}` : '正在读取主题链路…'}</p>}
+  </section>;
 }
