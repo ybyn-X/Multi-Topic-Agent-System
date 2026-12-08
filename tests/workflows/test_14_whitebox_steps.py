@@ -334,26 +334,35 @@ def test_expired_timer_is_authoritative_when_loop_wakes_before_deadline(tmp_path
         loop = asyncio.get_running_loop()
         original_call_at = loop.call_at
         observed_lead = []
+        scheduled = []
 
         def early_call_at(when, callback, *args, context=None):
             timer = getattr(callback, '__self__', None)
+            handle = original_call_at(when, callback, *args, context=context)
             if isinstance(timer, asyncio.Timeout) and when - loop.time() > 0.5:
-                def wake_early():
-                    observed_lead.append(when - loop.time())
-                    callback(*args)
-                # Model the timer rounding permitted by event-loop clock resolution.
-                # The real asyncio.Timeout still owns cancellation and expired().
-                return original_call_at(loop.time() + 0.06, wake_early, context=context)
-            return original_call_at(when, callback, *args, context=context)
+                scheduled.append((when, handle, callback, args, context))
+            return handle
 
         monkeypatch.setattr(loop, 'call_at', early_call_at)
         entered = asyncio.Event()
         policies = RuntimePolicies(model_factory=lambda _: DelayedWhiteboxModel(entered=entered),
-                                   **{setting: 1.0})
+                                   **{setting: 5.0})
         async with open_runtime([echo_definition()], tmp_path, RuntimeLimits(1, 1), policies) as runtime:
             task = await runtime.submit('echo', {'text': 'blocked'})
-            await entered.wait()
-            record = await runtime.wait(task.task_id)
+            await asyncio.wait_for(entered.wait(), 5)
+            assert scheduled, 'expected an active asyncio.Timeout handle'
+            for when, handle, callback, args, context in scheduled:
+                if not handle.cancelled():
+                    handle.cancel()
+
+                    def wake_early(deadline=when, fn=callback, cb_args=args):
+                        observed_lead.append(deadline - loop.time())
+                        fn(*cb_args)
+
+                    # Model the timer rounding permitted by event-loop clock resolution
+                    # only after the provider has entered, avoiding startup-I/O races.
+                    original_call_at(loop.time() + 0.01, wake_early, context=context)
+            record = await asyncio.wait_for(runtime.wait(task.task_id), 5)
             expected_code = 'NODE_TIMEOUT' if setting == 'node_timeout_seconds' else 'TASK_TIMEOUT'
             assert record.failure['code'] == expected_code
             assert observed_lead and observed_lead[0] > 0.5

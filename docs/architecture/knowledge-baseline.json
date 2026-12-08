@@ -1,9 +1,9 @@
 {
   "schema_version": 1,
   "review": {
-    "at_utc": "2026-12-08T07:57:12+00:00",
-    "note": "V1-01 review cleanup: record scoped documentation reviews for c6fae270",
-    "git_head_at_review": "c6fae27090351afc4e34ab00e7a33be5c91bc7bb"
+    "at_utc": "2026-12-08T08:12:09+00:00",
+    "note": "V1-01 fix: eliminate early-timer startup race hang in test_14_whitebox_steps.py",
+    "git_head_at_review": "593c0caaabf02dae6a7b2578b5a2c22c8206a050"
   },
   "files": {
     ".gitattributes": "d60f352d0db1404c70afb4bb8b2ca3fd1c610572aa40720e8a0b7baa7885418c",
@@ -47,7 +47,7 @@
     "docs/architecture/adr/README.md": "0bc6cdedb2dc4434cdf66a0384e2fedca1d4dd7cb34332f364c9228509847b9d",
     "docs/architecture/adr/template.md": "51a0ec85a406386cd0bf70977492273601838adba82e98feb4469b866e056825",
     "docs/architecture/documentation-map.json": "91d39e389e1d9ec2a8788a18db2a6277cc94ef9d531e3f90c6c01d83a57629ce",
-    "docs/architecture/documentation-reviews.json": "765fcdaca056504138965560aead6c729df5b5794770c414b676f87ca561f383",
+    "docs/architecture/documentation-reviews.json": "f64d02f35a9c2173c3446d7b5f72a4871b99ee19cd52672d60ec0916b1f5b646",
     "docs/architecture/documentation-sync.md": "8e63808706045dad1723ed8855b8aad6b09ff2b416bec998b2a798d6c59edec9",
     "docs/architecture/import-layers.toml": "fe45814bee206656565e24cafb137c33c92039b3ba61078984fedb4483b9739c",
     "docs/architecture/knowledge-lifecycle.md": "77c4393fecdc0d8679f4d2d15a824cf8c55e5f0f6ab310e6c5fa6e9c37f08537",
@@ -191,7 +191,7 @@
     "tests/workflows/test_11_verify_workflows_end_to_end.py": "3c3f4169bc0be5ddb7573b1dcad186c55812eaae3c0d75cb3aa637f2f4681624",
     "tests/workflows/test_12_list_tasks.py": "dc8fa046e51642a232b5af99bd30670ce889978e3a35ee2b1982bdbe5f9baa2a",
     "tests/workflows/test_13_execution_protection.py": "6a591db51414cf9b765791ec07962ecdc72ff2795ae7ce7f8ccc5f0ec457a84e",
-    "tests/workflows/test_14_whitebox_steps.py": "7b1e9eec6c8b1a6eed78b3bde3d92a20f993a9d7b005178c68ad4d0fb008077d",
+    "tests/workflows/test_14_whitebox_steps.py": "3e9f1512cd0081670b488032d0d141c4955beb8f44b782df60a1f0e28ba180d4",
     "tools/__init__.py": "e5245198b5f6240680cd22bf26688dcc3b4bc36953695902d474cb1252d25ea6",
     "tools/filesystem.py": "24a842c9cb67c59c9e87bddcccf7204384b1b44be7e56bb184dbf09df940e590",
     "tools/shell.py": "46593103ddde9fb2983e5d2603544297cf26989e540a862e3692ab7d6b16cd46",
