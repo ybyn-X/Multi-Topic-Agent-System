@@ -160,6 +160,8 @@ class NodeEvidence:
         self.guard = guard
         self._loop = asyncio.get_running_loop()
         self._contexts = {}
+        self._specs = {}
+        self._started = set()
         self._completed = set()
         self._delivered = {}
         self._tool_events = set()
@@ -176,6 +178,7 @@ class NodeEvidence:
         return await asyncio.wrap_future(asyncio.run_coroutine_threadsafe(operation, self._loop))
 
     async def before_work(self, spec):
+        self._specs[spec['work_id']] = spec
         if self.guard is not None:
             self.guard.check()
 
@@ -184,6 +187,7 @@ class NodeEvidence:
             return await self._on_host(self.start_work(spec))
         if self.guard is not None:
             self.guard.check()
+        self._started.add(spec['work_id'])
         if spec['kind'] != 'model':
             return
         context = self._contexts.pop(spec['work_id'], None)
@@ -266,11 +270,23 @@ class NodeEvidence:
         if isinstance(error, StoreUnavailable):
             return
         unit = 'model' if spec['kind'] == 'model' else 'tools'
-        if getattr(error, 'code', None) in ('TOKEN_BUDGET_EXCEEDED', 'TASK_CANCELLED', 'NODE_TIMEOUT', 'TASK_TIMEOUT'):
+        if getattr(error, 'code', None) in ('TOKEN_BUDGET_EXCEEDED', 'TASK_CANCELLED'):
             unit = 'middleware'
         self._units[unit] = 'failed'
         self._failures[id(error)] = failure_locator(
             error, unit=unit, resource=self._resources.get(spec['work_id'], 'io'), redactor=self.redactor)
+        if getattr(error, 'code', None) in ('NODE_TIMEOUT', 'TASK_TIMEOUT'):
+            waiting = (spec['work_id'] not in self._started
+                       or spec['kind'] == 'model' and self._delivered.get(spec['work_id']) is False)
+            reason = '调度排队超时' if waiting else ('模型响应超时' if unit == 'model' else '工具执行超时')
+            self._failures[id(error)]['human_reason'] = reason
+
+    async def cancelled(self, reason, cancelled):
+        active = next((spec for key, spec in reversed(self._specs.items()) if key not in self._completed), None)
+        reason = reason.with_traceback(cancelled.__traceback__)
+        if active is not None:
+            await self.failure(active, reason)
+        await self.finish(reason)
 
     def failure_details(self, error):
         current = error

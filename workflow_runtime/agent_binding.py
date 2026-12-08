@@ -1,4 +1,5 @@
 """Node-local assembly; AgentFactory remains the sole component loader."""
+import asyncio
 from typing import Any
 
 from langchain_core.messages import BaseMessage
@@ -48,9 +49,9 @@ def _node_local_messages(inputs: dict[str, Any]) -> dict[str, Any]:
 
 
 async def invoke_agent(definition: AgentDefinition, inputs, context, journal, policies, workspace, io=None, cpu=None,
-                       guard=None, pending=None):
+                       guard=None, pending=None, *, deadline=None, node_deadline=None):
     evidence = NodeEvidence(context, journal, EvidenceRedactor(policies.sensitive_values), guard)
-    scheduler = WorkScheduler(context, evidence, io, cpu, guard, pending)
+    scheduler = WorkScheduler(context, evidence, io, cpu, guard, pending, deadline, node_deadline)
     config = {'metadata': {'task_id': context.task_id, 'node_run_id': context.node_run_id,
                            'node_key': context.node_key}}
     if workspace is not None:
@@ -72,6 +73,22 @@ async def invoke_agent(definition: AgentDefinition, inputs, context, journal, po
         raise AgentExecutionFailure('assembly_error') from exc
     try:
         result = await agent.ainvoke(_node_local_messages(inputs), config=config)
+    except asyncio.CancelledError as exc:
+        reason = ProtectionFailure('TASK_CANCELLED')
+        try:
+            if guard is not None:
+                guard.check()
+        except (ProtectionFailure, StoreUnavailable) as stopped:
+            reason = stopped
+        else:
+            expired = [(value, code) for value, code in ((deadline, 'TASK_TIMEOUT'), (node_deadline, 'NODE_TIMEOUT'))
+                       if value is not None and value <= asyncio.get_running_loop().time()]
+            if expired:
+                reason = ProtectionFailure(min(expired)[1])
+        if isinstance(reason, StoreUnavailable):
+            raise reason from exc
+        await evidence.cancelled(reason, exc)
+        raise
     except StoreUnavailable:
         raise
     except Exception as exc:

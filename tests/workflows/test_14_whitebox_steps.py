@@ -108,3 +108,56 @@ def test_tool_validation_feedback_is_visible_in_next_whitebox_step(tmp_path):
             with pytest.raises(WorkflowError, match='INVALID_PAGE'):
                 await runtime.step_events(task.task_id, record.nodes[0].node_run_id, step_index=0)
     asyncio.run(scenario())
+
+
+class DelayedWhiteboxModel(WhiteboxModel):
+    async def _agenerate(self, messages, stop=None, run_manager=None, **kwargs):
+        request = next(message.content for message in messages if message.type == 'human')
+        await asyncio.sleep(2 if request == 'blocked' else 0.01)
+        return self._generate(messages)
+
+
+@pytest.mark.parametrize('setting', ['node_timeout_seconds', 'task_timeout_seconds'])
+def test_real_deadline_records_model_diagnostic_and_releases_async_slot(tmp_path, setting):
+    async def scenario():
+        policies = RuntimePolicies(model_factory=lambda _: DelayedWhiteboxModel(), **{setting: 0.08})
+        async with open_runtime([echo_definition()], tmp_path, RuntimeLimits(1, 1), policies) as runtime:
+            task = await runtime.submit('echo', {'text': 'blocked'})
+            failed = await runtime.wait(task.task_id)
+            expected_code = 'NODE_TIMEOUT' if setting == 'node_timeout_seconds' else 'TASK_TIMEOUT'
+            assert failed.failure['code'] == expected_code
+            events = (await runtime.step_events(task.task_id, failed.nodes[0].node_run_id)).events
+            diagnostic, = [event.payload for event in events if event.kind == 'node.diagnostic']
+            assert diagnostic['unit'] == 'model'
+            assert diagnostic['human_reason'] == '模型响应超时'
+            assert diagnostic['arch_layer'] == ['step_engine', 'io_scheduler', 'llm_adapter']
+            assert diagnostic['execution_ns'] is not None and diagnostic['execution_ns'] > 0
+            peer = await runtime.submit('echo', {'text': 'peer'})
+            assert (await runtime.wait(peer.task_id)).status == 'succeeded'
+    asyncio.run(scenario())
+
+
+def test_each_work_spec_carries_remaining_node_timeout(tmp_path, monkeypatch):
+    from workflow_runtime.work import WorkScheduler
+    original = WorkScheduler.run
+    observed = []
+
+    async def record(self, spec, executor):
+        try:
+            return await original(self, spec, executor)
+        finally:
+            observed.append(json.loads(json.dumps(spec)))
+
+    monkeypatch.setattr(WorkScheduler, 'run', record)
+
+    async def scenario():
+        policies = RuntimePolicies(model_factory=lambda _: DelayedWhiteboxModel(), node_timeout_seconds=1.0)
+        async with open_runtime([echo_definition()], tmp_path, RuntimeLimits(1, 1), policies) as runtime:
+            task = await runtime.submit('echo', {'text': 'correct'})
+            assert (await runtime.wait(task.task_id)).status == 'succeeded'
+        assert len(observed) == 5
+        remaining = [spec['timeout_s'] for spec in observed]
+        assert all(0 < value < 1.0 for value in remaining)
+        assert remaining == sorted(remaining, reverse=True)
+        assert remaining[-1] < remaining[0] - 0.02
+    asyncio.run(scenario())

@@ -3,13 +3,14 @@ import asyncio
 from time import perf_counter_ns
 
 from .cpu_tools import CPUKernelTool
-from .protection import time_limit, deadline_after
+from .protection import time_limit
 
 
 class WorkScheduler:
     """The descriptor is transport data; model/tool objects stay in WorkExecutor."""
 
-    def __init__(self, context, evidence, io=None, cpu=None, guard=None, pending=None):
+    def __init__(self, context, evidence, io=None, cpu=None, guard=None, pending=None,
+                 deadline=None, node_deadline=None):
         self.context = context
         self.evidence = evidence
         self.io = io
@@ -17,11 +18,21 @@ class WorkScheduler:
         self.guard = guard
         self.pending = pending if pending is not None else set()
         self._loop = asyncio.get_running_loop()
+        self.deadline = deadline
+        self.node_deadline = node_deadline
 
     def _host(self, coroutine):
         return asyncio.run_coroutine_threadsafe(coroutine, self._loop).result()
 
     async def run(self, spec, executor):
+        # The transport carries the remaining shared budget, never a reset node budget.
+        now = self._loop.time()
+        candidates = [(value, code) for value, code in ((self.deadline, 'TASK_TIMEOUT'),
+                                                       (self.node_deadline, 'NODE_TIMEOUT')) if value is not None]
+        if spec.get('timeout_s') is not None:
+            candidates.append((now + spec['timeout_s'], 'NODE_TIMEOUT'))
+        work_deadline, deadline_code = min(candidates, default=(None, 'NODE_TIMEOUT'))
+        spec['timeout_s'] = max(0.0, work_deadline - now) if work_deadline is not None else None
         # Validate the actual transport boundary, including NaN and non-JSON objects.
         from .definition import encode_json
         encode_json(spec)
@@ -81,14 +92,14 @@ class WorkScheduler:
             return await asyncio.shield(task)
 
         try:
-            async with time_limit(deadline_after(spec.get('timeout_s')), 'NODE_TIMEOUT'):
+            async with time_limit(work_deadline, deadline_code):
                 if isinstance(tool, CPUKernelTool):
                     if self.cpu is None:
                         raise RuntimeError('CPU tools require a workflow host with RuntimeLimits')
                     return await self.cpu.run(self.context, call_ref, tool, spec['request']['arguments'],
                                               guard=self.guard, work_id=spec['work_id'],
                                               step_index=spec['step_index'], measurement=measurement,
-                                              on_result=cpu_result)
+                                              on_result=cpu_result, on_start=lambda: self.evidence.start_work(spec))
                 blocking = executor.is_blocking(spec)
                 if self.io is None:
                     return await unlimited(blocking)

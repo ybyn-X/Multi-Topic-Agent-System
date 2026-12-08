@@ -192,14 +192,16 @@ class WorkflowRuntime(WorkflowReader):
 
         async def execute_node(node, spec, prepare_input, parents, is_join):
             await self.lifecycle.start_node(node, parents, is_join)
+            node_deadline = deadline_after(policies.node_timeout_seconds)
             try:
-                async with time_limit(deadline_after(policies.node_timeout_seconds), 'NODE_TIMEOUT'):
+                async with time_limit(node_deadline, 'NODE_TIMEOUT'):
                     guard.check()
                     stage = 'input'
                     agent_input = prepare_input()
                     stage = 'agent'
                     state = await invoke_agent(agents[spec.node_key], agent_input, node,
-                                               self.journal, policies, workspace, self.io, self.cpu, guard, self._atomic_work)
+                                               self.journal, policies, workspace, self.io, self.cpu, guard, self._atomic_work,
+                                               deadline=deadline, node_deadline=node_deadline)
                     guard.check()
                     stage = 'output'
                     output = declared_output(spec, state)

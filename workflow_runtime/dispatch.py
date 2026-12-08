@@ -215,7 +215,7 @@ class CPUDispatch(_BoundedDispatch):
         self._pool: ProcessPoolExecutor | None = None
 
     async def run(self, ctx: RunContext, call_ref: str, tool: CPUKernelTool, arguments: dict, *, guard=None,
-                  work_id=None, step_index=None, measurement=None, on_result=None):
+                  work_id=None, step_index=None, measurement=None, on_result=None, on_start=None):
         arguments_json = tool.pack_arguments(arguments)
         fields = {'resource': 'cpu', 'stage': 'tool', 'mode': 'process'}
         if step_index is not None:
@@ -224,6 +224,8 @@ class CPUDispatch(_BoundedDispatch):
         async def invoke(measurement):
             if guard is not None:
                 guard.check()
+            if on_start is not None:
+                await on_start()
             phase = 'submit'
             try:
                 if self._pool is None:
