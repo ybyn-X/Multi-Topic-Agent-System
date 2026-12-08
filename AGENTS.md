@@ -25,9 +25,10 @@
 ## 开发约束
 
 - 新需求或新阶段立项先对照[成品场景与自研边界](docs/domains/product-scenarios.md)核验真实使用画面与自研/复用红线，不重复自建外部成熟 Harness 能力。
+- 本项目为单人自用、无外部历史调用方兼容包袱：已明确废弃或被新架构替代的旧实现、代理壳与旧测试直接移除或迁移重写，严禁保留新旧双轨死代码。
 - 单任务交付一个可独立验收的结果；复杂任务开工按[任务边界与交付对照](docs/plans/README.md#任务边界与交付对照)写明职责、输入输出与验收例，引用[运行架构](docs/architecture/task-runtime.md#职责与范围)。
 - 已定边界内自主实现；需新增职责、改变依赖方向或行为承诺时，先给选项与影响由开发者拍板，交付时对照原约定与验证结果。
-- Agent 组装统一经 `AgentFactory` 与 `LangChainBuilder`；工作流复用工厂，组装层不反向依赖工作流层。
+- Agent 组装统一经 `AgentFactory`（当前 `main` 经 `LangChainBuilder`；按阶段四 `V1-01` 彻底替换为唯一白盒 `StepEngine`，移除 `LangChainBuilder` 与 `create_agent`，不留双轨兼容层）；工作流复用工厂，组装层不反向依赖工作流层。
 - 新增顶层生产包或根模块须在[分层清单](docs/architecture/import-layers.toml)登记；新增跨层导入方向先请开发者决定再更新清单与架构说明。
 - 保持节点输入输出显式、任务状态隔离、资源限额与事件关联，见[任务执行规范](docs/specs/task-execution.md)。
 - `config/` 的 `SOUL.md`、`skills/` 的 `SKILL.md` 变更按实现变更处理；依赖通过项目虚拟环境与 `constraints.txt` 安装，升级须重验运行契约。
