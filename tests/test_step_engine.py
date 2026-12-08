@@ -260,3 +260,51 @@ def test_tools_run_concurrently_but_merge_updates_in_declared_order():
         assert [message.content for message in state["messages"] if isinstance(message, ToolMessage)] == ["one", "two"]
 
     asyncio.run(scenario())
+
+class MetadataModel(EchoModel):
+    def _generate(self, messages, stop=None, **kwargs):
+        self.calls.append((messages, kwargs, current_thread().name))
+        return ChatResult(
+            generations=[ChatGeneration(
+                message=AIMessage(
+                    content="hello",
+                    usage_metadata={"input_tokens": 2, "output_tokens": 3, "total_tokens": 5},
+                    response_metadata={"provider": "test"},
+                ),
+                generation_info={"finish_reason": "stop"},
+            )],
+            llm_output={"model_name": "metadata-model"},
+        )
+
+
+class AsyncMetadataModel(MetadataModel):
+    async def _agenerate(self, messages, stop=None, **kwargs):
+        await asyncio.sleep(0)
+        return self._generate(messages, stop=stop, **kwargs)
+
+
+@pytest.mark.parametrize("model_type", [MetadataModel, AsyncMetadataModel], ids=["sync", "async"])
+def test_cache_preserves_normalized_content_metadata_and_generation_evidence(model_type):
+    async def scenario():
+        model = model_type(output_version="v1", cache=InMemoryCache())
+        observer = Observer()
+        engine = StepEngine(name="cached-metadata", model=model, prompt="system", observer=observer)
+        first = (await engine.ainvoke({"messages": [("user", "same")]}))["messages"][-1]
+        second = (await engine.ainvoke({"messages": [("user", "same")]}))["messages"][-1]
+        assert first.content == [{"type": "text", "text": "hello"}]
+        assert first.response_metadata == {
+            "model_name": "metadata-model", "finish_reason": "stop",
+            "provider": "test", "output_version": "v1",
+        }
+        assert second.model_dump() == first.model_dump()
+        assert len(model.calls) == 1
+        assert [generated for _, generated in observer.deliveries] == [True, False]
+        first.content[0]["text"] = "caller changed first result"
+        second.response_metadata["model_name"] = "caller changed cache result"
+        third = (await engine.ainvoke({"messages": [("user", "same")]}))["messages"][-1]
+        assert third.content == [{"type": "text", "text": "hello"}]
+        assert third.response_metadata["model_name"] == "metadata-model"
+        assert third.usage_metadata["total_tokens"] == 5
+        assert [generated for _, generated in observer.deliveries] == [True, False, False]
+
+    asyncio.run(scenario())

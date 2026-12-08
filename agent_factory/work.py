@@ -128,17 +128,19 @@ class WorkExecutor:
         normalized = [message.model_copy(update={"id": None}) for message in messages]
         return cache, dumps(normalized), model._get_llm_string(**kwargs)
 
-    def _result_message(self, result):
+    def _result_generations(self, result):
         if not result.generations:
             raise ValueError("Model returned no generations")
-        generation = result.generations[0]
-        message = generation.message.model_copy(deep=True)
-        message.response_metadata = {
-            **(result.llm_output or {}), **(generation.generation_info or {}), **message.response_metadata,
-        }
-        if self.model.output_version == "v1":
-            message = _update_message_content_to_blocks(message, "v1")
-        return message
+        generations = []
+        for generation in result.generations:
+            message = generation.message.model_copy(deep=True)
+            message.response_metadata = {
+                **(result.llm_output or {}), **(generation.generation_info or {}), **message.response_metadata,
+            }
+            if self.model.output_version == "v1":
+                message = _update_message_content_to_blocks(message, "v1")
+            generations.append(generation.model_copy(update={"message": message}, deep=True))
+        return generations
 
     def _cached_message(self, generations):
         return generations[0].message.model_copy(deep=True)
@@ -157,9 +159,10 @@ class WorkExecutor:
             self.before_generate()
         self._generated.add(spec["work_id"])
         result = self.model._generate(messages, **kwargs)
+        generations = self._result_generations(result)
         if cache is not None:
-            cache.update(prompt, key, result.generations)
-        return self._result_message(result)
+            cache.update(prompt, key, generations)
+        return self._cached_message(generations)
 
     async def _generate_async(self, spec):
         messages = self._messages(spec)
@@ -175,9 +178,10 @@ class WorkExecutor:
             self.before_generate()
         self._generated.add(spec["work_id"])
         result = await self.model._agenerate(messages, **kwargs)
+        generations = self._result_generations(result)
         if cache is not None:
-            await cache.aupdate(prompt, key, result.generations)
-        return self._result_message(result)
+            await cache.aupdate(prompt, key, generations)
+        return self._cached_message(generations)
 
     def execute_sync(self, spec: WorkSpec):
         if spec["kind"] == "model":
