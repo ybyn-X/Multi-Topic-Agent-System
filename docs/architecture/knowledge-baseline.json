@@ -1,9 +1,9 @@
 {
   "schema_version": 1,
   "review": {
-    "at_utc": "2026-12-08T01:42:44+00:00",
-    "note": "OBS-03: trusted workflow_modules registration in task_service, reload boundary, topology/routing/status integration, 360 passed + 12 subtests passed",
-    "git_head_at_review": "905e06f8a12c196c711ce6f7fff6e4255d94cdb3"
+    "at_utc": "2026-12-08T04:58:11+00:00",
+    "note": "stage4-v1: add V1 single-user white-box step engine, 4-level panoramic X-ray observability and external Harness (pi) proposal (Issues #28-#31) and update plan indexes",
+    "git_head_at_review": "52e05c2d1c08ef92fa6d61d923aad8c73cadc8af"
   },
   "files": {
     ".gitattributes": "d60f352d0db1404c70afb4bb8b2ca3fd1c610572aa40720e8a0b7baa7885418c",
@@ -45,7 +45,7 @@
     "docs/architecture/adr/README.md": "8f9d8d34b02d660053195750841cf16271abad1f435148a94eb893c03cc70d47",
     "docs/architecture/adr/template.md": "51a0ec85a406386cd0bf70977492273601838adba82e98feb4469b866e056825",
     "docs/architecture/documentation-map.json": "4ee009cc969c2ff400fe5e1a440cc55f18235b284472f45fa2093ca2d11501d8",
-    "docs/architecture/documentation-reviews.json": "b7ee81a8f116732596226ecf60ecf8e7d3d148463470e193ae78057ea6b02934",
+    "docs/architecture/documentation-reviews.json": "0603210bd7c5fc38fb772183d2d0a3ff41e11d66031dbc9e70f59b5727ea2679",
     "docs/architecture/documentation-sync.md": "f87caf02fb6ceedcc1ca1bb4184a86a917e4b6ad2fe68f31f5e2629c71754189",
     "docs/architecture/import-layers.toml": "fe45814bee206656565e24cafb137c33c92039b3ba61078984fedb4483b9739c",
     "docs/architecture/knowledge-lifecycle.md": "77c4393fecdc0d8679f4d2d15a824cf8c55e5f0f6ab310e6c5fa6e9c37f08537",
@@ -53,7 +53,7 @@
     "docs/architecture/task-runtime.md": "5f9db49ea9aba8888ab1e885fd40dcda81f533ae226ebd84a248bc107b6c8699",
     "docs/domains/README.md": "181bf882c96cbc54011dc71fa0ba83168b671fb68693362ed0c28bd8cf6f3be7",
     "docs/domains/workflow.md": "54d839ccc5aded9b6203df802db2c8e26eed315ee63044cc8cc5b184df9782b9",
-    "docs/plans/README.md": "0cfa1e5bb9297d93e68159779af03861906776d7da51e191466ca4d2ffec2620",
+    "docs/plans/README.md": "4df38cb27464b1b1765afa8237a1ff6d763d4bef541e0a980e57a87a45cd89d1",
     "docs/plans/archive/README.md": "af705bfa5db690c02e70f18728f0be543100ad3a0b6d63e34842b7b9c352a945",
     "docs/plans/archive/architecture-boundaries-v1.md": "df67ae110f840c7cb85b67402abc2f482a38548291180137d633e467648b3084",
     "docs/plans/archive/completed-2026-12.md": "f80adb715d111c0f4ad8517cf111372b37085b2302eca56cb82aa8bfe1d11d94",
@@ -72,10 +72,11 @@
     "docs/plans/archive/migration-v1.md": "51e78530c46aa0c7dde0bfcb3fc0cec46e1b9e47e30d4fed4bf062e0e9d2adad",
     "docs/plans/archive/migration-validation.json": "f0c93634fbc0eaf42b6169b1ca42023d90fffb9bd8e34330ebb707201c3c039c",
     "docs/plans/archive/stage1-service-upgrade.md": "e8384f06af7acb4d48db4a7896fcd59ce268d67de4d470bef5bfbb09ad57e1bd",
-    "docs/plans/current.md": "69a60051386bf3532acb88ebf94c42b08ffc83d5876ee589ceb0474361390316",
+    "docs/plans/current.md": "5605678fc80504f52d3a4d2dfcee93ce304f5d2cc3e7e333d10f0ec443b1191b",
     "docs/plans/proposals/TEMPLATE.md": "fce52be7d835f668e9d50d51f33460e180d9835f071fa024aebae564ed9803c1",
     "docs/plans/proposals/stage2-flow-observability.md": "3a843ff49972d10c7f966c5019c19da8c67715853039acd576bdc4a19df9b01f",
     "docs/plans/proposals/stage3-performance-resilience.md": "0285ab962716d41c0c15464a96724d7921ace03755ea3844300e9400a1d89abb",
+    "docs/plans/proposals/stage4-whitebox-panoramic-v1.md": "a60f5a68a4b48b33afda044cbe26f0c8758b711994cb763f05f78a3edd0568e4",
     "docs/specs/README.md": "4bce5aa35cee9758ea5301170a0ca79d1f7901756361645f5598b59f53df14b8",
     "docs/specs/agent-contract.md": "eeca57d2624e370ea5d4294b52f1ceca9756bca9e3149d257f0a128e56dc5bcb",
     "docs/specs/agent-workflow-usage.md": "7c0ed163e8c30bdccb7bc557f0e7f3def4ed8b90ac6e732b574e6d230095b0a5",
