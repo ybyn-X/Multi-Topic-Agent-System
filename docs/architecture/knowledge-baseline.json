@@ -1,9 +1,9 @@
 {
   "schema_version": 1,
   "review": {
-    "at_utc": "2026-12-08T05:09:35+00:00",
-    "note": "stage4-v1: add canonical finished-product scenarios & self-build vs reuse boundary doc (docs/domains/product-scenarios.md) and wire pre-proposal check into AGENTS.md, domain index, and proposal template",
-    "git_head_at_review": "df7c7ded007a332a9c6dc5aa9c4dc4d1002f145c"
+    "at_utc": "2026-12-08T05:25:36+00:00",
+    "note": "archive-stage2-3: archive completed stage2 and superseded stage3 proposals into docs/plans/archive/ on top of ac5a8d1",
+    "git_head_at_review": "e47ebda8b5f4ca3cbdfe22c8c28c15ef459608e3"
   },
   "files": {
     ".gitattributes": "d60f352d0db1404c70afb4bb8b2ca3fd1c610572aa40720e8a0b7baa7885418c",
@@ -54,8 +54,8 @@
     "docs/domains/README.md": "f170cd0cf0c8667d5b0d96cc7343b5e0458577e1f5b784bb212b089a687e2768",
     "docs/domains/product-scenarios.md": "2714ae59fc6bb09554e285b608ed833a484a27d9b1037b93df3bf30267bb55b7",
     "docs/domains/workflow.md": "c6a95c0d21b03565e03a8a7d0bce2ba94cd4dd1dfc1a5b098978dfadc6439ebb",
-    "docs/plans/README.md": "37de58e370e0cb73421f726e4d7baa8accfb4ad85a38ebcec26b460768a49c15",
-    "docs/plans/archive/README.md": "af705bfa5db690c02e70f18728f0be543100ad3a0b6d63e34842b7b9c352a945",
+    "docs/plans/README.md": "57c6b0efbc732be1cb98cc364984fa2fe69368a6be88204a083b9c7cfb345b33",
+    "docs/plans/archive/README.md": "0b587b82da9088c22c568a9f6bfcf77854d587493b4cdebcd0416b32e98d6a5f",
     "docs/plans/archive/architecture-boundaries-v1.md": "df67ae110f840c7cb85b67402abc2f482a38548291180137d633e467648b3084",
     "docs/plans/archive/completed-2026-12.md": "f80adb715d111c0f4ad8517cf111372b37085b2302eca56cb82aa8bfe1d11d94",
     "docs/plans/archive/concurrent-agent-workflows/01-submit-and-read-task.md": "efae6316547017b53fa02ec9a6762d47c2a6e16a233fed05ad8320cf12bf358f",
@@ -73,10 +73,10 @@
     "docs/plans/archive/migration-v1.md": "51e78530c46aa0c7dde0bfcb3fc0cec46e1b9e47e30d4fed4bf062e0e9d2adad",
     "docs/plans/archive/migration-validation.json": "f0c93634fbc0eaf42b6169b1ca42023d90fffb9bd8e34330ebb707201c3c039c",
     "docs/plans/archive/stage1-service-upgrade.md": "e8384f06af7acb4d48db4a7896fcd59ce268d67de4d470bef5bfbb09ad57e1bd",
-    "docs/plans/current.md": "5605678fc80504f52d3a4d2dfcee93ce304f5d2cc3e7e333d10f0ec443b1191b",
+    "docs/plans/archive/stage2-flow-observability.md": "57dbbdbc861addb74b2b75d8f134bd42a90a6efb3836036d65f0eec31e50a261",
+    "docs/plans/archive/stage3-performance-resilience.md": "4b200cac3f704f48040dc050031a9c7e94dc95cdcb477965c45afc6d6f572e09",
+    "docs/plans/current.md": "b40c7b87ce6f843ecd95e0a54b72948e5eb1b002f3f0461ce0cdcce3932a15ad",
     "docs/plans/proposals/TEMPLATE.md": "26a01cca3ebf87342fc4599d94ed791b2a03f23c63d3aa2626ab92020b2da635",
-    "docs/plans/proposals/stage2-flow-observability.md": "3a843ff49972d10c7f966c5019c19da8c67715853039acd576bdc4a19df9b01f",
-    "docs/plans/proposals/stage3-performance-resilience.md": "0285ab962716d41c0c15464a96724d7921ace03755ea3844300e9400a1d89abb",
     "docs/plans/proposals/stage4-whitebox-panoramic-v1.md": "be8d65a8ff053e7c5670a522a0b42dee787a31de31837ea94b3753adb8b57544",
     "docs/specs/README.md": "4bce5aa35cee9758ea5301170a0ca79d1f7901756361645f5598b59f53df14b8",
     "docs/specs/agent-contract.md": "eeca57d2624e370ea5d4294b52f1ceca9756bca9e3149d257f0a128e56dc5bcb",

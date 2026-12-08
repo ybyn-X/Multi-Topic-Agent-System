@@ -25,5 +25,5 @@
 
 ## 方案与历史归档
 
-- 活跃专题方案：[阶段二执行方案](proposals/stage2-flow-observability.md)（待 `UI-02` 收口） · [阶段三执行方案](proposals/stage3-performance-resilience.md)（基座性能遥测与生产韧性，待阶段二收口后解锁） · [阶段四执行方案（V1 单人成品版）](proposals/stage4-whitebox-panoramic-v1.md)（白盒步进底座、四级全景观测与外部 Harness 对接） · [变更方案模板](proposals/TEMPLATE.md)
-- 历史归档（已冻结）：[2026-12 已完成归档](archive/completed-2026-12.md) · [归档索引](archive/README.md) · [计划规则](README.md)
+- 活跃专题方案：[阶段四执行方案（V1 单人成品版）](proposals/stage4-whitebox-panoramic-v1.md)（白盒步进底座、四级全景观测与外部 Harness 对接） · [变更方案模板](proposals/TEMPLATE.md)
+- 历史归档（已冻结）：[阶段二执行方案（已结项）](archive/stage2-flow-observability.md) · [阶段三执行方案（已废弃）](archive/stage3-performance-resilience.md) · [2026-12 已完成归档](archive/completed-2026-12.md) · [归档索引](archive/README.md) · [计划规则](README.md)
