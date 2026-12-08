@@ -124,7 +124,7 @@ def test_different_topics_share_host_but_use_registered_agents(tmp_path):
     (desk, quote), requests = asyncio.run(run_pair(tmp_path, topics, submissions))
     assert desk.result['desk']['answer'] == 'T3' and quote.result['quote']['answer'] == 'T4'
     assert 'write_todos' in requests['T3'][0][2] and 'shipping_fee' not in requests['T3'][0][2]
-    assert requests['T4'][0][2] == ('shipping_fee',)
+    assert tuple(requests['T4'][0][2]) == ('shipping_fee',)
 
 
 def test_reusable_message_template_does_not_acquire_a_sessions_generated_id(tmp_path):
@@ -136,13 +136,11 @@ def test_reusable_message_template_does_not_acquire_a_sessions_generated_id(tmp_
 
     submissions = [('quote', 'left'), ('quote', 'right')]
     _, requests = asyncio.run(run_pair(tmp_path, [topic('quote', 'shipping', with_example)], submissions))
-    assert answer.id is None, 'LangGraph must stamp a node-local message, not the reusable template'
-    assigned_ids = []
+    assert answer.id is None, 'the engine must not mutate a reusable message template'
     for _, marker in submissions:
         messages = requests[marker][0][1]
         assert [(m['type'], m['content']) for m in messages[1:]] == [
             ('human', 'Example question'), ('ai', 'Example answer'), ('human', marker),
         ]
-        assert messages[1]['id'] == 'example' and messages[2]['id']
-        assigned_ids.append(messages[2]['id'])
-    assert assigned_ids[0] != assigned_ids[1]
+        assert messages[1]['id'] == 'example' and messages[2]['id'] is None
+    assert answer.content == 'Example answer' and question.id == 'example'

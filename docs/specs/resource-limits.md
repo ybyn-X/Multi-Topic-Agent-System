@@ -20,9 +20,9 @@
 - 模型和普通工具的实际调用共享宿主 I/O 容量，不在整个 Agent.ainvoke 外面占用一个名额。原生异步调用保持异步，标准同步回退使用共享线程池。
 - 无空闲执行位时按 FIFO 排队；等待容量为零表示不等待。执行位和等待位均满时，该工作在提交到执行器前被拒绝。
 - 过载发生在已受理任务内部：原 task_id 最终可查到 failed，failure.code 为 RESOURCE_BUSY，并包含资源、阶段和 work_id 等定位字段；不能把它改写成另一个任务或工具成功反馈。资源调度失败码（`RESOURCE_BUSY`、`CPU_WORKER_LOST`、`CPU_UNAVAILABLE`）统一归入 `resource` 归因层，见[5 层故障归因分类](task-execution.md#5-层故障归因分类)。
-- 取消排队工作可释放等待位；已经启动的同步线程或 CPU 核必须执行结束才释放相应执行位。取消等待方不等于停止实际工作。
+- 取消排队工作可释放等待位；已经启动的同步线程或 CPU 核必须执行结束才释放相应执行位。取消等待方不等于停止实际工作。同步中间件的 handler 在取消后关闭；宿主关闭时仍等待实际 wrapper 线程及已进入的 handler 清理完成，再关闭事件存储。
 - 任务主动取消、任务或节点超时会通知异步工作退出，调度器在异步调用退出时把执行位交给下一位等待者。Token 预算按任务在所有节点间累计，超限后阻止后续模型和工具开始，已在执行的外部调用可能继续产生用量。配置和失败码见[执行保护](task-execution.md#task-004-执行状态)。
-- 对受支持的 RunnableBinding、RunnableSequence 和 RunnableParallel 委托路径，容器不额外占位，实际子调用分别准入与计时。
+- StepEngine 为每次模型与工具调用生成纯数据 WorkSpec，工作流 WorkScheduler 依据描述选择 I/O 或 CPU 执行通道。WorkSpec 的 `timeout_s` 携带实际剩余时限，取单步时限与任务 / 节点绝对截止时间中的最短值，不会在每一步重置整段任务预算。实际模型与工具保存在独立执行器中；不递归拆解 Runnable 组合容器，也不把整个 Agent 循环当作单次资源工作。
 
 ## RESOURCE-003 CPU 工具输入与失败
 
@@ -41,9 +41,9 @@ kernel 必须是可导入的同步顶层函数，参数有名称和类型注解�
 | queue_ns | 到达调度器至取得执行位的等待时间 |
 | dispatch_ns | 取得执行位至宿主收回结果的时间，可能包含线程／进程调度及传输 |
 | execution_ns | 实际客户端或工具入口至返回；CPU 工作为核函数入口至返回，无法测得时为 null |
-| client_step | 整数数组，表示受支持组合调用中的嵌套子步骤路径；每层从零开始，并行分支按声明顺序；无子步骤路径时省略 |
+| step_index | 白盒模型步编号；同一步中的工具工作沿用该编号，并通过各自 work_id 区分 |
 
-这些值不表示模型服务商内部推理耗时；同一模型绑定可能产生多个 work_id。SQLite 写入不占用上述 I/O 名额，写入失败仍遵守任务规范中的持久化约定。
+这些值不表示模型服务商内部推理耗时；每次模型或工具工作有独立 work_id。SQLite 写入不占用上述 I/O 名额，写入失败仍遵守任务规范中的持久化约定。
 
 调度器提供只读瞬时容量快照（`IODispatch.snapshot()`、`CPUDispatch.snapshot()` 及 `WorkflowRuntime.resource_snapshot()`），返回当前 `active`、`queued`、`active_limit`、`queue_limit`；读取仅访问宿主事件循环内的瞬时计数，不抢调度锁、不阻塞准入或执行推进。未启用限额时 `resource_snapshot()` 对应项为 `None`。
 
@@ -59,4 +59,4 @@ kernel 必须是可导入的同步顶层函数，参数有名称和类型注解�
 | RESOURCE-004 排队与执行计时 | 人为排队延迟不被算作实际执行耗时 | [test_fifo_handoffs_exclude_controlled_queue_delay_from_execution](../../tests/workflows/test_06_handle_io_overload.py) |
 | RESOURCE-004 实时水位快照 | 占满 I/O 执行位并排队时准确反映 `active`/`queued` 且不阻塞任务推进 | [test_status_reports_live_io_watermarks_without_blocking_execution](../../tests/test_service_observability.py) |
 
-实现入口：[dispatch](../../workflow_runtime/dispatch.py)、[CPU 工具注册](../../workflow_runtime/cpu_tools.py)。
+实现入口：[WorkScheduler](../../workflow_runtime/work.py)、[dispatch](../../workflow_runtime/dispatch.py)、[CPU 工具注册](../../workflow_runtime/cpu_tools.py)。

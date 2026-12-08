@@ -2,7 +2,7 @@
 
 import logging
 
-from langchain.agents.middleware import AgentMiddleware
+from agent_factory.middleware import AgentMiddleware
 
 logger = logging.getLogger(__name__)
 

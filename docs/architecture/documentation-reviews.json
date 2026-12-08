@@ -1,4 +1,166 @@
 {
   "schema_version": 1,
-  "reviews": []
+  "reviews": [
+    {
+      "rule": "agent-assembly",
+      "base": "136c5e639bbec58c5b1831bc02d6ed97d8783034",
+      "sources": {
+        "agent_factory/step_engine.py": "355cad6f1a4d157504c00fefd684ee0f0570a4d20eceba6bc4ea7e156b35adaa",
+        "agent_factory/work.py": "635195f72b0d4ef9e29ad7494a84f9c20039f6fdb06c68faffe13fb9f3b62b62"
+      },
+      "documents": {
+        "docs/architecture/task-runtime.md": "f22c535cecba7beeacbea0bbd20a485aab2e394472202dcae066260ea333ced8",
+        "docs/specs/agent-contract.md": "9d92ef21629ca2cf103c043a7babc831d17770822a56ddba9e8889f05b3c808d",
+        "docs/specs/agent-workflow-usage.md": "13c0144d60c2352b72ad68b2a097f342b9ba915139d494cc5313aa03357c7706"
+      },
+      "reason": "仅清理 agent_factory/step_engine.py 与 agent_factory/work.py 中未使用的导入，不改变 StepEngine、WorkSpec、WorkExecutor 行为与对外契约；已重跑全量 378 passed + 12 subtests 与端到端验证。"
+    },
+    {
+      "rule": "agent-components",
+      "base": "136c5e639bbec58c5b1831bc02d6ed97d8783034",
+      "sources": {
+        "middleware/deferred_middleware.py": "cc0764b7221724c4858e9ad3ead9ac24db89a433a5fdbcff667b7c9197b94cf2",
+        "tests/test_deferred_middleware.py": "aeb52778a02b2f424be295abea4c763b175769ee4256baf8db8a69feca0f7de3"
+      },
+      "documents": {
+        "docs/specs/agent-contract.md": "9d92ef21629ca2cf103c043a7babc831d17770822a56ddba9e8889f05b3c808d",
+        "docs/specs/agent-workflow-usage.md": "13c0144d60c2352b72ad68b2a097f342b9ba915139d494cc5313aa03357c7706",
+        "docs/specs/task-execution.md": "3479288d39f0c9a0a44c10607391fe0f1525f513e5f62bb0036fe9bde4d398a4"
+      },
+      "reason": "移除已无生产调用的旧 reducer 死函数 merge_promoted 并将单测改为直接验证 StepEngine._merge，延迟工具发现契约与文档说明无变化；已重跑全量 pytest 通过。"
+    },
+    {
+      "rule": "workflow-resources",
+      "base": "136c5e639bbec58c5b1831bc02d6ed97d8783034",
+      "sources": {
+        "tests/workflows/test_06_handle_io_overload.py": "f9bff12c643629a7143ecb9fd7dddf2dec3513ebc43887438b052c1f79d47242",
+        "workflow_runtime/dispatch.py": "3331b5c5c8bf77225e23a19f65c5f577489f2917335d20cd007371b6faf7114e"
+      },
+      "documents": {
+        "docs/specs/resource-limits.md": "fc04c9d22d7ed9b780ac1c48445d63b4fac5fa203170894c77208c5d24bd35a1"
+      },
+      "reason": "移除 IODispatch.run 中已无任何调用方传入的旧代理参数 client_step 及测试未用导入，I/O 准入限额、FIFO 排队与事件语义保持不变；已重跑全量 pytest 通过。"
+    },
+    {
+      "rule": "workflow-runtime",
+      "base": "136c5e639bbec58c5b1831bc02d6ed97d8783034",
+      "sources": {
+        "tests/workflows/test_06_handle_io_overload.py": "f9bff12c643629a7143ecb9fd7dddf2dec3513ebc43887438b052c1f79d47242",
+        "tests/workflows/test_09_contain_node_failures.py": "6848b967f281fec6c8531e2280961a9ceea76677d45acf1035b32254ec4056a0",
+        "workflow_runtime/agent_binding.py": "d0b822e5cb3685b67ebbfe238cc76457fe3259506d38a22542bec6c7cf7ba59b",
+        "workflow_runtime/dispatch.py": "3331b5c5c8bf77225e23a19f65c5f577489f2917335d20cd007371b6faf7114e"
+      },
+      "documents": {
+        "docs/architecture/task-runtime.md": "f22c535cecba7beeacbea0bbd20a485aab2e394472202dcae066260ea333ced8",
+        "docs/domains/workflow.md": "1eaa2de325e50022101248ac5f7af4d3d8a656e652bbbe68748c8bbbd58ee4ae",
+        "docs/specs/task-execution.md": "3479288d39f0c9a0a44c10607391fe0f1525f513e5f62bb0036fe9bde4d398a4"
+      },
+      "reason": "简化 workflow_runtime/agent_binding.py 中冗余子类判断并清理未用导入，移除 dispatch.py 无用参数 client_step，工作流运行行为与诊断契约无变化；已重跑全量 378 passed 与端到端验证。"
+    },
+    {
+      "rule": "workflow-events",
+      "base": "593c0caaabf02dae6a7b2578b5a2c22c8206a050",
+      "sources": {
+        "tests/workflows/test_14_whitebox_steps.py": "3e9f1512cd0081670b488032d0d141c4955beb8f44b782df60a1f0e28ba180d4"
+      },
+      "documents": {
+        "docs/specs/event-query.md": "f810d0a5f8bf6dd2fc723ac1a72cf984043fa9c2ee3f85c547d59dcbcb5b35fa"
+      },
+      "reason": "仅消除测试 test_expired_timer_is_authoritative_when_loop_wakes_before_deadline 在慢盘启动时的 60ms 定时器与无超时 entered.wait() 竞态死锁，事件查询与诊断契约无变化；已连续 5 轮压测通过。"
+    },
+    {
+      "rule": "workflow-resources",
+      "base": "593c0caaabf02dae6a7b2578b5a2c22c8206a050",
+      "sources": {
+        "tests/workflows/test_14_whitebox_steps.py": "3e9f1512cd0081670b488032d0d141c4955beb8f44b782df60a1f0e28ba180d4"
+      },
+      "documents": {
+        "docs/specs/resource-limits.md": "fc04c9d22d7ed9b780ac1c48445d63b4fac5fa203170894c77208c5d24bd35a1"
+      },
+      "reason": "仅消除白盒超时测试的启动竞态死锁，资源准入与超时契约无变化；已连续 5 轮压测通过。"
+    },
+    {
+      "rule": "workflow-runtime",
+      "base": "593c0caaabf02dae6a7b2578b5a2c22c8206a050",
+      "sources": {
+        "tests/workflows/test_14_whitebox_steps.py": "3e9f1512cd0081670b488032d0d141c4955beb8f44b782df60a1f0e28ba180d4"
+      },
+      "documents": {
+        "docs/architecture/task-runtime.md": "f22c535cecba7beeacbea0bbd20a485aab2e394472202dcae066260ea333ced8",
+        "docs/domains/workflow.md": "1eaa2de325e50022101248ac5f7af4d3d8a656e652bbbe68748c8bbbd58ee4ae",
+        "docs/specs/task-execution.md": "3479288d39f0c9a0a44c10607391fe0f1525f513e5f62bb0036fe9bde4d398a4"
+      },
+      "reason": "仅消除白盒超时测试的启动竞态死锁，运行时架构与任务执行契约无变化；已连续 5 轮压测通过。"
+    },
+    {
+      "rule": "workflow-events",
+      "base": "5c38dad0b7578ab52f715a51439fdb4ce5438416",
+      "sources": {
+        "tests/workflows/test_13_execution_protection.py": "b86462dc6fc302d879fd568974162ba59bbf51336494d0be8c3c91e3022d9227"
+      },
+      "documents": {
+        "docs/specs/event-query.md": "f810d0a5f8bf6dd2fc723ac1a72cf984043fa9c2ee3f85c547d59dcbcb5b35fa"
+      },
+      "reason": "仅将 test_timeout_releases_slot_for_peer 外层 wait_for 上限从 3s 放宽至 10s 以容忍 Windows CI 瞬时磁盘抖动，事件查询契约无变化；已验证 test_13_execution_protection.py 24/24 通过。"
+    },
+    {
+      "rule": "workflow-resources",
+      "base": "5c38dad0b7578ab52f715a51439fdb4ce5438416",
+      "sources": {
+        "tests/workflows/test_13_execution_protection.py": "b86462dc6fc302d879fd568974162ba59bbf51336494d0be8c3c91e3022d9227"
+      },
+      "documents": {
+        "docs/specs/resource-limits.md": "fc04c9d22d7ed9b780ac1c48445d63b4fac5fa203170894c77208c5d24bd35a1"
+      },
+      "reason": "仅放宽测试外层 wait_for 上限至 10s，节点/任务 0.6s 超时语义与槽位释放契约无变化；已验证 test_13_execution_protection.py 24/24 通过。"
+    },
+    {
+      "rule": "workflow-runtime",
+      "base": "5c38dad0b7578ab52f715a51439fdb4ce5438416",
+      "sources": {
+        "tests/workflows/test_13_execution_protection.py": "b86462dc6fc302d879fd568974162ba59bbf51336494d0be8c3c91e3022d9227"
+      },
+      "documents": {
+        "docs/architecture/task-runtime.md": "f22c535cecba7beeacbea0bbd20a485aab2e394472202dcae066260ea333ced8",
+        "docs/domains/workflow.md": "1eaa2de325e50022101248ac5f7af4d3d8a656e652bbbe68748c8bbbd58ee4ae",
+        "docs/specs/task-execution.md": "3479288d39f0c9a0a44c10607391fe0f1525f513e5f62bb0036fe9bde4d398a4"
+      },
+      "reason": "仅放宽测试外层 wait_for 上限至 10s，运行时架构与任务执行契约无变化；已验证 test_13_execution_protection.py 24/24 通过。"
+    },
+    {
+      "rule": "workflow-events",
+      "base": "2fabae9ffe4577afc75b00f1e10375b4550b6505",
+      "sources": {
+        "tests/workflows/test_14_whitebox_steps.py": "4277104568536cff8ef9f78eab58bb1691e41bf977a3ef495c330a5cb8f7f5a4"
+      },
+      "documents": {
+        "docs/specs/event-query.md": "f810d0a5f8bf6dd2fc723ac1a72cf984043fa9c2ee3f85c547d59dcbcb5b35fa"
+      },
+      "reason": "将 test_14_whitebox_steps.py 中 5 个超短硬编码定时测试改为事件同步驱动与慢盘免疫预算，消除 Windows CI SQLite 慢盘偶发超时，事件查询契约无变化；已连续 5 轮 195/195 压测通过。"
+    },
+    {
+      "rule": "workflow-resources",
+      "base": "2fabae9ffe4577afc75b00f1e10375b4550b6505",
+      "sources": {
+        "tests/workflows/test_14_whitebox_steps.py": "4277104568536cff8ef9f78eab58bb1691e41bf977a3ef495c330a5cb8f7f5a4"
+      },
+      "documents": {
+        "docs/specs/resource-limits.md": "fc04c9d22d7ed9b780ac1c48445d63b4fac5fa203170894c77208c5d24bd35a1"
+      },
+      "reason": "仅加固 test_14_whitebox_steps.py 定时测试的启动同步与预算，资源限额、排队超时与槽位释放契约无变化；已连续 5 轮 195/195 压测通过。"
+    },
+    {
+      "rule": "workflow-runtime",
+      "base": "2fabae9ffe4577afc75b00f1e10375b4550b6505",
+      "sources": {
+        "tests/workflows/test_14_whitebox_steps.py": "4277104568536cff8ef9f78eab58bb1691e41bf977a3ef495c330a5cb8f7f5a4"
+      },
+      "documents": {
+        "docs/architecture/task-runtime.md": "f22c535cecba7beeacbea0bbd20a485aab2e394472202dcae066260ea333ced8",
+        "docs/domains/workflow.md": "1eaa2de325e50022101248ac5f7af4d3d8a656e652bbbe68748c8bbbd58ee4ae",
+        "docs/specs/task-execution.md": "3479288d39f0c9a0a44c10607391fe0f1525f513e5f62bb0036fe9bde4d398a4"
+      },
+      "reason": "仅加固 test_14_whitebox_steps.py 定时测试的启动同步与预算，运行时架构与任务执行契约无变化；已连续 5 轮 195/195 压测通过。"
+    }
+  ]
 }

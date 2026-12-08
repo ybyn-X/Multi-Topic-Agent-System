@@ -23,7 +23,8 @@ def test_submit_before_model_release_and_read_after_reopen(tmp_path, single_topi
                 async with open_reader(tmp_path) as reader:
                     assert (await reader.get(handle.task_id)).status == 'running'
                     events = (await reader.events(handle.task_id, view='program')).events
-                    assert [e.kind for e in events] == ['task.accepted', 'task.started', 'node.started']
+                    assert [e.kind for e in events] == ['task.accepted', 'task.started', 'node.started', 'step.context']
+                    assert events[-1].payload['step_index'] == 1 and events[-1].payload['delivery'] == 'pending'
             finally:
                 gate.release.set()
             record = await runtime.wait(handle.task_id)
@@ -36,8 +37,11 @@ def test_submit_before_model_release_and_read_after_reopen(tmp_path, single_topi
         assert node.output == record.result and node.status == 'succeeded'
         assert record.accepted_at <= record.started_at <= node.started_at <= node.ended_at <= record.ended_at
         assert all(e.task_id == node.task_id == handle.task_id for e in events)
-        assert [e.kind for e in events] == ['task.accepted', 'task.started', 'node.started', 'node.succeeded', 'task.succeeded']
-        assert [e.node_run_id for e in events if e.kind.startswith('node.')] == [node.node_run_id] * 2
+        assert [e.kind for e in events if e.kind.startswith('task.') or e.kind in ('node.started', 'node.succeeded')] == [
+            'task.accepted', 'task.started', 'node.started', 'node.succeeded', 'task.succeeded']
+        assert [e.payload['step_index'] for e in events if e.kind == 'step.context'] == [1]
+        assert [e.payload['generated'] for e in events if e.kind == 'step.delivery'] == [True]
+        assert [e.node_run_id for e in events if e.kind in ('node.started', 'node.succeeded')] == [node.node_run_id] * 2
 
     asyncio.run(scenario())
 
@@ -100,10 +104,11 @@ def test_distinct_ids_and_scoped_exclusive_pagination(tmp_path, single_topic):
                 all_events = first.events + second.events
                 assert all_events == (await page(limit=500)).events
                 assert all(e.task_id == a.task_id for e in all_events)
-                assert [e.seq for e in all_events] == list(range(1, 107))
+                assert [e.seq for e in all_events] == list(range(1, len(all_events) + 1))
+                assert [e.payload['index'] for e in all_events if e.kind == 'sample'] == list(range(101))
                 assert (await page(after_seq=second.next_after_seq)).events == ()
                 other = (await reader.events(b.task_id, view='program')).events
-                assert len(other) == 5 and all(e.task_id == b.task_id for e in other)
+                assert len(other) == len(all_events) - 101 and all(e.task_id == b.task_id for e in other)
                 assert len((await page(limit=1)).events) == 1
                 for invalid in (0, -1, 501, 1.5, True):
                     with pytest.raises(WorkflowError, match='INVALID_PAGE'):
@@ -173,7 +178,8 @@ def test_refused_success_commit_readers_see_previous_state_and_events(tmp_path, 
                     before = await reader.get(handle.task_id)
                     events = await reader.events(handle.task_id, view='program')
                     assert before.status == 'running' and before.result is None
-                    assert [e.kind for e in events.events] == ['task.accepted', 'task.started', 'node.started', 'node.succeeded']
+                    assert [e.kind for e in events.events if e.kind.startswith('task.') or e.kind in ('node.started', 'node.succeeded')] == [
+                        'task.accepted', 'task.started', 'node.started', 'node.succeeded']
             finally:
                 inspected.set()
             with pytest.raises(WorkflowError, match='STORE_UNAVAILABLE'):

@@ -1,8 +1,9 @@
 """Node-local assembly; AgentFactory remains the sole component loader."""
+import asyncio
 from typing import Any
 
 from langchain_core.messages import BaseMessage
-from langgraph.errors import GraphRecursionError
+from agent_factory.work import ExecutionControlError
 
 from agent_factory import AgentDefinition, AgentFactory
 from agent_factory.configuration import load_definition
@@ -10,8 +11,8 @@ from agent_factory.factory import DEFAULT_CONFIG_DIR
 
 from .contracts import StoreUnavailable
 from .definition import RuntimePolicies, WorkflowDefinition
-from .dispatch import DispatchFailure
-from .model_hooks import model_hooks
+from .evidence import EvidenceRedactor, NodeEvidence
+from .work import WorkScheduler
 from .protection import ProtectionFailure
 
 
@@ -37,8 +38,7 @@ def needs_workspace(agent: AgentDefinition) -> bool:
 
 
 def _node_local_messages(inputs: dict[str, Any]) -> dict[str, Any]:
-    # LangGraph assigns missing IDs directly on BaseMessage instances. Adapters may
-    # reuse few-shot templates, so give the reducer its own message objects.
+    # Adapters can reuse message templates; every invocation owns fresh objects.
     messages = inputs.get('messages')
     if isinstance(messages, BaseMessage):
         return {**inputs, 'messages': messages.model_copy()}
@@ -48,21 +48,61 @@ def _node_local_messages(inputs: dict[str, Any]) -> dict[str, Any]:
 
 
 async def invoke_agent(definition: AgentDefinition, inputs, context, journal, policies, workspace, io=None, cpu=None,
-                       guard=None):
-    builder, config = model_hooks(context, journal, workspace, policies.sensitive_values, io, cpu, guard)
+                       guard=None, pending=None, *, deadline=None, node_deadline=None, task_timer=None, node_timer=None):
+    evidence = NodeEvidence(context, journal, EvidenceRedactor(policies.sensitive_values), guard)
+    scheduler = WorkScheduler(context, evidence, io, cpu, guard, pending, deadline, node_deadline,
+                              task_timer=task_timer, node_timer=node_timer)
+    config = {'metadata': {'task_id': context.task_id, 'node_run_id': context.node_run_id,
+                           'node_key': context.node_key}}
+    if workspace is not None:
+        config['configurable'] = {'workspace_root': str(workspace)}
     if policies.recursion_limit is not None:
         config['recursion_limit'] = policies.recursion_limit
+    if policies.max_tokens is not None:
+        config['token_budget'] = policies.max_tokens
     try:
         model = policies.model_factory(definition.name) if policies.model_factory else None
-        agent = AgentFactory(builder=builder).create_from_definition(definition, model_name=model)
-    except (StoreUnavailable, GraphRecursionError, ProtectionFailure, DispatchFailure):
+    except (StoreUnavailable, ExecutionControlError):
         raise
     except Exception as exc:
+        await evidence.finish(exc, unit='model')
         raise AgentExecutionFailure('assembly_error') from exc
     try:
-        return await agent.ainvoke(_node_local_messages(inputs), config=config)
-    except (StoreUnavailable, GraphRecursionError, ProtectionFailure, DispatchFailure):
+        agent = AgentFactory(scheduler=scheduler, observer=evidence).create_from_definition(definition, model_name=model)
+    except (StoreUnavailable, ExecutionControlError):
         raise
     except Exception as exc:
-        reason = builder.evidence.boundary.failure_reason(exc) or 'framework_error'
+        unit = getattr(exc, 'unit', None)
+        if unit not in ('prompt', 'tools', 'middleware', 'model'):
+            unit = 'middleware'
+        await evidence.finish(exc, unit=unit)
+        raise AgentExecutionFailure('assembly_error') from exc
+    try:
+        result = await agent.ainvoke(_node_local_messages(inputs), config=config)
+    except asyncio.CancelledError as exc:
+        reason = ProtectionFailure('TASK_CANCELLED')
+        try:
+            if guard is not None:
+                guard.check()
+        except (ProtectionFailure, StoreUnavailable) as stopped:
+            reason = stopped
+        else:
+            expired = [(timer.when(), code) for timer, code in ((task_timer, 'TASK_TIMEOUT'),
+                                                                 (node_timer, 'NODE_TIMEOUT'))
+                       if timer is not None and timer.expired()]
+            if expired:
+                reason = ProtectionFailure(min(expired)[1])
+        if isinstance(reason, StoreUnavailable):
+            raise reason from exc
+        await evidence.cancelled(reason, exc)
+        raise
+    except StoreUnavailable:
+        raise
+    except Exception as exc:
+        locator = await evidence.finish(exc)
+        if isinstance(exc, ExecutionControlError):
+            raise
+        reason = {'model': 'model_error', 'tools': 'tool_error'}.get(locator['unit'], 'framework_error')
         raise AgentExecutionFailure(reason) from exc
+    await evidence.finish()
+    return result

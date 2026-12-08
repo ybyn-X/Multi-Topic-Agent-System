@@ -82,7 +82,7 @@ def test_cpu_rejects_third_on_original_task_before_submitting_second(tmp_path, m
                     denied, = await cpu_work(reader, c)
                     assert denied.kind == 'work.rejected'
                     assert denied.payload == {'code': 'RESOURCE_BUSY', 'active_limit': 1, 'queue_limit': 1,
-                                              'resource': 'cpu', 'stage': 'tool', 'mode': 'process', 'reason': 'queue_full'}
+                                              'resource': 'cpu', 'stage': 'tool', 'mode': 'process', 'reason': 'queue_full', 'step_index': 1}
                     assert third.failure == {**denied.payload, 'work_id': denied.work_id,
                                              'node_run_id': denied.node_run_id, 'node_key': 'reply'}
                     assert submissions == ['A']

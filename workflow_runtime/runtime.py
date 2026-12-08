@@ -8,6 +8,7 @@ from threading import RLock
 from uuid import uuid4
 
 from langgraph.errors import GraphRecursionError
+from agent_factory.work import StepLimitError
 
 from .agent_binding import AgentExecutionFailure, invoke_agent, load_node_definitions, needs_workspace
 from .bindings import BindingError, declared_output
@@ -45,6 +46,7 @@ class WorkflowRuntime(WorkflowReader):
         self._cancellations: dict[str, tuple[asyncio.Task, asyncio.Event]] = {}
         self._uncommitted: dict[str, str | None] = {}
         self._admissions: set[asyncio.Task] = set()
+        self._atomic_work: set[asyncio.Task] = set()
         self.cpu = CPUDispatch(limits, self.journal) if limits is not None else None
         self.io = IODispatch(limits, self.journal) if limits is not None else None
 
@@ -190,14 +192,17 @@ class WorkflowRuntime(WorkflowReader):
 
         async def execute_node(node, spec, prepare_input, parents, is_join):
             await self.lifecycle.start_node(node, parents, is_join)
+            node_deadline = deadline_after(policies.node_timeout_seconds)
             try:
-                async with time_limit(deadline_after(policies.node_timeout_seconds), 'NODE_TIMEOUT'):
+                async with time_limit(node_deadline, 'NODE_TIMEOUT') as node_timer:
                     guard.check()
                     stage = 'input'
                     agent_input = prepare_input()
                     stage = 'agent'
                     state = await invoke_agent(agents[spec.node_key], agent_input, node,
-                                               self.journal, policies, workspace, self.io, self.cpu, guard)
+                                               self.journal, policies, workspace, self.io, self.cpu, guard, self._atomic_work,
+                                               deadline=deadline, node_deadline=node_deadline,
+                                               task_timer=task_timer, node_timer=node_timer)
                     guard.check()
                     stage = 'output'
                     output = declared_output(spec, state)
@@ -206,7 +211,7 @@ class WorkflowRuntime(WorkflowReader):
                 raise
             except Exception as exc:
                 await self.lifecycle.end_node(node, 'failed')
-                if isinstance(exc, GraphRecursionError):
+                if isinstance(exc, (GraphRecursionError, StepLimitError)):
                     raise NodeFailure(node, 'RECURSION_LIMIT_EXCEEDED') from exc
                 if isinstance(exc, ProtectionFailure):
                     raise NodeFailure(node, exc.code) from exc
@@ -240,7 +245,7 @@ class WorkflowRuntime(WorkflowReader):
 
         try:
             await self.lifecycle.start_task(ctx)
-            async with time_limit(deadline, 'TASK_TIMEOUT'):
+            async with time_limit(deadline, 'TASK_TIMEOUT') as task_timer:
                 async with AsyncExitStack() as cancelled_nodes:
                     context = GraphContext(run_node, record_edge, record_edge_error)
                     config = {'recursion_limit': policies.recursion_limit} if policies.recursion_limit else None
@@ -256,7 +261,7 @@ class WorkflowRuntime(WorkflowReader):
             await self._finish_task(ctx, definition, 'failed', failure=exc.failure)
         except ProtectionFailure as exc:
             await self._finish_task(ctx, definition, 'failed', failure={'code': exc.code})
-        except GraphRecursionError:
+        except (GraphRecursionError, StepLimitError):
             await self._finish_task(ctx, definition, 'failed', failure={'code': 'RECURSION_LIMIT_EXCEEDED'})
         except Exception:
             await self._finish_task(ctx, definition, 'failed', failure={'code': 'WORKFLOW_FAILED'})
@@ -302,6 +307,8 @@ class WorkflowRuntime(WorkflowReader):
         await asyncio.gather(*self._admissions, return_exceptions=True)
         await asyncio.gather(*self._pending.values(), return_exceptions=True)
         await asyncio.gather(*(job for job, _ in self._cancellations.values()), return_exceptions=True)
+        while self._atomic_work:
+            await asyncio.wait(tuple(self._atomic_work))
         if self.io is not None:
             try:
                 await self.io.close()

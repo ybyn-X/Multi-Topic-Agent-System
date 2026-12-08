@@ -12,7 +12,7 @@ import sys
 from time import perf_counter_ns
 from uuid import uuid4
 
-from langgraph.errors import GraphBubbleUp
+from agent_factory.work import ExecutionControlError
 
 from .contracts import StoreUnavailable, WorkflowError
 from .cpu_tools import CPUKernelTool, compute
@@ -37,8 +37,8 @@ class RuntimeLimits:
             raise ValueError('cpu_active_limit must be <= 61 for ProcessPoolExecutor on Windows')
 
 
-class DispatchFailure(WorkflowError, GraphBubbleUp):
-    """Infrastructure failures must cross Agent retry/error handlers as graph control flow."""
+class DispatchFailure(WorkflowError, ExecutionControlError):
+    """Infrastructure failures bypass recoverable tool error handlers."""
 
     def __init__(self, code: str, details: dict):
         super().__init__(code)
@@ -82,8 +82,9 @@ class _BoundedDispatch:
         else:
             self._active -= 1
 
-    async def _admit_and_run(self, ctx, fields, call_ref, operation, *, shield_execution):
-        work_id = uuid4().hex
+    async def _admit_and_run(self, ctx, fields, call_ref, operation, *, shield_execution, work_id=None, measurement=None):
+        work_id = work_id or uuid4().hex
+        measurement = measurement if measurement is not None else {}
 
         def storage_failure() -> DispatchStoreUnavailable:
             # A parallel caller can already have returned a different branch's error.
@@ -93,7 +94,7 @@ class _BoundedDispatch:
         async def emit(kind, **payload):
             try:
                 await self.journal.emit(ctx, Event(kind, {**fields, **payload}, layer='dispatch',
-                                                   work_id=work_id, call_ref=call_ref))
+                                                   work_id=work_id, call_ref=call_ref, round_id=fields.get('step_index')))
             except StoreUnavailable as exc:
                 raise storage_failure() from exc
 
@@ -108,6 +109,8 @@ class _BoundedDispatch:
                 await emit('work.queued')
                 admitted = await asyncio.shield(waiter)
             except BaseException:
+                # Failed/expired waiters still spent real time in the FIFO queue.
+                measurement['queue_ns'] = perf_counter_ns() - arrived
                 if waiter.done():
                     self._release()  # Cancel raced with a handoff.
                 else:
@@ -118,6 +121,7 @@ class _BoundedDispatch:
             await emit('work.rejected', code='RESOURCE_BUSY', **reason)
             raise ResourceBusy({**fields, **reason, 'work_id': work_id})
 
+        measurement['queue_ns'] = admitted - arrived
         try:
             await emit('work.admitted', queue_ns=admitted - arrived)
         except BaseException:
@@ -125,7 +129,7 @@ class _BoundedDispatch:
             raise
 
         async def execute():
-            measurement = {'execution_ns': None}
+            measurement['execution_ns'] = None
             status = 'failed'
             try:
                 with require_committed_writes():
@@ -141,7 +145,8 @@ class _BoundedDispatch:
                 retrieved = perf_counter_ns()
                 self._release()
                 finish = emit('work.finished', status=status, queue_ns=admitted - arrived,
-                              dispatch_ns=retrieved - admitted, **measurement)
+                              dispatch_ns=retrieved - admitted,
+                              **{key: value for key, value in measurement.items() if key != 'queue_ns'})
                 await asyncio.shield(self.start_tracked(finish))
 
         if not shield_execution:
@@ -179,10 +184,10 @@ class IODispatch(_BoundedDispatch):
         self._pool = ThreadPoolExecutor(max_workers=self.active_limit, thread_name_prefix='workflow-io')
 
     async def run(self, ctx: RunContext, stage: str, operation: Callable, *, blocking: bool,
-                  call_ref=None, client_step: tuple[int, ...] = ()):
+                  call_ref=None, work_id=None, step_index=None, measurement=None):
         fields = {'resource': 'io', 'stage': stage, 'mode': 'thread' if blocking else 'async'}
-        if client_step:
-            fields['client_step'] = list(client_step)
+        if step_index is not None:
+            fields['step_index'] = step_index
 
         async def invoke(measurement):
             def in_thread():
@@ -200,7 +205,8 @@ class IODispatch(_BoundedDispatch):
             finally:
                 measurement['execution_ns'] = perf_counter_ns() - started
 
-        return await self.start_tracked(self._admit_and_run(ctx, fields, call_ref, invoke, shield_execution=blocking))
+        return await self.start_tracked(self._admit_and_run(ctx, fields, call_ref, invoke, shield_execution=blocking,
+                                                          work_id=work_id, measurement=measurement))
 
 
 class CPUDispatch(_BoundedDispatch):
@@ -208,13 +214,18 @@ class CPUDispatch(_BoundedDispatch):
         super().__init__(limits.cpu_active_limit, limits.cpu_queue_limit, journal)
         self._pool: ProcessPoolExecutor | None = None
 
-    async def run(self, ctx: RunContext, call_ref: str, tool: CPUKernelTool, arguments: dict, *, guard=None):
+    async def run(self, ctx: RunContext, call_ref: str, tool: CPUKernelTool, arguments: dict, *, guard=None,
+                  work_id=None, step_index=None, measurement=None, on_result=None, on_start=None):
         arguments_json = tool.pack_arguments(arguments)
         fields = {'resource': 'cpu', 'stage': 'tool', 'mode': 'process'}
+        if step_index is not None:
+            fields['step_index'] = step_index
 
         async def invoke(measurement):
             if guard is not None:
                 guard.check()
+            if on_start is not None:
+                await on_start()
             phase = 'submit'
             try:
                 if self._pool is None:
@@ -233,6 +244,8 @@ class CPUDispatch(_BoundedDispatch):
                 if elapsed is None:
                     measurement['execution_missing_reason'] = 'kernel_not_started'
                 raise ValueError(f'CPU tool failed at {status}')
-            return json.loads(value)
+            decoded = json.loads(value)
+            return await on_result(decoded) if on_result is not None else decoded
 
-        return await self.start_tracked(self._admit_and_run(ctx, fields, call_ref, invoke, shield_execution=True))
+        return await self.start_tracked(self._admit_and_run(ctx, fields, call_ref, invoke, shield_execution=True,
+                                                          work_id=work_id, measurement=measurement))

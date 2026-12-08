@@ -63,5 +63,5 @@ def test_explicit_tool_cannot_shadow_middleware_tool(build_agent):
     with pytest.raises(AgentConfigurationError, match="Duplicate tool name 'write_todos'"):
         build_agent(
             tools={"write_todos": "tools.shipping:shipping_fee"},
-            middleware=[{"ref": "langchain.agents.middleware:TodoListMiddleware"}],
+            middleware=[{"ref": "middleware.todo:TodoListMiddleware"}],
         )

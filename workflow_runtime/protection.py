@@ -3,15 +3,14 @@ import asyncio
 from contextlib import asynccontextmanager
 from threading import Lock
 
-from langchain.agents.middleware import AgentMiddleware
-from langgraph.errors import GraphBubbleUp
+from agent_factory.work import ExecutionControlError
 
 from .contracts import StoreUnavailable, WorkflowError
 from .journal import Event
 
 
-class ProtectionFailure(WorkflowError, GraphBubbleUp):
-    """Cross framework tool-error/retry handling without becoming model feedback."""
+class ProtectionFailure(WorkflowError, ExecutionControlError):
+    """Stop execution without becoming recoverable model feedback."""
 
 
 def deadline_after(seconds):
@@ -21,7 +20,7 @@ def deadline_after(seconds):
 @asynccontextmanager
 async def time_limit(deadline, code):
     if deadline is None:
-        yield
+        yield None
         return
     loop = asyncio.get_running_loop()
     timer = asyncio.timeout_at(deadline)
@@ -29,7 +28,7 @@ async def time_limit(deadline, code):
         raise ProtectionFailure(code)
     try:
         async with timer:
-            yield
+            yield timer
     except TimeoutError as exc:
         if timer.expired():
             raise ProtectionFailure(code) from exc
@@ -91,21 +90,3 @@ class ExecutionGuard:
                 with self._lock:
                     self._failure = 'STORE_UNAVAILABLE'
                 raise
-
-
-class ProtectionMiddleware(AgentMiddleware):
-    def __init__(self, guard):
-        self.guard = guard
-
-    async def awrap_model_call(self, request, handler):
-        self.guard.check()
-        result = await handler(request)
-        # Enforce outside callbacks too: client wrappers can swallow callback errors.
-        self.guard.check()
-        return result
-
-    async def awrap_tool_call(self, request, handler):
-        self.guard.check()
-        result = await handler(request)
-        self.guard.check()
-        return result

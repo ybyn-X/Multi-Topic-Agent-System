@@ -39,7 +39,7 @@ def cpu_tool(kernel: str) -> CPUKernelTool:
     fields = {}
     for name, param in inspect.signature(function).parameters.items():
         if name == 'runtime':
-            raise ValueError("kernel parameter 'runtime' is reserved for LangGraph ToolRuntime injection")
+            raise ValueError("kernel parameter 'runtime' is reserved for tool runtime injection")
         if param.kind not in (param.POSITIONAL_OR_KEYWORD, param.KEYWORD_ONLY) or name not in annotations:
             raise ValueError(f'kernel requires typed keyword arguments: {name}')
         fields[name] = (annotations[name], ... if param.default is param.empty else param.default)

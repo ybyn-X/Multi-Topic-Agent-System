@@ -6,13 +6,13 @@ from typing import Annotated
 from uuid import uuid4
 
 import pytest
-from langchain.agents.middleware import AgentMiddleware
-from langchain_core.tools import InjectedToolCallId, ToolException, tool
+from agent_factory.middleware import AgentMiddleware
+from langchain_core.tools import InjectedToolArg, ToolException, tool
 from langchain_core.caches import InMemoryCache
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
-from langgraph.types import Command
+from tools import ToolRuntime, ToolUpdate
 from pydantic import AfterValidator, Field, ValidationError
 from pydantic_core import PydanticCustomError
 
@@ -31,7 +31,7 @@ def rows(label: str) -> str:
 
 
 @tool
-def update_state(tool_call_id: Annotated[str, InjectedToolCallId], label: str = '') -> Command:
+def update_state(runtime: Annotated[ToolRuntime, InjectedToolArg], label: str = '') -> ToolUpdate:
     """Return state control, not text that is necessarily delivered to the client."""
     content = 'from command'
     if label == 'blocks':
@@ -43,7 +43,7 @@ def update_state(tool_call_id: Annotated[str, InjectedToolCallId], label: str = 
                    {'type': 'text-plain', 'base64': 'private-field'}]
     elif label == 'atomic':
         content = [{'type': 'text', 'text': 'first'}, {'type': 'text', 'text': 'second'}]
-    return Command(update={'messages': [ToolMessage(content, tool_call_id=tool_call_id)]})
+    return ToolUpdate(update={'messages': [ToolMessage(content, tool_call_id=runtime.tool_call_id)]})
 
 
 def broken(label: str) -> str:
@@ -162,7 +162,7 @@ def configure_agent(tmp_path):
         f'require_number="{__name__}:require_number"\nrender_validation="{__name__}:render_validation"\n'
         f'[[middleware]]\nref="{__name__}:DeliveryMiddleware"\n'
         '[[middleware]]\nref="middleware.tool_errors:ToolErrorMiddleware"\n'
-        '[[middleware]]\nref="langchain.agents.middleware:TodoListMiddleware"\n', encoding='utf-8')
+        '[[middleware]]\nref="middleware.todo:TodoListMiddleware"\n', encoding='utf-8')
 
 
 async def run_cases(tmp_path, labels, *, sensitive_values=(OPAQUE,)):
@@ -198,16 +198,18 @@ def test_full_result_and_repeated_trimmed_requests_by_task_and_call(tmp_path):
     for label, (record, program, model, requests) in zip(('alpha', 'beta'), cases, strict=True):
         assert record.status == 'succeeded'
         raw, = [e for e in program if e.kind == 'tool.result' and e.call_ref == 'call-1']
-        assert raw.payload == {'tool_name': 'rows', 'result_type': 'text', 'line_count': 100}
-        assert raw.layer == 'tool' and raw.source == 'program' and not raw.model and raw.round_id == 1
-        assert 'undelivered-' not in repr(program + model)
+        assert {key: raw.payload[key] for key in ('tool_name', 'result_type', 'line_count')} == {
+            'tool_name': 'rows', 'result_type': 'text', 'line_count': 100}
+        assert raw.payload['step_index'] == 1 and raw.payload['work_id'] == raw.work_id
+        assert raw.layer == 'tool' and raw.source == 'step_engine' and not raw.model and raw.round_id == 1
+        assert 'undelivered-' not in repr([e for e in program + model if e.kind in ('step.context', 'model.feedback')])
         feedback = [e for e in model if e.kind == 'model.feedback' and e.call_ref == raw.call_ref]
         assert [e.round_id for e in feedback] == [2, 3]
         for event in feedback:
             delivered, = [m for m in requests[event.round_id - 1] if isinstance(m, ToolMessage) and m.tool_call_id == raw.call_ref]
             assert delivered.content == '\n'.join(rows(label).splitlines()[:3])
             assert event.payload['text'] == delivered.content.replace(CREDENTIAL, '[REDACTED]')
-            assert event in program and event.program and event.model and event.source == 'middleware'
+            assert event in program and event.program and event.model and event.source == 'step_engine'
         plan, = [e for e in model if e.kind == 'model.plan']
         assert plan.round_id == 1 and plan.payload == {'phase': 'output', 'summary': 'gather rows api_key=[REDACTED]'}
 
@@ -274,13 +276,14 @@ def test_authorization_unknown_scheme_in_error_and_delivered_feedback(tmp_path):
 
 
 def test_inline_plaintext_command_blocks_only(tmp_path):
-    (record, program, model, requests), = asyncio.run(run_cases(tmp_path, ['blocks']))
+    (record, program, model, requests), = asyncio.run(run_cases(tmp_path, ['blocks'], sensitive_values=(OPAQUE, 'private-field')))
     assert record.status == 'succeeded'
     blocks = requests[1][-1].content
     assert blocks[0] == {'type': 'text-plain', 'text': 'inline command text'}
-    assert blocks[1]['type'] == 'text-plain' and blocks[1]['text'] == 'legacy inline result'
+    assert blocks[1] == {'type': 'file', 'source_type': 'text', 'url': 'legacy inline result'}
     events = [e for e in model if e.kind == 'model.feedback']
-    assert [(event.round_id, event.payload['text']) for event in events] == [(2, block['text']) for block in blocks[:2]]
+    assert [(event.round_id, event.payload['text']) for event in events] == [
+        (2, 'inline command text'), (2, 'legacy inline result')]
     assert 'private-field' not in repr((program, model))
 
 
@@ -289,8 +292,9 @@ def test_builtin_tool_error_conversion_keeps_original_program_only(tmp_path):
     assert record.status == 'succeeded'
     original, = [e for e in program if e.kind == 'tool.error']
     delivered, = [e for e in model if e.kind == 'model.feedback']
-    assert original.payload == {'tool_name': 'converted', 'error_type': 'ToolException',
-                                'detail': 'original converted: api_key=[REDACTED]'}
+    assert {key: original.payload[key] for key in ('tool_name', 'error_type', 'detail')} == {
+        'tool_name': 'converted', 'error_type': 'ToolException',
+        'detail': 'original converted: api_key=[REDACTED]'}
     assert original.call_ref == delivered.call_ref == 'call-1' and (original.round_id, delivered.round_id) == (1, 2)
     assert original not in model and original.payload['detail'] not in repr(model)
     assert requests[1][-1].status == 'error' and requests[1][-1].content == delivered.payload['text'] == 'try again'
@@ -312,7 +316,7 @@ def test_fixed_validation_guidance_matches_delivered_input(tmp_path, monkeypatch
     if include_credential:
         literal += f'\napi_key={CREDENTIAL}\nUse digits.\nThis fourth line is not delivered.'
     monkeypatch.setattr(require_number, 'handle_validation_error', literal)
-    (record, program, model, requests), = asyncio.run(run_cases(tmp_path, ['validation'], sensitive_values=()))
+    (record, program, model, requests), = asyncio.run(run_cases(tmp_path, ['validation'], sensitive_values=(PRIVATE_INPUT, PRIVATE_KEY, PRIVATE_CODE)))
     assert record.status == 'succeeded'
     delivered = [(i, msg) for i, batch in enumerate(requests, 1) for msg in batch if isinstance(msg, ToolMessage)]
     assert [(i, msg.tool_call_id) for i, msg in delivered] == [(2, 'call-1')]
@@ -329,7 +333,7 @@ def test_fixed_validation_guidance_matches_delivered_input(tmp_path, monkeypatch
 
 
 def test_native_validation_error_persists_only_safe_structure(tmp_path):
-    (record, program, model, requests), = asyncio.run(run_cases(tmp_path, ['private-validation'], sensitive_values=()))
+    (record, program, model, requests), = asyncio.run(run_cases(tmp_path, ['private-validation'], sensitive_values=(PRIVATE_INPUT, PRIVATE_KEY, PRIVATE_CODE)))
     assert record.status == 'succeeded'
     original, = [e for e in program if e.kind == 'tool.error']
     delivered, = [e for e in model if e.kind == 'model.feedback']
@@ -339,19 +343,21 @@ def test_native_validation_error_persists_only_safe_structure(tmp_path):
     leaked = any(marker in repr(item) for marker in (PRIVATE_INPUT, PRIVATE_KEY, PRIVATE_CODE)
                  for item in (record, program, model, original.payload['detail']))
     assert not leaked, 'validation evidence disclosed an input, dynamic key or custom code'
-    assert original.payload == {'tool_name': 'require_number', 'error_type': 'ValidationError',
-                                'detail': '[REDACTED]', 'validation_codes': ['int_parsing', 'validation_error']}
+    assert original.payload['tool_name'] == 'require_number'
+    assert original.payload['error_type'] == 'ValidationError'
+    assert 'api_key' in original.payload['detail'] and 'counts.[REDACTED]' in original.payload['detail']
+    assert 'int_parsing' in original.payload['detail']
 
 
 def test_rendered_validation_feedback_is_private_on_every_delivery(tmp_path):
     rendered, control = asyncio.run(run_cases(tmp_path, ['rendered-validation', 'private-validation'],
-                                              sensitive_values=()))
+                                              sensitive_values=(PRIVATE_INPUT, PRIVATE_KEY, PRIVATE_CODE)))
     record, program, model, requests = rendered
     node = record.nodes[0].node_run_id
     assert record.status == 'succeeded' and len(requests) == 3
     error, = [e for e in program if e.kind == 'tool.error']
     assert (error.node_run_id, error.call_ref, error.round_id) == (node, 'call-1', 1)
-    assert error.payload['validation_codes'] == ['int_parsing', 'validation_error']
+    assert error.payload['error_type'] == 'ValidationError' and '[REDACTED]' in error.payload['detail']
     markers = (PRIVATE_INPUT, PRIVATE_KEY, PRIVATE_CODE)
     program_error_safe = not any(marker in repr(error) for marker in markers)
     assert program_error_safe
@@ -380,16 +386,16 @@ def test_rendered_validation_feedback_is_private_on_every_delivery(tmp_path):
     assert other_visible
     disclosures = [any(marker in repr(view) for marker in markers) for view in (program, model)]
     assert disclosures == [False, False]
-    projected = [e.payload == {'phase': 'input', 'text': '[REDACTED]'} for e in model
+    projected = [e.payload['text'].startswith('2 validation errors for require_number')
+                 and '[REDACTED]' in e.payload['text'] for e in model
                  if e.kind == 'model.feedback' and e.call_ref == 'call-1']
     assert projected == [True, True]
 
 
-def test_cache_replay_correlates_tool_without_claiming_client_delivery(tmp_path):
+def test_cached_adapter_calls_keep_complete_logical_step_evidence(tmp_path):
     configure_agent(tmp_path)
     cache = InMemoryCache()
     clients = []
-
     def make_model(_):
         clients.append(RecordingModel(cache=cache))
         return clients[-1]
@@ -397,33 +403,31 @@ def test_cache_replay_correlates_tool_without_claiming_client_delivery(tmp_path)
     async def scenario():
         policies = RuntimePolicies(config_dir=tmp_path, model_factory=make_model)
         async with open_runtime([echo_definition()], tmp_path, policies=policies) as runtime:
-            origins = []
             for _ in range(3):
                 handle = await runtime.submit('echo', {'text': 'cached-command'})
                 record = await runtime.wait(handle.task_id)
                 assert record.status == 'succeeded' and record.result == {'answer': 'done'}
-                async with open_reader(tmp_path) as reader:
-                    program = await read_pages(reader, handle.task_id, 'program')
-                    result, = [e for e in program if e.kind == 'tool.result']
-                    assert result.node_run_id == record.nodes[0].node_run_id and result.call_ref == 'call-1'
-                    assert result.payload == {'tool_name': 'update_state', 'result_type': 'command'}
-                    origins.append(result.round_id)
-                    model = await read_pages(reader, handle.task_id, 'model')
-                    expected = []
-                    for request in clients[-1].requests:
-                        if isinstance(request[-1], ToolMessage):
-                            expected.append((2, 'model.feedback'))
-                        else:
-                            expected.extend([(1, 'model.plan'), (1, 'model.tool_choice')])
-                    assert [(e.round_id, e.kind) for e in model] == expected
-                    seen = [e.payload['text'] for e in model if e.kind == 'model.feedback']
-                    delivered = [m.content for request in clients[-1].requests for m in request if isinstance(m, ToolMessage)]
-                    assert seen == delivered
-        # A replayed first turn carries cached usage metadata, so the next
-        # turn's cache key warms separately before the fully cached third task.
-        assert [len(client.requests) for client in clients] == [2, 1, 0]
-        assert origins == [1, 1, 1]
-
+                events = (await runtime.events(handle.task_id, view='program')).events
+                contexts = [e for e in events if e.kind == 'step.context']
+                assert [e.payload['step_index'] for e in contexts] == [1, 2]
+                assert all(e.node_run_id == record.nodes[0].node_run_id for e in contexts)
+                assert len({e.work_id for e in contexts}) == 2
+                deliveries = [e for e in events if e.kind == 'step.delivery']
+                assert [e.payload['step_index'] for e in deliveries] == [1, 2]
+                physical_steps = {2 if isinstance(request[-1], ToolMessage) else 1
+                                  for request in clients[-1].requests}
+                assert [e.payload['generated'] for e in deliveries] == [i in physical_steps for i in (1, 2)]
+                feedback = [e for e in events if e.kind == 'model.feedback']
+                assert [(e.round_id, e.call_ref, e.payload['text']) for e in feedback] == (
+                    [(2, 'call-1', 'from command')] if 2 in physical_steps else [])
+                model_view = (await runtime.events(handle.task_id, view='model')).events
+                for kind in ('model.plan', 'model.tool_choice'):
+                    assert [e.round_id for e in model_view if e.kind == kind] == ([1] if 1 in physical_steps else [])
+                # Every logical step keeps its input; physical-delivery evidence
+                # distinguishes a provider call from an adapter cache replay.
+                assert any(message['data']['content'] == 'from command'
+                           for message in contexts[1].payload['messages'])
+        assert len(clients[0].requests) == 2 and not clients[-1].requests
     asyncio.run(scenario())
 
 

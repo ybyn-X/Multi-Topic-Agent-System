@@ -55,7 +55,7 @@ ref = "middleware.deferred_middleware:DeferredMiddleware"
 deferred_names = ["write_file", "str_replace"]
 
 [[middleware]]
-ref = "langchain.agents.middleware:TodoListMiddleware"
+ref = "middleware.todo:TodoListMiddleware"
 ```
 
 SOUL.md 写入该 Agent 的系统提示词。需要 skills 时，顶层数组写在第一个 TOML 表之前；中间件覆盖和元数据优先级按组装规范处理。
@@ -98,21 +98,23 @@ print(result["messages"][-1].content)
 
 接入查询界面时，先用 task_id 调 get 取得当前快照，需要等待完成时用 wait；读取事件时按事件规范 EVENT-001 传入视图和游标。字段、错误以及 pending 评估的含义以规范为准。
 
-## 5. 为单 Agent 注入会话存储
+## 5. 显式续接单 Agent 的消息
 
-以下示例在同一进程内用同一个 thread_id 续接会话，适用范围与隔离责任见组装规范 AGENT-004：
+多轮调用由调用方保存上一轮状态，再显式传入；不依赖框架 checkpointer 或隐式 thread_id 缓存。适用范围与隔离责任见组装规范 AGENT-004：
 
 ```python
-from agent_factory import AgentFactory, LangChainBuilder
-from langgraph.checkpoint.memory import InMemorySaver
+from agent_factory import AgentFactory
 
-agent = AgentFactory(builder=LangChainBuilder(checkpointer=InMemorySaver())).create("shipping")
-config = {"configurable": {"thread_id": "order-42"}}
-agent.invoke({"messages": [("user", "商品小计 120 元")]}, config=config)
-agent.invoke({"messages": [("user", "再解释一下规则")]}, config=config)
+agent = AgentFactory.create_by_name("shipping")
+first = agent.invoke({"messages": [("user", "商品小计 120 元")]})
+second = agent.invoke({
+    **first,
+    "messages": [*first["messages"], ("user", "再解释一下规则")],
+})
+print(second["messages"][-1].content)
 ```
 
-该示例需要模型依赖和凭据。工作流任务重启后的行为另由任务规范 TASK-007 定义。
+该示例需要模型依赖和凭据。工作流节点仍只接收显式输入绑定，重启行为由任务规范 TASK-007 定义。
 
 ## 验证入口
 

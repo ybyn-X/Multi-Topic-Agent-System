@@ -3,14 +3,21 @@
 from collections.abc import AsyncIterator, Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Protocol, TypeAlias
+from typing import Any, Literal, Protocol, TypeAlias
 
 AgentConfig: TypeAlias = Mapping[str, Any]
 ToolSpec: TypeAlias = str | dict[str, Any]
 
 
 class AgentConfigurationError(ValueError):
-    """表示 Agent 配置或组件解析失败。"""
+    """Configuration failure with an explicit component and assembly stage."""
+
+    def __init__(self, message: str, *,
+                 unit: Literal["prompt", "tools", "middleware", "model"] | None = None,
+                 stage: str | None = None):
+        self.unit = unit
+        self.stage = stage
+        super().__init__(message)
 
 
 @dataclass(frozen=True)

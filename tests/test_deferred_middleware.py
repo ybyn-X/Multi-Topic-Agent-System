@@ -2,12 +2,12 @@
 
 from types import SimpleNamespace
 
-from langchain.agents.middleware.types import ModelRequest
+from agent_factory.middleware import ModelRequest
 from langchain_core.messages import SystemMessage
 
-from agent_factory import AgentFactory
+from agent_factory import AgentFactory, StepEngine
 from agent_factory.tool import load_tool
-from middleware.deferred_middleware import DeferredMiddleware, merge_promoted
+from middleware.deferred_middleware import DeferredMiddleware
 from tests.test_general_agent import GeneralModel
 
 
@@ -36,8 +36,11 @@ def test_same_agent_new_conversation_does_not_inherit_discovery():
 
 
 def test_discoveries_accumulate_and_empty_search_does_not_reset():
-    assert merge_promoted(["a"], ["a", "b"]) == ["a", "b"]
-    assert merge_promoted(["a"], []) == ["a"]
+    state = {"promoted_tools": ["a"]}
+    StepEngine._merge(state, {"promoted_tools": ["a", "b"]})
+    assert state["promoted_tools"] == ["a", "b"]
+    StepEngine._merge(state, {"promoted_tools": []})
+    assert state["promoted_tools"] == ["a", "b"]
 
 
 def test_deferred_does_not_implicitly_register_discovery(build_agent):
@@ -57,7 +60,7 @@ def test_explicit_discovery_only_sees_selected_tools(build_agent):
         tools={"tool_research": "tools.tool_research:tool_research", "read_file": "tools.filesystem:read_file"},
         middleware=[
             {"ref": "middleware.deferred_middleware:DeferredMiddleware", "deferred_names": ["read_file"]},
-            {"ref": "langchain.agents.middleware:TodoListMiddleware"},
+            {"ref": "middleware.todo:TodoListMiddleware"},
         ],
     )
     result = agent.invoke({"messages": [("user", "discover")]})

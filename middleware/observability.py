@@ -5,11 +5,11 @@ import logging
 from time import perf_counter
 from typing import Any
 
-from langchain.agents.middleware import AgentMiddleware
-from langchain.agents.middleware.types import ModelCallResult, ModelRequest, ModelResponse
+from agent_factory.middleware import AgentMiddleware
+from agent_factory.middleware import ModelCallResult, ModelRequest, ModelResponse
 from langchain_core.messages import ToolMessage
-from langgraph.prebuilt.tool_node import ToolCallRequest
-from langgraph.types import Command
+from agent_factory.middleware import ToolCallRequest
+from agent_factory.middleware import ToolUpdate
 
 from agent_factory._loading import load_symbol
 
@@ -67,7 +67,7 @@ class ObservabilityMiddleware(AgentMiddleware):
         self,
         base: dict[str, Any],
         started_at: float,
-        result: ToolMessage | Command,
+        result: ToolMessage | ToolUpdate,
     ) -> None:
         duration_ms = round((perf_counter() - started_at) * 1000, 3)
         if isinstance(result, ToolMessage) and getattr(result, "status", None) == "error":
@@ -76,7 +76,7 @@ class ObservabilityMiddleware(AgentMiddleware):
                 "event": "tool.error",
                 "status": "error",
                 "duration_ms": duration_ms,
-                "error": str(result.content),
+                "error": "Tool returned an error",
             })
         else:
             self._emit({
@@ -102,7 +102,6 @@ class ObservabilityMiddleware(AgentMiddleware):
                 "status": "error",
                 "duration_ms": round((perf_counter() - started_at) * 1000, 3),
                 "error_type": type(exc).__name__,
-                "error": str(exc),
             })
             raise
         self._emit({
@@ -129,7 +128,6 @@ class ObservabilityMiddleware(AgentMiddleware):
                 "status": "error",
                 "duration_ms": round((perf_counter() - started_at) * 1000, 3),
                 "error_type": type(exc).__name__,
-                "error": str(exc),
             })
             raise
         self._emit({
@@ -143,8 +141,8 @@ class ObservabilityMiddleware(AgentMiddleware):
     def wrap_tool_call(
         self,
         request: ToolCallRequest,
-        handler: Callable[[ToolCallRequest], ToolMessage | Command],
-    ) -> ToolMessage | Command:
+        handler: Callable[[ToolCallRequest], ToolMessage | ToolUpdate],
+    ) -> ToolMessage | ToolUpdate:
         started_at = perf_counter()
         base = self._tool_event_base(request)
         try:
@@ -156,7 +154,6 @@ class ObservabilityMiddleware(AgentMiddleware):
                 "status": "error",
                 "duration_ms": round((perf_counter() - started_at) * 1000, 3),
                 "error_type": type(exc).__name__,
-                "error": str(exc),
             })
             raise
         self._finalize_tool_event(base, started_at, result)
@@ -165,8 +162,8 @@ class ObservabilityMiddleware(AgentMiddleware):
     async def awrap_tool_call(
         self,
         request: ToolCallRequest,
-        handler: Callable[[ToolCallRequest], Awaitable[ToolMessage | Command]],
-    ) -> ToolMessage | Command:
+        handler: Callable[[ToolCallRequest], Awaitable[ToolMessage | ToolUpdate]],
+    ) -> ToolMessage | ToolUpdate:
         started_at = perf_counter()
         base = self._tool_event_base(request)
         try:
@@ -178,7 +175,6 @@ class ObservabilityMiddleware(AgentMiddleware):
                 "status": "error",
                 "duration_ms": round((perf_counter() - started_at) * 1000, 3),
                 "error_type": type(exc).__name__,
-                "error": str(exc),
             })
             raise
         self._finalize_tool_event(base, started_at, result)

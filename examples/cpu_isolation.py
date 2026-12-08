@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 import time
 from typing import Annotated, Literal
 
-from langchain.agents.middleware import AgentMiddleware
+from agent_factory.middleware import AgentMiddleware
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.outputs import ChatGeneration, ChatResult

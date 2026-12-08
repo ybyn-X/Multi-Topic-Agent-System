@@ -1,4 +1,4 @@
-"""Check direct Python dependencies and the LangChain assembly entry point."""
+"""Check direct Python dependencies and prohibit black-box agent assembly."""
 
 import ast
 from fnmatch import fnmatchcase
@@ -11,7 +11,6 @@ from scripts.check_knowledge import git
 
 
 ROOT = Path(__file__).resolve().parents[1]
-BUILDER = "agent_factory/builder.py"
 ASSEMBLY_FUNCTIONS = {"langchain.agents.create_agent", "langchain.agents.factory.create_agent"}
 SCOPES = (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)
 GUIDE = "docs/architecture/task-runtime.md"
@@ -105,7 +104,7 @@ def violations(path, source, rules=None):
     def report(node, message):
         problems.append(f"{path}:{node.lineno}: {message} ({GUIDE})")
 
-    def check_scope(scope, inherited, in_builder=False):
+    def check_scope(scope, inherited):
         nodes = list(scope_nodes(scope))
         aliases = inherited.copy()
         for node in nodes:
@@ -131,14 +130,25 @@ def violations(path, source, rules=None):
                 else:
                     aliases[local] = qualified
 
+        # An imported callable may be rebound before invocation. Keep this
+        # simple alias chain visible rather than allowing a local rename to
+        # reintroduce black-box assembly through the production gate.
+        for node in nodes:
+            if isinstance(node, (ast.Assign, ast.AnnAssign)):
+                qualified = call_target(node.value, aliases)
+                if qualified in ASSEMBLY_FUNCTIONS:
+                    targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+                    for target in targets:
+                        if isinstance(target, ast.Name):
+                            aliases[target.id] = qualified
+
         for node in nodes:
             if isinstance(node, SCOPES):
-                builder_class = (path == BUILDER and isinstance(scope, ast.Module)
-                                 and isinstance(node, ast.ClassDef) and node.name == "LangChainBuilder")
-                check_scope(node, aliases, in_builder or builder_class)
-            elif isinstance(node, ast.Call) and not in_builder:
-                if call_target(node.func, aliases) in ASSEMBLY_FUNCTIONS:
-                    report(node, "直接调用 LangChain create_agent。请经 AgentFactory 和 LangChainBuilder.build 组装。")
+                check_scope(node, aliases)
+            elif isinstance(node, ast.Call):
+                name = node.func.id if isinstance(node.func, ast.Name) else getattr(node.func, "attr", None)
+                if name == "create_agent" or call_target(node.func, aliases) in ASSEMBLY_FUNCTIONS:
+                    report(node, "直接调用 create_agent 已禁止。请经 AgentFactory 组装白盒 StepEngine。")
 
     check_scope(ast.parse(source, filename=path), {})
     return sorted(problems)
@@ -174,7 +184,13 @@ def test_production_architecture():
     ("main.py", "import os, tests.conftest", 1, "直接导入 tests"),
     ("workflow_runtime/node.py", "from langchain.agents import create_agent as make\nmake()", 2, "直接调用"),
     ("config/plugin.py", "from langchain import agents as api\napi.create_agent()", 2, "直接调用"),
-    (BUILDER, "import langchain.agents.factory as api\ndef alternate():\n    api.create_agent()", 3, "直接调用"),
+    ("agent_factory/builder.py", "import langchain.agents.factory as api\ndef alternate():\n    api.create_agent()", 3, "直接调用"),
+    ("agent_factory/builder.py", "from langchain.agents import create_agent as make\n"
+     "class LangChainBuilder:\n    def build(self):\n        return make()", 4, "直接调用"),
+    ("agent_factory/plugin.py", "from langchain.agents import *\ncreate_agent()", 2, "直接调用"),
+    ("agent_factory/plugin.py", "from langchain.agents import create_agent\nmake = create_agent\nmake()", 3, "直接调用"),
+    ("agent_factory/plugin.py", "import langchain.agents as api\nmake = api.create_agent\nmake()", 3, "直接调用"),
+    ("workflow_runtime/plugin.py", "def assemble(factory):\n    return factory.create_agent()", 2, "直接调用"),
 ])
 def test_reports_boundary_crossing(path, source, line, reason):
     message, = violations(path, source)
@@ -183,11 +199,8 @@ def test_reports_boundary_crossing(path, source, line, reason):
 
 def test_current_extension_paths_are_allowed():
     assert not violations("deploy/start.py", "from task_service.__main__ import application")
-    assert not violations(BUILDER, "from langchain.agents import create_agent as make\n"
-                          "class LangChainBuilder:\n    def build(self):\n        return self._compile()\n"
-                          "    def _compile(self):\n        return make()")
     assert not violations("workflow_runtime/plugin.py", "from agent_factory import AgentFactory\n"
-                          "def assemble(factory):\n    return factory.create_agent()")
+                          "def assemble(factory):\n    return factory.create('shipping')")
     assert not violations("agent_factory/plugin.py", "ref = 'workflow_runtime.cpu_tools:cpu_tool'\n"
                           "from .examples import local_example")
 

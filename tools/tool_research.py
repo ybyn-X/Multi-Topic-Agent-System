@@ -1,23 +1,23 @@
 """Search tools selected by the current Agent."""
-
 import json
+from typing import Annotated
 
-from langchain.tools import ToolRuntime, tool
+from langchain_core.tools import InjectedToolArg, tool
 from langchain_core.messages import ToolMessage
-from langgraph.types import Command
 
-from . import CONFIGURED_TOOL_TAG
+from . import CONFIGURED_TOOL_TAG, ToolRuntime, ToolUpdate
 
 
 @tool
-def tool_research(query: str, runtime: ToolRuntime) -> Command:
+def tool_research(query: str, runtime: Annotated[ToolRuntime, InjectedToolArg]) -> ToolUpdate:
     """Discover registered tools by name/description substring, or select:name1,name2.
 
     Matching tools become callable on the next model turn. This does not execute them.
     """
     available = {
         item.name: item for item in runtime.tools
-        if item.name != tool_research.name and CONFIGURED_TOOL_TAG in (item.tags or ())
+        if getattr(item, "name", None) != "tool_research"
+        and CONFIGURED_TOOL_TAG in (getattr(item, "tags", None) or ())
     }
     query = query.strip()
     if query.startswith("select:"):
@@ -29,7 +29,7 @@ def tool_research(query: str, runtime: ToolRuntime) -> Command:
             if query and (query.casefold() in name.casefold() or query.casefold() in item.description.casefold())
         ][:5]
     content = json.dumps(matched, ensure_ascii=False) if matched else f"No tools found matching: {query}"
-    return Command(update={
+    return ToolUpdate(update={
         "promoted_tools": matched,
         "messages": [ToolMessage(content=content, name="tool_research", tool_call_id=runtime.tool_call_id)],
     })

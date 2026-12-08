@@ -1,0 +1,129 @@
+"""Schedule pure WorkSpec descriptors through separate, bounded execution drivers."""
+import asyncio
+from time import perf_counter_ns
+
+from .cpu_tools import CPUKernelTool
+from .protection import ProtectionFailure, time_limit
+
+
+class WorkScheduler:
+    """The descriptor is transport data; model/tool objects stay in WorkExecutor."""
+
+    def __init__(self, context, evidence, io=None, cpu=None, guard=None, pending=None,
+                 deadline=None, node_deadline=None, *, task_timer=None, node_timer=None):
+        self.context = context
+        self.evidence = evidence
+        self.io = io
+        self.cpu = cpu
+        self.guard = guard
+        self.pending = pending if pending is not None else set()
+        self._loop = asyncio.get_running_loop()
+        self.deadline = deadline
+        self.node_deadline = node_deadline
+        self.timers = ((task_timer, 'TASK_TIMEOUT'), (node_timer, 'NODE_TIMEOUT'))
+
+    def _host(self, coroutine):
+        return asyncio.run_coroutine_threadsafe(coroutine, self._loop).result()
+
+    def track_background(self, task):
+        """Keep real synchronous wrapper/driver work alive until host shutdown drains it."""
+        if task in self.pending:
+            return
+        self.pending.add(task)
+
+        def settled(done):
+            self.pending.discard(done)
+            if not done.cancelled():
+                done.exception()
+
+        task.add_done_callback(settled)
+
+    async def run(self, spec, executor):
+        # The transport carries the remaining shared budget, never a reset node budget.
+        now = self._loop.time()
+        candidates = [(value, code) for value, code in ((self.deadline, 'TASK_TIMEOUT'),
+                                                       (self.node_deadline, 'NODE_TIMEOUT')) if value is not None]
+        if spec.get('timeout_s') is not None:
+            candidates.append((now + spec['timeout_s'], 'NODE_TIMEOUT'))
+        work_deadline, deadline_code = min(candidates, default=(None, 'NODE_TIMEOUT'))
+        spec['timeout_s'] = max(0.0, work_deadline - now) if work_deadline is not None else None
+        # Validate the actual transport boundary, including NaN and non-JSON objects.
+        from .definition import encode_json
+        encode_json(spec)
+        if spec['task_id'] != self.context.task_id or spec['node_run_id'] != self.context.node_run_id:
+            raise ValueError('work descriptor belongs to a different node')
+        def before_generate():
+            if self.guard is not None:
+                self.guard.check()
+            for timer, code in self.timers:
+                if timer is not None and timer.expired():
+                    raise ProtectionFailure(code)
+            if work_deadline is not None and self._loop.time() >= work_deadline:
+                raise ProtectionFailure(deadline_code)
+
+        executor.before_generate = before_generate
+        measurement = {'queue_ns': 0, 'execution_ns': None}
+        tool = executor.get_tool(spec['request']['name']) if spec['kind'] == 'tool' else None
+        resource = 'cpu' if isinstance(tool, CPUKernelTool) else 'io'
+        self.evidence.measured(spec, measurement, resource)
+        call_ref = self.evidence.redactor.call_ref(spec['request'].get('call_id'))
+
+        async def async_call():
+            await self.evidence.start_work(spec)
+            try:
+                result = await executor.execute(spec)
+            finally:
+                await self.evidence.delivery(spec, executor.was_generated(spec['work_id']))
+            await self.evidence.after_work(spec, result)
+            return result
+
+        def sync_call():
+            self._host(self.evidence.start_work(spec))
+            try:
+                result = executor.execute_sync(spec)
+            except Exception as error:
+                self._host(self.evidence.failure(spec, error))
+                raise
+            finally:
+                self._host(self.evidence.delivery(spec, executor.was_generated(spec['work_id'])))
+            self._host(self.evidence.after_work(spec, result))
+            return result
+
+        async def cpu_result(value):
+            result = executor.format_tool_result(spec, value)
+            await self.evidence.after_work(spec, result)
+            return result
+
+        async def unlimited(blocking):
+            async def execute():
+                started = perf_counter_ns()
+                try:
+                    return await asyncio.to_thread(sync_call) if blocking else await async_call()
+                finally:
+                    measurement['execution_ns'] = perf_counter_ns() - started
+            if not blocking:
+                return await execute()
+            # A cancelled waiter cannot stop a real thread. The host drains this set
+            # before closing SQLite, so late usage and failure writes remain durable.
+            task = asyncio.create_task(execute())
+            self.track_background(task)
+            return await asyncio.shield(task)
+
+        try:
+            async with time_limit(work_deadline, deadline_code):
+                if isinstance(tool, CPUKernelTool):
+                    if self.cpu is None:
+                        raise RuntimeError('CPU tools require a workflow host with RuntimeLimits')
+                    return await self.cpu.run(self.context, call_ref, tool, spec['request']['arguments'],
+                                              guard=self.guard, work_id=spec['work_id'],
+                                              step_index=spec['step_index'], measurement=measurement,
+                                              on_result=cpu_result, on_start=lambda: self.evidence.start_work(spec))
+                blocking = executor.is_blocking(spec)
+                if self.io is None:
+                    return await unlimited(blocking)
+                return await self.io.run(self.context, spec['kind'], sync_call if blocking else async_call,
+                                         blocking=blocking, call_ref=call_ref, work_id=spec['work_id'],
+                                         step_index=spec['step_index'], measurement=measurement)
+        except Exception as error:
+            await self.evidence.failure(spec, error)
+            raise

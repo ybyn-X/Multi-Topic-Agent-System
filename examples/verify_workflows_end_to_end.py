@@ -103,7 +103,10 @@ def verify_report(label: str, task_id: str, snapshot: ReportSnapshot, probes: Re
         assert error.node_run_id == seen.node_run_id == nodes['confirm'].node_run_id
         assert error.call_ref == 'empty-label' and error.round_id == 1 and error not in model
         assert error.payload == {'tool_name': 'confirm', 'error_type': 'ToolException',
-                                 'detail': 'empty report label: token=[REDACTED]'}
+                                 'detail': 'empty report label: token=[REDACTED]',
+                                 'step_index': error.round_id, 'work_id': error.work_id,
+                                 'call_ref': error.call_ref}
+        assert error.work_id is not None
         assert probes.client_errors == [(label, 'confirm', seen.call_ref, seen.payload['text'])]
         assert seen.payload['text'] == GUIDANCE and error.seq < seen.seq < terminal.seq
         assert record.failure == terminal.payload == {'code': 'NODE_FAILED', 'stage': 'agent', 'reason': 'model_error',

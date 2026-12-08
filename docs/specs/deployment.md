@@ -35,6 +35,8 @@ POSIX 系统使用 `python3.12 -B deploy/install.py --revision "$(git rev-parse 
 
 ## DEPLOY-002 配置并启动
 
+服务安装使用该提交的依赖集合：Agent 由 StepEngine 执行，LangGraph 仅用于工作流 DAG。现有自定义配置若引用旧 `langchain.agents.middleware`，需迁移为项目的显式步进中间件；内置 Todo 配置引用 `middleware.todo:TodoListMiddleware`。
+
 服务启动时通过 `AgentFactory.list_agents()` 发现配置目录中所有含 `config.toml` 的 Agent 子目录，逐一验证组件组装并注册同名的单节点主题。`default_agent` 选择默认 Agent；省略时沿用旧配置的 `agent`。默认 Agent 必须存在。省略 `config_dir` 时使用安装包内的配置。使用自定义 Agent 时，将其 `agents/<名称>/config.toml`、`SOUL.md`、引用的技能文件和受信组件准备好，再把 `config_dir` 指向包含 `agents/` 的目录。相对路径从服务 TOML 所在目录解析。只有部署者能修改配置；例如启用带 shell 工具的 Agent 会赋予任务执行服务账号命令的能力。
 
 | 位置 | 内容与写入者 |

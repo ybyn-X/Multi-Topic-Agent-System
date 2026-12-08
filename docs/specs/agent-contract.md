@@ -20,28 +20,28 @@
 
 | 接口 | 返回与行为 |
 | --- | --- |
-| `AgentFactory(*, config_dir=None, builder=None)` | 创建工厂；未提供 builder 时使用 LangChainBuilder |
+| `AgentFactory(*, config_dir=None, scheduler=None, observer=None)` | 创建工厂；调度与观察对象可由工作流注入，组装结果统一为 StepEngine |
 | `list_agents()` | 返回含 config.toml 的 Agent 目录名称，排序后的字符串元组；不实例化模型 |
 | `describe(agent_name)` | 返回 AgentCapabilities：名称、模型引用、工具、延迟工具、中间件、技能与元数据声明；不导入组件，不保证组件可构造 |
 | `create(agent_name, *, model_name=None)` | 加载声明并返回可调用 Agent；`model_name` 在此接口实际接受 BaseChatModel 实例，省略时按模型配置构造 |
-| `AgentFactory.create_by_name(agent_name, *, model_name=None, config_dir=None, builder=None)` | 便捷创建入口，可传配置根目录、builder 和模型实例 |
+| `AgentFactory.create_by_name(agent_name, *, model_name=None, config_dir=None, scheduler=None, observer=None)` | 便捷创建入口，可传配置根目录、模型实例及执行钩子 |
 | `create_from_definition(definition, *, model_name=None)` | 按 AgentDefinition 创建组件，供显式组装或工作流节点复用 |
 | `agent.invoke(input, config=None)` / `ainvoke(...)` | 同步／异步执行，返回 Agent 状态字典，通常从 messages 取得回复；不是 TaskRecord |
-| `agent.stream(...)` / `astream(...)` | 同步／异步返回框架流式输出；不等同于工作流持久化事件查询 |
+| `agent.stream(...)` / `astream(...)` | 同步／异步逐步返回模型和工具的状态更新；不等同于工作流持久化事件查询 |
 
-创建只组装 Agent，调用才执行模型和工具。输入采用框架状态字典，常用 `messages`；自定义中间件可能增加状态字段。声明非法、组件构造失败、实际工具重名或延迟工具不存在时，创建失败并抛出 AgentConfigurationError。运行期异常不承诺统一转换为该配置错误。
+创建只组装 Agent，调用才执行模型和工具。输入采用状态字典，常用 `messages`；自定义中间件可能增加状态字段。声明非法、组件构造失败、实际工具重名或延迟工具不存在时，创建失败并抛出 AgentConfigurationError。组件组装异常附带结构化 `unit`（prompt / tools / middleware / model）和 `stage`，不根据异常消息里的关键词推断失败单元；配置解析等未进入组件组装的错误可不带这两个字段。运行期异常不承诺统一转换为该配置错误。
 
 ## AGENT-003 合并、顺序与隔离
 
 配置根目录的 `defaults.toml` 只提供全局 middleware 和 metadata。Agent 以相同 `id` 原位替换默认中间件，或以 `id` 加 `disabled=true` 禁用它。禁用声明没有对应默认项、携带额外字段或写在 defaults.toml 中时，均报配置错误。同一份声明内不允许重复 id；未覆盖项保留，新增项排在后面，控制字段不传给组件构造器。
 
-元数据同名键的优先级是调用配置高于 Agent 配置、高于全局默认值；缺失的 agent_name 由包装层补充。调用方传入的配置不被原地改写。不同 Agent 的运行状态与工具发现结果应保持隔离。
+元数据同名键的优先级是调用配置高于 Agent 配置、高于全局默认值；缺失的 agent_name 由 StepEngine 补充。调用方传入的配置不被原地改写。不同 Agent 的运行状态与工具发现结果应保持隔离。
 
 ## AGENT-004 会话续接
 
-默认不注入 checkpointer，新调用不自动保存并恢复上次会话。调用方可通过 LangChainBuilder 注入 checkpointer，并以 `configurable.thread_id` 选择会话。同一 ID 续接，不同 ID 隔离；共享 checkpointer 时由调用方保证 ID 不冲突。
+每次调用使用独立状态，不维护按 `thread_id` 隐式恢复的会话缓存。多轮调用由调用方显式传入上一轮返回的 `messages` 与需要保留的状态字段；延迟工具发现状态同样由本次输入决定。引擎复制调用输入，不回写可复用消息模板。
 
-InMemorySaver 仅保存进程内状态。该机制不改变[工作流宿主重启](task-execution.md)将未完成任务标记为 interrupted、且不重跑节点的约定。
+会话历史的保存与工作区管理由外部调用方承担；[工作流宿主重启](task-execution.md)仍将未完成任务标记为 interrupted，不重跑节点。
 
 ## AGENT-005 内置文件与延迟发现组件
 
@@ -52,6 +52,14 @@ InMemorySaver 仅保存进程内状态。该机制不改变[工作流宿主重�
 
 本节的文件限制只适用于上述 filesystem 工具；CPU 工具的要求见[资源限制](resource-limits.md)，其他自定义工具需声明自己的契约。
 
+## AGENT-006 白盒步进与执行边界
+
+StepEngine 为每次模型与工具调用生成 WorkSpec。它是可直接 `json.dumps` 的纯数据字典，含 `work_id`、`kind`（model / tool）、`task_id`、`node_run_id`、`step_index`、`timeout_s`、`token_budget` 和 `request`。模型输入描述包括 system、序列化 messages 与 tools；工具输入描述包括工具名、调用号与参数。活的模型、工具、可调用函数和线程对象不进入描述。独立执行器负责解析描述与实际调用，工作流可注入具有 I/O 和 CPU 限额的调度器。
+
+模型适配器支持 BaseChatModel 及其标准工具绑定，显式处理缓存和实际生成；不再递归拆解任意 RunnableSequence / RunnableParallel。配置中间件实现 `agent_factory.middleware.AgentMiddleware` 的显式模型、工具钩子，状态更新由引擎合并。内置待办工具使用 `middleware.todo:TodoListMiddleware`，工具运行上下文与状态更新分别由 `tools.ToolRuntime`、`tools.ToolUpdate` 表示。
+
+每次调用的 `recursion_limit` 限制模型步数。同一步的多个工具可并行执行，各自拿到独立状态快照，状态更新按模型声明的调用顺序合并。工具反馈进入下一步 messages；工具完成与后续模型实际收到反馈分别记录。未处理异常及执行控制失败保持失败语义，不得被错误处理中间件伪装为成功。持久化白盒上下文、敏感信息和故障坐标由[事件规范](event-query.md)定义。
+
 ## 验收依据
 
 | 条款与场景 | 可观察结果 | 测试入口 |
@@ -61,7 +69,8 @@ InMemorySaver 仅保存进程内状态。该机制不改变[工作流宿主重�
 | AGENT-002 创建后调用 | 创建完成后，invoke 执行模型—工具—模型 | [test_create_assembles_and_invoke_runs_model_tool_model](../../tests/test_agent_factory.py) |
 | AGENT-003 覆盖默认项 | 替换位置不变、禁用项移除 | [test_middleware_disable_and_replace_in_place](../../tests/test_factory_composition.py) |
 | AGENT-003、004 元数据及会话 | 调用配置优先，不同会话状态隔离 | [test_metadata_and_session_isolation](../../tests/test_factory_composition.py) |
+| AGENT-006 JSON 工作边界与工具并行 | 请求可序列化，实际调用与缓存区分，同批工具独立状态并稳定合并 | [白盒引擎门禁](../../tests/test_step_engine.py) |
 | AGENT-005 工作区写入 | 越界与不允许的覆盖被拒绝 | [test_workspace_contract_and_write_safety](../../tests/test_general_agent.py) |
 | AGENT-005 延迟发现 | 发现前不暴露 schema，发现后可调用 | [test_deferred_tools_hide_schema_until_tool_research_promotes_them](../../tests/test_extended_architecture.py) |
 
-输入校验见[configuration](../../agent_factory/configuration.py)，创建与调用见[factory](../../agent_factory/factory.py)、[agent](../../agent_factory/agent.py)。表中场景不代表所有插件行为或流式输出形态都已覆盖。
+输入校验见[configuration](../../agent_factory/configuration.py)，创建与调用见[factory](../../agent_factory/factory.py)、[StepEngine](../../agent_factory/step_engine.py)。表中场景不代表所有插件行为或流式输出形态都已覆盖。

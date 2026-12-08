@@ -13,7 +13,7 @@ from langchain_core.messages import AIMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 from langchain_core.tools import StructuredTool
 from workflow_runtime import (
-    AGENT_FAILURE_REASONS, FAILURE_CATEGORIES, EdgeSpec, InputBinding, NodeSpec, RuntimeLimits, RuntimePolicies,
+    AGENT_FAILURE_REASONS, FAILURE_CATEGORIES, EdgeSpec, InputBinding, NodeSpec, RuntimeLimits,
     WorkflowDefinition, WorkflowError, classify_failure, open_reader, open_runtime,
 )
 from workflow_runtime.sqlite_store import DATABASE
@@ -155,6 +155,7 @@ def test_agent_stage_failure_reasons_distinguish_origins_without_leaking_secrets
     definition, policies, model = single_topic
     model.release.set()
     secret = 'secret-agent-stage-leak'
+    policies = replace(policies, sensitive_values=(secret,))
     secret_error = type('SecretOriginError', (Exception,), {})
 
     class ToolCallingModel(BaseChatModel):
