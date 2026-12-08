@@ -9,7 +9,7 @@ from workflow_runtime import RuntimeLimits, RuntimePolicies
 
 SETTING_BOUNDARIES = {
     "agent": "reloadable", "default_agent": "reloadable", "routes_file": "reloadable",
-    "port": "startup", "state_dir": "startup", "config_dir": "startup",
+    "port": "startup", "state_dir": "startup", "config_dir": "startup", "ui_dist_dir": "startup",
     "io_active_limit": "startup", "io_queue_limit": "startup",
     "task_timeout_seconds": "startup", "node_timeout_seconds": "startup",
     "recursion_limit": "startup", "max_tokens": "startup",
@@ -24,6 +24,7 @@ class ServiceSettings:
     state_dir: Path
     config_dir: Path | None = None
     routes_file: Path | None = None
+    ui_dist_dir: Path | None = None
     agent: str | None = None
     default_agent: str | None = None
     port: int = 8765
@@ -44,7 +45,7 @@ def read_settings(path: Path) -> ServiceSettings:
         values = tomllib.load(stream)
     if values.keys() - SETTING_BOUNDARIES.keys():
         raise ValueError("Unknown deployment settings")
-    for key in ("state_dir", "config_dir", "routes_file"):
+    for key in ("state_dir", "config_dir", "routes_file", "ui_dist_dir"):
         if key != "state_dir" and key not in values:
             continue
         value = values.get(key)

@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import { ApiError, ServiceClient, type StreamState } from '../api/client';
+import type { GlobalStreamFrame } from '../api/types';
+import { initialGlobalState, reduceGlobal, type GlobalStreamState } from '../model/globalStream';
 import { initialStreamState, reduceStream, type TaskStreamState } from '../model/taskStream';
 
 export function describeError(error: unknown): string {
   if (error instanceof ApiError) {
     if (error.status === 401) return '令牌无效或缺失（401）';
-    if (error.status === 404) return '资源不存在（404）';
+    if (error.status === 404) return `资源不存在（${error.code || '404'}）`;
     if (error.status === 503) return `存储不可用（${error.code || '503'}）`;
     return error.message;
   }
@@ -82,6 +84,36 @@ export function useTaskStream(client: ServiceClient | null, taskId: string | nul
   }, [client, taskId]);
 
   return { ...state, connection, lastBeat };
+}
+
+/** 订阅 GET /stream 全局摘要流；失败或重试耗尽时调用方回退到轮询数据。 */
+export function useGlobalStream(client: ServiceClient | null) {
+  const [state, dispatch] = useReducer(
+    (current: GlobalStreamState, action: { type: 'reset' } | { type: 'frame'; frame: GlobalStreamFrame }) =>
+      action.type === 'reset' ? initialGlobalState : reduceGlobal(current, action.frame),
+    initialGlobalState,
+  );
+  const [connection, setConnection] = useState<{ state: StreamState; detail?: string }>({ state: 'closed' });
+
+  useEffect(() => {
+    dispatch({ type: 'reset' });
+    if (!client) {
+      setConnection({ state: 'closed' });
+      return undefined;
+    }
+    const controller = new AbortController();
+    client
+      .streamGlobal({
+        onFrame: (frame) => dispatch({ type: 'frame', frame }),
+        onState: (s, detail) => setConnection({ state: s, detail }),
+      }, { signal: controller.signal })
+      .catch((err) => {
+        if (!controller.signal.aborted) setConnection({ state: 'failed', detail: describeError(err) });
+      });
+    return () => controller.abort();
+  }, [client]);
+
+  return { ...state, connection };
 }
 
 /** 每秒刷新的时钟，用于进行中节点的耗时展示。 */

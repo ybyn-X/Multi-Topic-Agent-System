@@ -9,12 +9,21 @@ import venv
 from zipfile import ZipFile
 
 
-def install(repository, revision, target):
+def install(repository, revision, target, *, ui_dist=None):
     if sys.version_info < (3, 12):
         raise ValueError("Use Python 3.12 or newer to create the release")
     target = target.resolve()
     if target.is_relative_to(repository):
         raise ValueError("Choose a release directory outside the source checkout")
+    ui_source = None
+    if ui_dist is not None:
+        ui_source = ui_dist.resolve()
+        if not (ui_source / "index.html").is_file():
+            raise ValueError("ui_dist must be a directory containing index.html")
+    else:
+        prebuilt = repository / "frontend" / "dist"
+        if (prebuilt / "index.html").is_file():
+            ui_source = prebuilt.resolve()
     commit = subprocess.check_output(
         ["git", "-C", str(repository), "rev-parse", "--verify", "--end-of-options", f"{revision}^{{commit}}"],
         text=True,
@@ -36,6 +45,8 @@ def install(repository, revision, target):
         launcher = source / "deploy" / "start.py"
         if launcher.is_file():  # Earlier service releases support foreground deployment.
             shutil.copyfile(launcher, target / "start.py")
+        if ui_source is not None:
+            shutil.copytree(ui_source, target / "ui_dist")
     (target / "REVISION").write_text(commit + "\n", encoding="ascii")
     print(f"Installed {commit} in {target}", flush=True)
 
@@ -44,5 +55,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--revision", required=True, help="Git commit or tag")
     parser.add_argument("--target", required=True, type=Path, help="New external release directory")
+    parser.add_argument("--ui-dist", type=Path, default=None, help="Optional prebuilt frontend dist directory")
     args = parser.parse_args()
-    install(Path(__file__).resolve().parents[1], args.revision, args.target)
+    install(Path(__file__).resolve().parents[1], args.revision, args.target, ui_dist=args.ui_dist)

@@ -7,3 +7,8 @@ io_queue_limit = 8
 
 # Optional trusted Agent configuration root containing agents/<name>/.
 # config_dir = "config"
+
+# Optional prebuilt observatory UI directory containing index.html.
+# When omitted, an adjacent release ui_dist/ (or TASK_UI_DIST_DIR) is used if present;
+# missing static assets fall back to API-only mode.
+# ui_dist_dir = "ui_dist"

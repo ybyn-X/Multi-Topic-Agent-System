@@ -19,6 +19,7 @@ from .observability import install_observability
 from .registry import prepare_snapshot
 from .reload_boundary import read_settings, restart_required
 from .routing import RouteError, select_route
+from .static_ui import install_static_ui, is_api_path, resolve_ui_dist
 
 
 RUNTIME = web.AppKey("runtime", WorkflowRuntime)
@@ -35,10 +36,13 @@ def agent_topic(name):
     return WorkflowDefinition(name, {"text": str}, (node,), lambda outputs: outputs["reply"])
 
 
-def application(settings_path):
+def application(settings_path, *, default_ui_dist=None):
     settings_path = settings_path.resolve(strict=True)
     settings = read_settings(settings_path)
     state_dir = settings.state_dir
+    ui_root = resolve_ui_dist(settings.ui_dist_dir, default_ui_dist=default_ui_dist)
+    if settings.ui_dist_dir is not None and ui_root is None:
+        LOGGER.warning("Configured ui_dist_dir has no index.html; starting in API-only mode")
     token = os.environ.get("TASK_API_TOKEN", "")
     if not token or not token.isascii() or not token.isprintable() or any(c.isspace() for c in token):
         raise ValueError("Set TASK_API_TOKEN to a non-empty printable ASCII token without spaces")
@@ -68,7 +72,12 @@ def application(settings_path):
 
     @web.middleware
     async def authenticate(request, handler):
-        if request.path != "/health" and not hmac.compare_digest(
+        is_public_ui = (
+            ui_root is not None
+            and request.method in ("GET", "HEAD")
+            and not is_api_path(request.path)
+        )
+        if request.path != "/health" and not is_public_ui and not hmac.compare_digest(
             request.headers.get("Authorization", "").encode(), authorization
         ):
             return web.json_response({"error": "UNAUTHORIZED"}, status=401,
@@ -169,6 +178,8 @@ def application(settings_path):
                     web.get("/agents", get_agents), web.get("/topics", get_topics),
                     web.post("/admin/reload", reload_agents)])
     install_observability(app, RUNTIME, status_details, lambda: snapshot)
+    if ui_root is not None:
+        install_static_ui(app, ui_root)
     return app, settings.port
 
 

@@ -5,7 +5,10 @@ import { attributeSummary, type FailureLayer } from './attribution';
 export interface TopicLane {
   topic: string;
   tasks: Array<TaskSummary & { layer: FailureLayer | null; alarm: boolean }>;
+  /** 当前已加载任务页内的状态计数 */
   counts: Record<string, number>;
+  /** GET /status topics_summary 的全量计数（仅非零项）；后端未提供时为 null */
+  totals: Record<string, number> | null;
   alarm: boolean;
 }
 
@@ -15,17 +18,22 @@ export function isAlarm(status: string): boolean {
   return status === 'failed' || status === 'interrupted';
 }
 
-export function groupByTopic(tasks: TaskSummary[], knownTopics: string[] = []): TopicLane[] {
+export function groupByTopic(
+  tasks: TaskSummary[],
+  knownTopics: string[] = [],
+  topicsSummary?: StatusOverview['topics_summary'] | null,
+): TopicLane[] {
   const lanes = new Map<string, TopicLane>();
   const lane = (topic: string) => {
     let value = lanes.get(topic);
     if (!value) {
-      value = { topic, tasks: [], counts: {}, alarm: false };
+      value = { topic, tasks: [], counts: {}, totals: null, alarm: false };
       lanes.set(topic, value);
     }
     return value;
   };
   for (const topic of knownTopics) lane(topic);
+  for (const topic of Object.keys(topicsSummary ?? {})) lane(topic);
   for (const task of tasks) {
     const target = lane(task.topic);
     const alarm = isAlarm(task.status);
@@ -34,6 +42,12 @@ export function groupByTopic(tasks: TaskSummary[], knownTopics: string[] = []): 
     target.alarm ||= alarm;
   }
   for (const value of lanes.values()) {
+    const bucket = topicsSummary?.[value.topic];
+    if (bucket) {
+      value.totals = Object.fromEntries(
+        Object.entries(bucket).filter((entry): entry is [string, number] => typeof entry[1] === 'number' && entry[1] > 0),
+      );
+    }
     value.tasks.sort((a, b) => (STATUS_RANK[a.status] ?? 9) - (STATUS_RANK[b.status] ?? 9) || b.accepted_at.localeCompare(a.accepted_at));
   }
   return [...lanes.values()].sort((a, b) => Number(b.alarm) - Number(a.alarm) || a.topic.localeCompare(b.topic));

@@ -116,4 +116,79 @@ describe('ServiceClient', () => {
     expect(n).toBe(2);
     expect(errors[0]).toBe('STORE_UNAVAILABLE');
   });
+
+  it('reads the static topic graph with an encoded topic and maps 404 to ApiError', async () => {
+    const calls: Call[] = [];
+    const graph = { topic: 'a b', revision: 3, requires_workspace: true, input_fields: { text: 'str' }, nodes: [], edges: [] };
+    const client = new ServiceClient({ baseUrl: '', token: TOKEN }, async (url, init) => {
+      calls.push({ url, headers: init?.headers as Record<string, string> });
+      return url.includes('missing')
+        ? new Response(JSON.stringify({ error: 'UNKNOWN_TOPIC' }), { status: 404 })
+        : new Response(JSON.stringify(graph), { status: 200 });
+    });
+    await expect(client.getTopicGraph('a b')).resolves.toEqual(graph);
+    expect(calls[0].url).toBe('/topics/a%20b/graph');
+    expect(calls[0].headers.Authorization).toBe(`Bearer ${TOKEN}`);
+    await expect(client.getTopicGraph('missing')).rejects.toMatchObject({ status: 404, code: 'UNKNOWN_TOPIC' });
+  });
+
+  it('cancels with POST, no body and the token only in the header', async () => {
+    const calls: Array<Call & { method?: string; body?: unknown }> = [];
+    const client = new ServiceClient({ baseUrl: 'http://svc', token: TOKEN }, async (url, init) => {
+      calls.push({ url, headers: init?.headers as Record<string, string>, method: init?.method, body: init?.body });
+      return url.includes('nope')
+        ? new Response(JSON.stringify({ error: 'TASK_NOT_FOUND' }), { status: 404 })
+        : new Response(JSON.stringify(task({ status: 'cancelled' })), { status: 200 });
+    });
+    const record = await client.cancelTask('t/1');
+    expect(record.status).toBe('cancelled');
+    expect(calls[0]).toMatchObject({ url: 'http://svc/tasks/t%2F1/cancel', method: 'POST' });
+    expect(calls[0].body).toBeUndefined();
+    expect(calls[0].url).not.toContain(TOKEN);
+    expect(calls[0].headers.Authorization).toBe(`Bearer ${TOKEN}`);
+    await expect(client.cancelTask('nope')).rejects.toMatchObject({ status: 404, code: 'TASK_NOT_FOUND' });
+  });
+
+  it('streams GET /stream frames and reconnects after EOF without Last-Event-ID', async () => {
+    const controller = new AbortController();
+    const calls: Call[] = [];
+    const status = { active_tasks: 1, agent_count: 1, topic_count: 1, revision: 1, reload_at: null, last_reload: { at: null, status: 'not_requested' }, io_limits: { active: 4, queued: 8 } };
+    const update = { task_id: 't1', topic: 'a', status: 'running', active_node_keys: ['n1'], failure_code: null, failure_category: null, updated_at: '2026-12-07T10:00:00Z' };
+    let n = 0;
+    const client = new ServiceClient({ baseUrl: '', token: TOKEN }, async (url, init) => {
+      calls.push({ url, headers: init?.headers as Record<string, string> });
+      n += 1;
+      if (n >= 2) controller.abort();
+      return new Response(sseBody([
+        frame('snapshot', { tasks: [update], status }),
+        ': heartbeat\n\n',
+        frame('task_update', { ...update, status: 'failed', active_node_keys: [], failure_code: 'NODE_FAILED', failure_category: 'agent_runtime' }),
+        frame('status_update', { ...status, active_tasks: 0 }),
+        frame('unknown_kind', { ignored: true }),
+      ]), { status: 200 });
+    });
+    const kinds: string[] = [];
+    const states: string[] = [];
+    let beats = 0;
+    await client.streamGlobal({ onFrame: (f) => kinds.push(f.event), onState: (s) => states.push(s), onHeartbeat: () => { beats += 1; } }, { retryBaseMs: 1, signal: controller.signal });
+    expect(calls.length).toBeGreaterThanOrEqual(1);
+    for (const call of calls) {
+      expect(call.url).toBe('/stream');
+      expect(call.headers.Authorization).toBe(`Bearer ${TOKEN}`);
+      expect(call.headers['Last-Event-ID']).toBeUndefined();
+    }
+    expect(kinds.slice(0, 3)).toEqual(['snapshot', 'task_update', 'status_update']);
+    expect(beats).toBeGreaterThanOrEqual(1);
+    expect(states).toContain('open');
+  });
+
+  it('does not retry the global stream on 401', async () => {
+    let n = 0;
+    const client = new ServiceClient({ baseUrl: '', token: 'bad' }, async () => {
+      n += 1;
+      return new Response(JSON.stringify({ error: 'UNAUTHORIZED' }), { status: 401 });
+    });
+    await expect(client.streamGlobal({ onFrame: () => {} }, { retryBaseMs: 1 })).rejects.toMatchObject({ status: 401 });
+    expect(n).toBe(1);
+  });
 });

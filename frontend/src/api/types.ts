@@ -42,6 +42,8 @@ export interface TaskRecord {
   evaluation_status: EvaluationStatus | string;
   evaluation_receipt?: string | null;
   nodes: NodeRecord[];
+  /** OBS-02 向后兼容派生字段 */
+  failure_category?: string | null;
 }
 
 export interface TaskSummary {
@@ -54,6 +56,8 @@ export interface TaskSummary {
   evaluation_status: EvaluationStatus | string;
   failure_code?: string | null;
   failure_category?: string | null;
+  /** 仅来自 GET /stream 的 task_update 叠加，GET /tasks 不返回 */
+  active_node_keys?: string[];
 }
 
 export interface TaskPage {
@@ -121,6 +125,42 @@ export interface TopicsResponse {
   default_topic: string | null;
   revision: number;
 }
+
+/** GET /topics/{topic}/graph（OBS-01，DEPLOY-006） */
+export interface TopicGraphNode {
+  node_key: string;
+  agent_name: string;
+  agent_summary?: AgentSummary | null;
+  input_bindings?: Array<{ name: string; field: string; source_node: string | null }>;
+  output_fields?: string[];
+}
+
+export interface TopicGraph {
+  topic: string;
+  revision: number;
+  requires_workspace?: boolean;
+  input_fields?: Record<string, string>;
+  nodes: TopicGraphNode[];
+  edges: Array<{ source: string; target: string; conditional: boolean }>;
+}
+
+/** GET /stream 的任务摘要（OBS-02） */
+export interface GlobalTaskUpdate {
+  task_id: string;
+  topic: string;
+  status: TaskStatus | string;
+  active_node_keys: string[];
+  failure_code: string | null;
+  failure_category: string | null;
+  updated_at: string;
+}
+
+/** SSE 帧（GET /stream） */
+export type GlobalStreamFrame =
+  | { event: 'snapshot'; data: { tasks: GlobalTaskUpdate[]; status: StatusOverview } }
+  | { event: 'task_update'; data: GlobalTaskUpdate }
+  | { event: 'status_update'; data: StatusOverview }
+  | { event: 'error'; data: { error: string } };
 
 export type ViewName = 'program' | 'model';
 

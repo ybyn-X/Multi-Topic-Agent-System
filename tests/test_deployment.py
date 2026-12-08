@@ -57,7 +57,7 @@ def write_agent(config, name, version="v1"):
 
 def test_reload_boundaries_cover_every_setting(tmp_path):
     assert {field.name for field in fields(ServiceSettings)} == SETTING_BOUNDARIES.keys()
-    assert STARTUP_ONLY_SETTINGS == {"port", "state_dir", "config_dir", "io_active_limit", "io_queue_limit",
+    assert STARTUP_ONLY_SETTINGS == {"port", "state_dir", "config_dir", "ui_dist_dir", "io_active_limit", "io_queue_limit",
                                      "task_timeout_seconds", "node_timeout_seconds", "recursion_limit", "max_tokens"}
     assert STARTUP_ONLY_RESOURCES == {"writer_lock", "sqlite_path"}
     settings = tmp_path / "service.toml"
@@ -438,3 +438,102 @@ def test_installed_task_service_survives_restart(tmp_path):
         finally:
             model.shutdown()
             thread.join()
+
+
+def test_static_ui_hosting_and_api_auth_isolation(tmp_path, monkeypatch):
+    config = tmp_path / "config"
+    write_agent(config, "shipping")
+    ui_dist = tmp_path / "ui_dist"
+    (ui_dist / "assets").mkdir(parents=True)
+    (ui_dist / "index.html").write_text("<!doctype html><div id='root'>observatory</div>", encoding="utf-8")
+    (ui_dist / "assets" / "app-abc123.js").write_text("console.log('ui');", encoding="utf-8")
+    (tmp_path / "secret.txt").write_text("outside-ui-root", encoding="utf-8")
+    settings = tmp_path / "service.toml"
+    settings.write_text(
+        'agent="shipping"\nstate_dir="state"\nconfig_dir="config"\nui_dist_dir="ui_dist"\n',
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("TASK_API_TOKEN", "ui-test-token")
+    monkeypatch.delenv("TASK_UI_DIST_DIR", raising=False)
+    auth = {"Authorization": "Bearer ui-test-token"}
+
+    async def scenario():
+        app, _ = application(settings)
+        async with TestClient(TestServer(app)) as client:
+            # Public static UI & SPA fallback work without Bearer token
+            root_resp = await client.get("/")
+            assert root_resp.status == 200
+            assert "observatory" in await root_resp.text()
+            assert root_resp.headers["X-Content-Type-Options"] == "nosniff"
+            assert root_resp.headers["Cache-Control"] == "no-cache"
+
+            asset_resp = await client.get("/assets/app-abc123.js")
+            assert asset_resp.status == 200
+            assert "console.log('ui');" in await asset_resp.text()
+            assert "immutable" in asset_resp.headers["Cache-Control"]
+
+            spa_resp = await client.get("/observatory/view")
+            assert spa_resp.status == 200
+            assert "observatory" in await spa_resp.text()
+
+            assert (await client.get("/assets/missing.js")).status == 404
+            for traversal in ("/../secret.txt", "/%2e%2e/secret.txt", "/assets/../../secret.txt"):
+                resp = await client.get(traversal)
+                assert "outside-ui-root" not in await resp.text()
+
+            # /health remains public; all API paths keep strict Bearer auth
+            assert await (await client.get("/health")).json() == {"status": "ready"}
+            for method, path in (
+                ("get", "/tasks"),
+                ("get", "/tasks/missing"),
+                ("get", "/agents"),
+                ("get", "/topics"),
+                ("get", "/topics/shipping/graph"),
+                ("get", "/status"),
+                ("get", "/stream"),
+                ("post", "/tasks"),
+                ("post", "/tasks/missing/cancel"),
+                ("post", "/admin/reload"),
+                ("post", "/"),
+            ):
+                resp = await getattr(client, method)(path)
+                assert resp.status == 401, (method, path, resp.status)
+                assert await resp.json() == {"error": "UNAUTHORIZED"}
+
+            # Authenticated requests to unknown API subpaths return 404, never SPA HTML
+            assert (await client.get("/tasks/missing/unknown", headers=auth)).status == 404
+            assert (await client.get("/admin/unknown", headers=auth)).status == 404
+            assert (await client.get("/status", headers=auth)).status == 200
+
+            # Modifying startup-only ui_dist_dir is reported in restart_required on reload
+            settings.write_text(
+                'agent="shipping"\nstate_dir="state"\nconfig_dir="config"\nui_dist_dir="ui_dist_v2"\n',
+                encoding="utf-8",
+            )
+            reloaded = await (await client.post("/admin/reload", headers=auth)).json()
+            assert reloaded["reloaded"] is True
+            assert "ui_dist_dir" in reloaded["restart_required"]
+
+    asyncio.run(scenario())
+
+
+def test_missing_static_ui_falls_back_to_api_only_mode(tmp_path, monkeypatch):
+    config = tmp_path / "config"
+    write_agent(config, "shipping")
+    settings = tmp_path / "service.toml"
+    settings.write_text(
+        'agent="shipping"\nstate_dir="state"\nconfig_dir="config"\nui_dist_dir="missing_dist"\n',
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("TASK_API_TOKEN", "api-only-token")
+    monkeypatch.delenv("TASK_UI_DIST_DIR", raising=False)
+    auth = {"Authorization": "Bearer api-only-token"}
+
+    async def scenario():
+        app, _ = application(settings)
+        async with TestClient(TestServer(app)) as client:
+            assert await (await client.get("/health")).json() == {"status": "ready"}
+            assert (await client.get("/")).status == 401
+            assert (await client.get("/status", headers=auth)).status == 200
+
+    asyncio.run(scenario())
