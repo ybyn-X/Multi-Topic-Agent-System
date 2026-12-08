@@ -18,6 +18,7 @@
 | --- | --- |
 | [Knowledge synchronization](../../.github/workflows/knowledge-check.yml) | 每次 push／PR 均执行：干净提交快照、ADR 历史、Git 文档影响和 CLI 示例，以及两个知识检查器测试模块 |
 | [Runtime contract tests](../../.github/workflows/test.yml) | Python 3.12 + Node 22，先由 `changes` 路径判断 job 检查改动范围：当提交仅改动 `docs/plans/**` 与伴随刷新的 `docs/architecture/knowledge-baseline.json` 时，Ubuntu 与 Windows 矩阵作业直接跳过耗时的安装与全量测试并回报成功（兼顾快车道与 GitHub 分支保护的必需状态检查）；只要包含任何代码、配置、非计划文档、工作流改动或 `workflow_dispatch` 手动触发，仍执行完整 pytest、[源码边界检查](task-runtime.md#验证与依据)、离线端到端门禁与只读安装重启验收。另设条件化 `frontend` job：仅当改动触及 `frontend/**`、`.github/workflows/test.yml` 或 `workflow_dispatch` 时执行 `frontend/` 无 `.py` 检查、`npm ci`、`typecheck`、`test` 与 `build`，其余提交跳过并回报成功 |
+| [Unlock downstream issues](../../.github/workflows/unlock-downstream-issues.yml) | 仅授予 `issues: write` 最小权限。在 PR 合入 `main`、Issue 正常关闭（不含 `not_planned`）或 `workflow_dispatch` 手动触发时，扫描 `open` 且带 `status:blocked` 标签的 Issue，解析正文 `前置依赖：`／`Depends on:` 行的 `#<编号>` 引用；仅当声明了显式前置依赖且全部已完成关闭时，自动将标签切换为 `status:ready` 并附触发来源评论（未声明显式依赖的阻塞项保持不动） |
 
 知识检查只依赖 Python 标准库和 Git；使用 `python -m unittest tests.test_check_knowledge tests.test_doc_sync -v`，避免通过 unittest 发现运行库测试而隐式要求未安装的运行依赖。运行测试安装 pyproject 中声明的依赖和 pytest，也会执行知识检查器测试。
 

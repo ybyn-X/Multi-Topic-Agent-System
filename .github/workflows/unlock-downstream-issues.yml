@@ -1,0 +1,132 @@
+name: Unlock downstream issues
+
+'on':
+  issues:
+    types: [closed]
+  pull_request:
+    types: [closed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  issues: write
+
+concurrency:
+  group: unlock-downstream-issues
+  cancel-in-progress: false
+
+jobs:
+  unlock:
+    name: Unlock ready downstream issues
+    runs-on: ubuntu-latest
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'issues' && github.event.issue.state_reason != 'not_planned') ||
+      (github.event_name == 'pull_request' && github.event.pull_request.merged == true)
+    steps:
+      - name: Check blocked issues and unlock satisfied dependencies
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+
+            // Extract issue numbers from lines declaring dependencies, e.g.:
+            // "前置依赖：#29 (`V1-02`)" or "- **Depends on**: #28, #29"
+            function parseDependencies(body, selfNumber) {
+              const deps = new Set();
+              if (!body) return deps;
+              const linePattern = /^\s*(?:[-*]\s*)?(?:\*\*|__)?(?:前置依赖|依赖|Depends\s+on)(?:\*\*|__)?\s*[:：]\s*(.+)$/gim;
+              for (const match of body.matchAll(linePattern)) {
+                for (const ref of match[1].matchAll(/#(\d+)/g)) {
+                  const num = Number(ref[1]);
+                  if (Number.isInteger(num) && num > 0 && num !== selfNumber) {
+                    deps.add(num);
+                  }
+                }
+              }
+              return deps;
+            }
+
+            const blockedIssues = await github.paginate(github.rest.issues.listForRepo, {
+              owner,
+              repo,
+              state: 'open',
+              labels: 'status:blocked',
+              per_page: 100,
+            });
+
+            const depStateCache = new Map();
+            async function isCompleted(issueNumber) {
+              if (depStateCache.has(issueNumber)) return depStateCache.get(issueNumber);
+              try {
+                const { data } = await github.rest.issues.get({
+                  owner,
+                  repo,
+                  issue_number: issueNumber,
+                });
+                const done = data.state === 'closed' && data.state_reason !== 'not_planned';
+                depStateCache.set(issueNumber, done);
+                return done;
+              } catch (err) {
+                core.warning(`Failed to fetch dependency #${issueNumber}: ${err.message}`);
+                depStateCache.set(issueNumber, false);
+                return false;
+              }
+            }
+
+            let triggerSummary = 'workflow_dispatch 手动触发';
+            if (context.eventName === 'pull_request') {
+              const pr = context.payload.pull_request;
+              const sha = (pr.merge_commit_sha || '').slice(0, 7);
+              triggerSummary = `PR #${pr.number} 已合入 main${sha ? ` (\`${sha}\`)` : ''}`;
+            } else if (context.eventName === 'issues') {
+              triggerSummary = `前置 Issue #${context.payload.issue.number} 已关闭`;
+            }
+
+            let unlocked = 0;
+            for (const issue of blockedIssues) {
+              if (issue.pull_request) continue;
+              const deps = [...parseDependencies(issue.body, issue.number)].sort((a, b) => a - b);
+              if (deps.length === 0) {
+                core.info(`#${issue.number} has no explicit issue dependencies; keeping status:blocked.`);
+                continue;
+              }
+
+              const statuses = await Promise.all(deps.map(isCompleted));
+              if (!statuses.every(Boolean)) {
+                const pending = deps.filter((_, idx) => !statuses[idx]).map((n) => `#${n}`).join(', ');
+                core.info(`#${issue.number} still waiting on: ${pending}`);
+                continue;
+              }
+
+              try {
+                await github.rest.issues.removeLabel({
+                  owner,
+                  repo,
+                  issue_number: issue.number,
+                  name: 'status:blocked',
+                });
+              } catch (err) {
+                if (err.status !== 404) throw err;
+              }
+
+              await github.rest.issues.addLabels({
+                owner,
+                repo,
+                issue_number: issue.number,
+                labels: ['status:ready'],
+              });
+
+              const depList = deps.map((n) => `#${n}`).join('、');
+              await github.rest.issues.createComment({
+                owner,
+                repo,
+                issue_number: issue.number,
+                body: `自动解锁：前置依赖 ${depList} 已全部完成（触发来源：${triggerSummary}），已将标签从 \`status:blocked\` 切换为 \`status:ready\`。`,
+              });
+
+              core.info(`Unlocked #${issue.number} (dependencies satisfied: ${depList}).`);
+              unlocked += 1;
+            }
+
+            core.info(`Done. Evaluated ${blockedIssues.length} blocked issue(s), unlocked ${unlocked}.`);

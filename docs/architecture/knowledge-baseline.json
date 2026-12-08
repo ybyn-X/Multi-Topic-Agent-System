@@ -1,14 +1,15 @@
 {
   "schema_version": 1,
   "review": {
-    "at_utc": "2026-12-08T09:18:46+00:00",
-    "note": "复核 V1-02 全局节点摘要与单节点脱敏诊断、404 隔离及分级展示规范。全量 380 项与 12 个子测试通过，观测与离线端到端专项 18 项通过。",
-    "git_head_at_review": "93ddc0beee8e144c21313d6d511d6dd247ccddcb"
+    "at_utc": "2026-12-08T09:38:52+00:00",
+    "note": "Rebase auto-unlock downstream issues workflow onto main@0bb8f9c and refresh knowledge snapshot.",
+    "git_head_at_review": "0bb8f9ceb06ecf0e8866080def56e2a8abb6e163"
   },
   "files": {
     ".gitattributes": "d60f352d0db1404c70afb4bb8b2ca3fd1c610572aa40720e8a0b7baa7885418c",
     ".github/workflows/knowledge-check.yml": "05bc54e08805b74bdc89a22bd8053017b6ec4feb26d87e018010339407c8bedf",
     ".github/workflows/test.yml": "f3c2f2d5e70deca83a767e38576abeadf24f90fdb7e065a8401eb51d1aebde89",
+    ".github/workflows/unlock-downstream-issues.yml": "ddcd78543e34234ec0822e9934364a8bf7a7f5ecc3b25a3d5b81adba522a73ba",
     ".gitignore": "c82d3a6b9dacf35970453f770253fbce0f04e81a80b50f3eadf5d51c84873c0e",
     "AGENTS.md": "ffc7af3a583219f675c837c8fee5a4f9e1c1492cfdfc2c7d8f314dbbd23f3c42",
     "README.md": "277be7f4f1076a2747ebcb220c51defb6ab15e8562fcf2fda177a63ae18fed28",
@@ -47,16 +48,16 @@
     "docs/architecture/adr/README.md": "0bc6cdedb2dc4434cdf66a0384e2fedca1d4dd7cb34332f364c9228509847b9d",
     "docs/architecture/adr/template.md": "51a0ec85a406386cd0bf70977492273601838adba82e98feb4469b866e056825",
     "docs/architecture/documentation-map.json": "1526305338d201f1efb455739632abb77c9cfd48c5d54058d2a80d10a4be8ceb",
-    "docs/architecture/documentation-reviews.json": "b5333fe7adb2ecebf9d90c5926954a44749f3065548e58123223b126c7f3359d",
+    "docs/architecture/documentation-reviews.json": "0603210bd7c5fc38fb772183d2d0a3ff41e11d66031dbc9e70f59b5727ea2679",
     "docs/architecture/documentation-sync.md": "8e63808706045dad1723ed8855b8aad6b09ff2b416bec998b2a798d6c59edec9",
     "docs/architecture/import-layers.toml": "fe45814bee206656565e24cafb137c33c92039b3ba61078984fedb4483b9739c",
     "docs/architecture/knowledge-lifecycle.md": "77c4393fecdc0d8679f4d2d15a824cf8c55e5f0f6ab310e6c5fa6e9c37f08537",
-    "docs/architecture/repository-workflow.md": "19e950503c70c6a30b20eada3d336d07094e704254f2ccffdf35ab780d569d38",
+    "docs/architecture/repository-workflow.md": "76ede98b32a2e2db3974ac1dbb90e0375625ef08c0e917781674707a30aa2ef3",
     "docs/architecture/task-runtime.md": "f22c535cecba7beeacbea0bbd20a485aab2e394472202dcae066260ea333ced8",
     "docs/domains/README.md": "f170cd0cf0c8667d5b0d96cc7343b5e0458577e1f5b784bb212b089a687e2768",
     "docs/domains/product-scenarios.md": "e164f78e0eae81822a1189b3d57e5430fc0c6854930f31e7f7cf81af97a9641e",
     "docs/domains/workflow.md": "1eaa2de325e50022101248ac5f7af4d3d8a656e652bbbe68748c8bbbd58ee4ae",
-    "docs/plans/README.md": "a09219329194f4283811475cdfc3777d49136cf6e5a551ae819885ab5d6f5fba",
+    "docs/plans/README.md": "0bc540a18c738cfc721af795c4b0457403f7cc83f3bee4d7424582e87cfb3b70",
     "docs/plans/archive/README.md": "0b587b82da9088c22c568a9f6bfcf77854d587493b4cdebcd0416b32e98d6a5f",
     "docs/plans/archive/architecture-boundaries-v1.md": "df67ae110f840c7cb85b67402abc2f482a38548291180137d633e467648b3084",
     "docs/plans/archive/completed-2026-12.md": "f80adb715d111c0f4ad8517cf111372b37085b2302eca56cb82aa8bfe1d11d94",
