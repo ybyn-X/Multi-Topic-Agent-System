@@ -2,7 +2,7 @@
 from dataclasses import dataclass
 from typing import Any
 
-from langgraph.errors import GraphBubbleUp
+from agent_factory.work import ExecutionControlError
 
 
 FAILURE_CATEGORIES = (
@@ -68,7 +68,7 @@ class WorkflowError(Exception):
         super().__init__(code)
 
 
-class StoreUnavailable(WorkflowError, GraphBubbleUp):
+class StoreUnavailable(WorkflowError, ExecutionControlError):
     """An uncommitted observation cannot be retried or converted into Agent feedback."""
 
     def __init__(self):

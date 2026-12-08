@@ -8,6 +8,7 @@ from threading import RLock
 from uuid import uuid4
 
 from langgraph.errors import GraphRecursionError
+from agent_factory.work import StepLimitError
 
 from .agent_binding import AgentExecutionFailure, invoke_agent, load_node_definitions, needs_workspace
 from .bindings import BindingError, declared_output
@@ -45,6 +46,7 @@ class WorkflowRuntime(WorkflowReader):
         self._cancellations: dict[str, tuple[asyncio.Task, asyncio.Event]] = {}
         self._uncommitted: dict[str, str | None] = {}
         self._admissions: set[asyncio.Task] = set()
+        self._atomic_work: set[asyncio.Task] = set()
         self.cpu = CPUDispatch(limits, self.journal) if limits is not None else None
         self.io = IODispatch(limits, self.journal) if limits is not None else None
 
@@ -197,7 +199,7 @@ class WorkflowRuntime(WorkflowReader):
                     agent_input = prepare_input()
                     stage = 'agent'
                     state = await invoke_agent(agents[spec.node_key], agent_input, node,
-                                               self.journal, policies, workspace, self.io, self.cpu, guard)
+                                               self.journal, policies, workspace, self.io, self.cpu, guard, self._atomic_work)
                     guard.check()
                     stage = 'output'
                     output = declared_output(spec, state)
@@ -206,7 +208,7 @@ class WorkflowRuntime(WorkflowReader):
                 raise
             except Exception as exc:
                 await self.lifecycle.end_node(node, 'failed')
-                if isinstance(exc, GraphRecursionError):
+                if isinstance(exc, (GraphRecursionError, StepLimitError)):
                     raise NodeFailure(node, 'RECURSION_LIMIT_EXCEEDED') from exc
                 if isinstance(exc, ProtectionFailure):
                     raise NodeFailure(node, exc.code) from exc
@@ -256,7 +258,7 @@ class WorkflowRuntime(WorkflowReader):
             await self._finish_task(ctx, definition, 'failed', failure=exc.failure)
         except ProtectionFailure as exc:
             await self._finish_task(ctx, definition, 'failed', failure={'code': exc.code})
-        except GraphRecursionError:
+        except (GraphRecursionError, StepLimitError):
             await self._finish_task(ctx, definition, 'failed', failure={'code': 'RECURSION_LIMIT_EXCEEDED'})
         except Exception:
             await self._finish_task(ctx, definition, 'failed', failure={'code': 'WORKFLOW_FAILED'})
@@ -302,6 +304,8 @@ class WorkflowRuntime(WorkflowReader):
         await asyncio.gather(*self._admissions, return_exceptions=True)
         await asyncio.gather(*self._pending.values(), return_exceptions=True)
         await asyncio.gather(*(job for job, _ in self._cancellations.values()), return_exceptions=True)
+        while self._atomic_work:
+            await asyncio.gather(*self._atomic_work, return_exceptions=True)
         if self.io is not None:
             try:
                 await self.io.close()

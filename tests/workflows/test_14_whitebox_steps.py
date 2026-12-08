@@ -1,0 +1,110 @@
+"""Stage-four contracts through real task scheduling and persistent whitebox evidence."""
+import asyncio
+import json
+import sqlite3
+
+from langchain_core.language_models import BaseChatModel
+from langchain_core.messages import AIMessage, ToolMessage
+from langchain_core.outputs import ChatGeneration, ChatResult
+import pytest
+
+from examples.single_node_workflow import echo_definition
+from workflow_runtime import RuntimeLimits, RuntimePolicies, WorkflowError, open_reader, open_runtime
+from workflow_runtime.sqlite_store import DATABASE
+
+
+SECRET = 'synthetic-whitebox-secret'
+
+
+class QuotaError(RuntimeError):
+    status_code = 429
+
+
+class WhiteboxModel(BaseChatModel):
+    @property
+    def _llm_type(self):
+        return 'whitebox-contract-probe'
+
+    def bind_tools(self, tools, **kwargs):
+        return self
+
+    def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+        request = next(message.content for message in messages if message.type == 'human')
+        if request.startswith('quota'):
+            raise QuotaError('429 insufficient_quota ' + SECRET)
+        if request.startswith('timeout'):
+            raise TimeoutError('model timed out ' + SECRET)
+        calls = []
+        feedback = [message for message in messages if isinstance(message, ToolMessage)]
+        if request.startswith('correct') and len(feedback) < 2:
+            calls = [{'name': 'shipping_fee', 'id': 'invalid' if not feedback else 'corrected',
+                      'args': {'subtotal_yuan': 'not-a-number' if not feedback else 100}}]
+        answer = AIMessage(content='done', tool_calls=calls,
+                           usage_metadata={'input_tokens': 2, 'output_tokens': 1, 'total_tokens': 3})
+        return ChatResult(generations=[ChatGeneration(message=answer)])
+
+
+def test_work_spec_is_direct_json_and_has_no_executable_payload():
+    from agent_factory.work import make_work
+    spec = make_work('model', {'system': 'rules', 'messages': [], 'tools': []}, 1,
+                     {'metadata': {'task_id': 'task', 'node_run_id': 'node'}, 'token_budget': 20})
+    assert json.loads(json.dumps(spec)) == spec
+    assert spec['kind'] == 'model' and spec['step_index'] == 1
+    assert spec['task_id'] == 'task' and spec['node_run_id'] == 'node'
+    with pytest.raises((TypeError, ValueError)):
+        make_work('tool', {'operation': lambda: None}, 1, {})
+
+
+@pytest.mark.parametrize(('request', 'human_reason'), [('quota', '模型额度耗尽'), ('timeout', '模型响应超时')])
+def test_failed_model_has_durable_coordinates_and_does_not_block_peer(tmp_path, request, human_reason):
+    async def scenario():
+        policies = RuntimePolicies(model_factory=lambda _: WhiteboxModel(), sensitive_values=(SECRET,))
+        async with open_runtime([echo_definition()], tmp_path, RuntimeLimits(2, 2), policies) as runtime:
+            failed, peer = await asyncio.gather(runtime.submit('echo', {'text': request + ' ' + SECRET}),
+                                               runtime.submit('echo', {'text': 'healthy peer'}))
+            bad, good = await asyncio.gather(runtime.wait(failed.task_id), runtime.wait(peer.task_id))
+            assert bad.status == 'failed' and good.status == 'succeeded'
+            events = (await runtime.step_events(failed.task_id, bad.nodes[0].node_run_id)).events
+            context, = [event for event in events if event.kind == 'step.context']
+            assert context.payload['system'] and context.payload['tools'] and context.payload['messages']
+            diagnostic, = [event.payload for event in events if event.kind == 'node.diagnostic']
+            assert diagnostic['unit'] == 'model'
+            assert diagnostic['human_reason'] == human_reason
+            assert diagnostic['arch_layer'] == ['step_engine', 'io_scheduler', 'llm_adapter']
+            assert ':' in diagnostic['code_location']
+            assert diagnostic['queue_ns'] >= 0 and diagnostic['execution_ns'] > 0
+            assert SECRET not in json.dumps([event.payload for event in events])
+            assert '[REDACTED]' in json.dumps(context.payload)
+            step = await runtime.step_events(failed.task_id, bad.nodes[0].node_run_id, step_index=1)
+            assert step.events and all(event.round_id == 1 for event in step.events)
+        async with open_reader(tmp_path) as reader:
+            assert (await reader.step_events(failed.task_id, bad.nodes[0].node_run_id)).events == events
+        with sqlite3.connect(tmp_path / DATABASE) as db:
+            assert db.execute('PRAGMA user_version').fetchone()[0] == 1
+    asyncio.run(scenario())
+
+
+def test_tool_validation_feedback_is_visible_in_next_whitebox_step(tmp_path):
+    async def scenario():
+        policies = RuntimePolicies(model_factory=lambda _: WhiteboxModel(), sensitive_values=(SECRET,))
+        async with open_runtime([echo_definition()], tmp_path, RuntimeLimits(2, 2), policies) as runtime:
+            task = await runtime.submit('echo', {'text': 'correct ' + SECRET})
+            record = await runtime.wait(task.task_id)
+            assert record.status == 'succeeded'
+            events = (await runtime.step_events(task.task_id, record.nodes[0].node_run_id, limit=500)).events
+            contexts = [event for event in events if event.kind == 'step.context']
+            assert [event.round_id for event in contexts] == [1, 2, 3]
+            error, = [event for event in events if event.kind == 'tool.error']
+            assert error.call_ref == 'invalid' and error.round_id == 1
+            second = json.dumps(contexts[1].payload, ensure_ascii=False)
+            assert 'invalid' in second and ('ValidationError' in second or 'int_parsing' in second)
+            assert SECRET not in json.dumps([event.payload for event in events])
+            calls = {event.work_id for event in events if event.kind == 'work.admitted'}
+            assert len(calls) == 5  # Three models plus the rejected and corrected tool call.
+            with pytest.raises(WorkflowError, match='NODE_NOT_FOUND'):
+                await runtime.step_events(task.task_id, 'missing')
+            with pytest.raises(WorkflowError, match='TASK_NOT_FOUND'):
+                await runtime.step_events('missing', 'missing')
+            with pytest.raises(WorkflowError, match='INVALID_PAGE'):
+                await runtime.step_events(task.task_id, record.nodes[0].node_run_id, step_index=0)
+    asyncio.run(scenario())

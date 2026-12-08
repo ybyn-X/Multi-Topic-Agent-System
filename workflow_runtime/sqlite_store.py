@@ -301,6 +301,38 @@ class WorkflowReader:
         return await asyncio.to_thread(self._events, task_id, view, after_seq, limit)
 
 
+    def _step_events(self, task_id, node_run_id, step_index, after_seq, limit):
+        if (type(limit) is not int or not 1 <= limit <= 500
+                or type(after_seq) is not int or not 0 <= after_seq < 2**63
+                or step_index is not None and (type(step_index) is not int or not 1 <= step_index < 2**63)):
+            raise WorkflowError('INVALID_PAGE')
+        with self._snapshot() as db:
+            if not db.execute('SELECT 1 FROM tasks WHERE task_id=?', (task_id,)).fetchone():
+                raise WorkflowError('TASK_NOT_FOUND')
+            if not db.execute('SELECT 1 FROM node_runs WHERE task_id=? AND node_run_id=?',
+                              (task_id, node_run_id)).fetchone():
+                raise WorkflowError('NODE_NOT_FOUND')
+            condition = ' AND round_id=?' if step_index is not None else ''
+            values = [task_id, node_run_id, after_seq]
+            if step_index is not None:
+                values.append(step_index)
+            values.append(limit)
+            rows = db.execute('SELECT * FROM events WHERE task_id=? AND node_run_id=? AND seq>?'
+                              + condition + ' ORDER BY seq LIMIT ?', values)
+            events = []
+            for row in rows:
+                fields = _decoded(row, 'payload')
+                for flag in ('program', 'model'):
+                    fields[flag] = bool(fields[flag])
+                events.append(EventRecord(**fields))
+            return EventPage(tuple(events), events[-1].seq if events else after_seq)
+
+    async def step_events(self, task_id: str, node_run_id: str, *, step_index: int | None = None,
+                          after_seq: int = 0, limit: int = 100) -> EventPage:
+        """Read a node's explicit, redacted whitebox evidence using the existing round index."""
+        return await asyncio.to_thread(self._step_events, task_id, node_run_id, step_index, after_seq, limit)
+
+
 @asynccontextmanager
 async def open_reader(data_dir: Path | str) -> AsyncIterator[WorkflowReader]:
     yield WorkflowReader(data_dir)
