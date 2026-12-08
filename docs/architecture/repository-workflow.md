@@ -21,7 +21,7 @@
 
 知识检查只依赖 Python 标准库和 Git；使用 `python -m unittest tests.test_check_knowledge tests.test_doc_sync -v`，避免通过 unittest 发现运行库测试而隐式要求未安装的运行依赖。运行测试安装 pyproject 中声明的依赖和 pytest，也会执行知识检查器测试。
 
-安装统一使用根目录 [constraints.txt](../../constraints.txt)，固定从原已验收环境提取的运行与测试依赖版本。仅固定 LangChain 和 LangGraph 主包不足以复现行为：本次首次安装解析到 langchain-core 1.9.1，AIMessage 构造时自动生成 ID，使原有消息模板测试失败；原环境 1.8.2 不生成该 ID。迁移保持原版本，不为依赖升级修改业务实现或降低断言。后续升级约束文件需重新运行契约与端到端验证。
+安装统一使用根目录 [constraints.txt](../../constraints.txt)，固定从原已验收环境提取的运行与测试依赖版本。白盒 Agent 使用 langchain-core 的模型、消息和工具接口，工作流 DAG 继续使用 LangGraph；不再依赖 langchain 聚合包的 Agent 循环。固定底层依赖版本仍影响消息 ID、工具参数和缓存行为。删除依赖后应从当前分支重新安装生产扩展，升级约束文件须重新运行契约与端到端验证。
 
 ## 本地开发顺序
 

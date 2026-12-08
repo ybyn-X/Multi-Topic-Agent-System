@@ -104,7 +104,7 @@ accepted | running → interrupted（宿主接管时）
 | --- | --- | --- |
 | task_timeout_seconds | 自成功受理起，覆盖图调度、节点排队、执行和最终产物计算，终点评估在此时限之外运行 | TASK_TIMEOUT |
 | node_timeout_seconds | 单个节点自开始记录提交后，覆盖输入适配、等待资源、Agent 执行和产物提取 | NODE_TIMEOUT |
-| recursion_limit | 作为 LangGraph 的 recursion_limit 传给工作流图和每次节点 Agent 调用，各图分别计算执行步数 | RECURSION_LIMIT_EXCEEDED |
+| recursion_limit | 工作流图使用 LangGraph recursion_limit；节点 StepEngine 独立限制模型步数，各自计算，不跨节点累计 | RECURSION_LIMIT_EXCEEDED |
 | max_tokens | 同一任务各节点实际生成并上报的 total_tokens 之和，严格大于上限时停止后续调用 | TOKEN_BUDGET_EXCEEDED |
 
 时限在异步等待点执行取消。同步适配器占用宿主线程期间，宿主须等它返回才能处理超时。外部模型请求已发送后仍可能发生费用。Token 用量的来源与缺失行为见[事件规范](event-query.md#event-003-两种视图的含义)。

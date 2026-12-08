@@ -1,6 +1,6 @@
 # Multi-Topic-Agent-System
 
-一个基于 LangChain `create_agent` 的 Python Agent 组装与并发工作流项目。AgentFactory 装配模型、工具和中间件；WorkflowRuntime 管理多任务、节点并行、资源限额、SQLite 状态与执行证据。
+一个使用显式白盒 StepEngine 的 Python Agent 组装与并发工作流项目。AgentFactory 装配模型、工具和中间件；每次模型与工具调用交给独立执行器，WorkflowRuntime 管理多任务、节点并行、资源限额、SQLite 状态与执行证据。
 
 ## 单机部署
 
@@ -33,7 +33,7 @@ python -m examples.verify_workflows_end_to_end
 - [AGENTS.md](AGENTS.md)：开发 AI 的阅读和维护规则。
 - [文档目录](docs/README.md)：领域、规范、架构与计划。
 - [任务执行规范](docs/specs/task-execution.md)：输入输出和验收要求。
-- [任务运行架构](docs/architecture/task-runtime.md)：从提交任务到 create_agent 和结果保存。
+- [任务运行架构](docs/architecture/task-runtime.md)：从提交任务到白盒步进、原子调用调度和结果保存。
 - [当前计划](docs/plans/current.md)：工作进度、未完成项和验证范围。
 
 知识检查：

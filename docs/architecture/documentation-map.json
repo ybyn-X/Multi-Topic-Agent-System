@@ -3,8 +3,17 @@
   "rules": [
     {
       "id": "single-host-deployment",
-      "sources": ["deploy/*", "task_service/*", "tests/test_deployment.py", "tests/test_service_*.py", "pyproject.toml", "constraints.txt"],
-      "documents": ["docs/specs/deployment.md"]
+      "sources": [
+        "deploy/*",
+        "task_service/*",
+        "tests/test_deployment.py",
+        "tests/test_service_*.py",
+        "pyproject.toml",
+        "constraints.txt"
+      ],
+      "documents": [
+        "docs/specs/deployment.md"
+      ]
     },
     {
       "id": "knowledge-checker",
@@ -64,7 +73,8 @@
         "tests/test_general_agent.py",
         "tests/test_pi_agent.py",
         "tests/conftest.py",
-        "tests/__init__.py"
+        "tests/__init__.py",
+        "tests/test_step_engine.py"
       ],
       "documents": [
         "docs/architecture/task-runtime.md",
@@ -147,10 +157,11 @@
         "tests/workflows/resources/*",
         "workflow_runtime/runtime.py",
         "workflow_runtime/dispatch.py",
-        "workflow_runtime/io_middleware.py",
         "workflow_runtime/cpu_tools.py",
         "tests/workflows/test_06_handle_io_overload.py",
-        "tests/workflows/test_07_isolate_cpu_work.py"
+        "tests/workflows/test_07_isolate_cpu_work.py",
+        "workflow_runtime/work.py",
+        "tests/workflows/test_14_whitebox_steps.py"
       ],
       "documents": [
         "docs/specs/resource-limits.md"
@@ -168,12 +179,13 @@
         "workflow_runtime/contracts.py",
         "workflow_runtime/sqlite_store.py",
         "workflow_runtime/evidence.py",
-        "workflow_runtime/model_hooks.py",
         "workflow_runtime/journal.py",
         "workflow_runtime/evaluation_receipt.py",
         "tests/workflows/test_01_submit_and_read_task.py",
         "tests/workflows/test_08_compare_program_model_views.py",
-        "tests/workflows/test_10_record_terminal_evaluation.py"
+        "tests/workflows/test_10_record_terminal_evaluation.py",
+        "workflow_runtime/work.py",
+        "tests/workflows/test_14_whitebox_steps.py"
       ],
       "documents": [
         "docs/specs/event-query.md"

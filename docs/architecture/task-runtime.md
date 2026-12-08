@@ -6,12 +6,12 @@
 
 | 职责 | 输入 → 交付 | 失败边界与扩展入口 |
 | --- | --- | --- |
-| 组装 Agent | Agent 声明及配置的组件 → 可调用的 Agent。工厂解析组件，Builder 调用 LangChain `create_agent`。 | 配置或组件无效时报告组装错误。新增工具、技能和中间件从现有配置接入。[工厂](../../agent_factory/factory.py) · [Builder](../../agent_factory/builder.py) |
+| 组装 Agent | Agent 声明及配置的组件 → 可调用的 Agent。工厂解析组件，直接创建唯一白盒 StepEngine。 | 配置或组件无效时报告组装错误。新增工具、技能和中间件从现有配置接入。[工厂](../../agent_factory/factory.py) · [StepEngine](../../agent_factory/step_engine.py) |
 | 运行工作流 | 已注册的主题与任务输入 → 受理成功后交付任务号，按显式绑定执行节点，生成任务结果。 | 节点失败会阻止依赖它的后续执行。新增主题声明节点、连接与输入输出。[定义](../../workflow_runtime/definition.py) · [编译器](../../workflow_runtime/compiler.py) · [运行器](../../workflow_runtime/runtime.py) |
-| 管理资源 | 启用限额后的模型或工具调用 → 获准执行、排队或拒绝。I/O 与 CPU 分别计量。 | 容量耗尽按约定报告过载。新工具接入相应调用路径，受信 CPU 核使用进程池。[调度](../../workflow_runtime/dispatch.py) · [I/O 中间件](../../workflow_runtime/io_middleware.py) · [CPU 工具](../../workflow_runtime/cpu_tools.py) |
+| 管理资源 | 启用限额后的模型或工具调用 → 获准执行、排队或拒绝。I/O 与 CPU 分别计量。 | 容量耗尽按约定报告过载。新工具接入相应调用路径，受信 CPU 核使用进程池。[调度](../../workflow_runtime/dispatch.py) · [白盒工作描述](../../agent_factory/work.py) · [CPU 工具](../../workflow_runtime/cpu_tools.py) |
 | 保存与查询 | 状态变化、节点产物与调用事件 → 按任务号查询已提交状态和关联证据。 | 受理写入失败时调用方拿不到任务号。新增证据沿用任务、节点和调用标识，只读查询与宿主接管各有入口。[存储](../../workflow_runtime/sqlite_store.py) · [日志](../../workflow_runtime/journal.py) · [证据采集](../../workflow_runtime/evidence.py) · [写宿主所有权](../../workflow_runtime/ownership.py) |
 
-工作流在节点执行处调用 AgentFactory。工作流专用的资源与证据组件通过 Builder 扩展接入，工厂也可独立用于单个 Agent。[节点连接](../../workflow_runtime/agent_binding.py) · [Builder 扩展](../../workflow_runtime/model_hooks.py)
+工作流在节点执行处调用 AgentFactory。工作流专用的资源与证据组件通过 scheduler、observer 注入接口接入，工厂也可独立用于单个 Agent。[节点连接](../../workflow_runtime/agent_binding.py) · [节点执行注入](../../workflow_runtime/agent_binding.py)
 
 公共接口和行为承诺见[任务执行规范](../specs/task-execution.md)，安装、配置和调用示例见[使用指南](../specs/agent-workflow-usage.md)。
 
@@ -27,20 +27,22 @@
   → 按 WorkflowDefinition 的依赖调度节点
   → 根据显式绑定构造节点输入
   → AgentFactory 加载模型、提示词、工具、中间件和技能
-  → LangChainBuilder 调用 LangChain create_agent
-  → Agent.ainvoke 执行模型 → 工具 → 反馈循环
+  → AgentFactory 直接创建 StepEngine
+  → StepEngine.ainvoke 生成每步模型 / 工具调用的 WorkSpec
+  → 独立调度器准入，执行器调用模型或工具，观察器记录上下文与结果
+  → 将工具反馈写入下一步模型消息，直到完成
   → 提取并保存节点产物，调度已选分支及汇合节点
   → 保存任务终态，执行可选终点评估
 ```
 
-`create_agent` 完成组装，`ainvoke` 才开始执行。节点默认重新组装组件，输入适配器和输出提取器决定节点收到什么、保存什么。例如[报告主题](../../examples/release_topic.py)先确认标签，再并行写文件与计算 SHA-256 校验值，最后汇合结果。
+工厂只完成组装，`ainvoke` 才开始执行。每次模型和工具调用构造可直接 JSON 序列化的 WorkSpec；模型实例、工具对象和可调用函数留在执行器中，不进入工作描述。节点默认重新组装组件，输入适配器和输出提取器决定节点收到什么、保存什么。例如[报告主题](../../examples/release_topic.py)先确认标签，再并行写文件与计算 SHA-256 校验值，最后汇合结果。
 
 ## 数据与状态
 
 - 主题声明输入字段、节点、依赖与最终产物。节点接收任务输入和显式绑定的上游产物，不隐式继承整个聊天状态。
-- [bindings](../../workflow_runtime/bindings.py)负责输入绑定；[agent_binding](../../workflow_runtime/agent_binding.py)复制传入的消息对象，使框架生成的消息 ID 不写回可复用模板。
+- [bindings](../../workflow_runtime/bindings.py)负责输入绑定；[agent_binding](../../workflow_runtime/agent_binding.py)复制传入的消息对象，防止运行状态和消息变更写回可复用模板。
 - SQLite 保存任务、节点声明产物和有序事件；读取器按 task_id 查询已提交状态，也支持按状态和主题读取任务摘要分页及活跃任务计数，不获取写宿主所有权或触发恢复。任务列表使用受理时间与任务号的倒序游标，每页独立读取当前快照。
-- 程序事件与模型反馈证据通过任务、节点、工具调用和轮次关联。模型反馈表示文本进入客户端调用，不代表服务商内部处理或隐藏推理。
+- 程序事件、白盒上下文与模型反馈证据通过任务、节点、工具调用和轮次关联。显式观察器将每步输入、结果与四维诊断写入现有 events 表，读取器按 task_id / node_run_id / step_index 检索。模型反馈表示文本进入客户端调用，不代表服务商内部处理或隐藏推理。
 - 运行输入包括配置、SOUL、技能和任务数据。`docs/` 用于开发知识导航，不自动注入模型。
 
 ## 并发与失败
@@ -54,7 +56,7 @@
 ## 扩展方式
 
 - 新增 Agent：声明模型、提示词、工具、中间件和技能，由现有工厂组装。
-- 新增工具或中间件：实现组件并通过配置或已有 Builder 接口接入，保持资源调度与事件采集有效。
+- 新增工具或中间件：实现组件并通过配置与显式步进钩子接入，保持资源调度与事件采集有效。
 - 新增主题：声明节点、输入输出适配器和依赖绑定，复用工作流运行层。涉及新的调度、状态或恢复语义时，同步更新架构、规范和相关决策。
 
 一项职责内部增长时，先在该职责下拆分实现。需要新职责、改变依赖方向或行为承诺时，在实施前由开发者决定，重要取舍记入 ADR。例如让中断的任务重跑，会改变恢复约定及外部写入次数，属于需要单独决定的能力。[任务边界与交付对照](../plans/README.md#任务边界与交付对照)
@@ -65,7 +67,7 @@
 
 1. 新增顶层生产包或根模块须登记所属层。结构检查在 Git 检出中枚举已跟踪和未忽略的新 Python 源码，覆盖尚未加入打包配置的目录，以及独立部署脚本。普通子模块继承顶层归属。在当前平铺布局中，开发用的 docs、examples、scripts 和 tests 目录默认排除。删除或改名时，清单中失去源码的登记也会报错。
 2. 同层可以直接导入。跨层仅允许清单列出的方向，许可不会沿调用链传递。例如服务层可以直接调用运行库；运行库反向导入服务层会报出文件、行号及两端层名。新增方向前，先给开发者说明原边界、替代方案及影响。决定复用已有层时登记归属即可；决定新增一层时还需写出该层的许可，空列表表示没有对外直接导入。[决策依据](adr/0006-explicit-layer-dependencies.md)
-3. 生产代码直接调用 LangChain 的 `create_agent` 应位于 `LangChainBuilder` 类中。Builder 内部可以拆分方法，节点通过工厂复用组装入口。
+3. 全仓库生产代码禁止调用 `create_agent`，不再为 Builder 保留例外。节点通过 AgentFactory 创建 StepEngine；组装层仅声明调度、执行和观察协议，工作流层注入具体实现。
 4. 生产代码不得直接导入开发用目录。示例与测试可以导入生产组件。
 
 结构测试识别 Python 的静态导入，以及通过导入名、别名或模块属性直接调用组装函数的代码。配置中的 `workflow_runtime.cpu_tools:cpu_tool` 由插件加载器解释，沿用现有扩展机制。动态加载、包内职责变化及修改许可的理由由开发者审查。任务隔离、资源准入和反馈证据通过运行任务验证。[结构测试](../../tests/test_architecture_boundaries.py) · [并发隔离](../../tests/workflows/test_03_isolate_concurrent_sessions.py) · [资源准入](../../tests/workflows/test_06_handle_io_overload.py) · [反馈证据](../../tests/workflows/test_08_compare_program_model_views.py)

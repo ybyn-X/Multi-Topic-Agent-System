@@ -17,6 +17,8 @@
 
 HTTP 服务通过 `GET /tasks/{id}/events` 原样返回 EventPage，并通过 `GET /tasks/{id}/stream` 按同一任务序号增量发送完整事件。流先发送任务快照；观察到已提交执行终态后再读取并排空尾页，最后发送 terminal 并关闭。model 视图缺少生命周期事件时同样以持久状态判断终止，不据事件种类推测终态。服务级全局摘要流 `GET /stream` 通过只读 `task_activities` 推送轻量任务状态与归因摘要，不推送完整 EventRecord 正文。协议、恢复请求头和错误处理见[部署规范](deployment.md#deploy-006-任务观测与-sse)。
 
+`await step_events(task_id, node_run_id, *, step_index=None, after_seq=0, limit=100)` 在同一 events 表中按节点和可选模型步编号过滤，返回 EventPage。未知任务报 TASK_NOT_FOUND，未知节点报 NODE_NOT_FOUND；游标和页长沿用 events 的约束。不提供 step_index 时读取该节点全部关联事件，提供时按记录的 round_id / step_index 读取该步事件；不创建新表，也不升级 SQLite user_version。
+
 ## EVENT-002 返回字段与关联
 
 | EventRecord 字段 | 类型与用途 |
@@ -44,6 +46,23 @@ HTTP 服务通过 `GET /tasks/{id}/events` 原样返回 EventPage，并通过 `G
 
 已识别的凭据键值和 Bearer 标记会脱敏。调用方可通过 RuntimePolicies.sensitive_values 提供额外需要遮盖的字面值；无标签、未声明的任意敏感文本不在自动识别保证内。原始异常的程序记录与模型实际收到的安全反馈分别保存，不能混用。
 
+## EVENT-005 白盒上下文与故障坐标
+
+`step.context` 在执行边界保存脱敏后的完整 `system`、`messages`、`tools` 声明，并附 `step_index` 和 `work_id`。此快照的 `delivery=pending` 表示已进入执行器、尚未确认物理调用。结束后的 `step.delivery.generated` 明确是否发生实际生成；只有 true 时按 EVENT-003 记录投递和用量证据。缓存命中保留白盒输入，但不产生物理调用或用量证据。
+
+`node.diagnostic` 汇总 `prompt`、`tools`、`middleware`、`model` 四个单元的状态以及节点工作累计 `queue_ns` / `execution_ns`。若仍有不可强停工作未返回或执行时长无法取得，`execution_ns` 为 null，`timing_complete=false`；不把未知耗时伪装为零。异常的 `failure_locator` 包含：
+
+| 字段 | 含义 |
+| --- | --- |
+| unit | prompt / tools / middleware / model 之一 |
+| arch_layer | 从步进引擎到调度器、客户端或工具的有序架构路径 |
+| code_location | 稳定 `module:qualname` 标识，不带调用入参 |
+| human_reason | 可读原因，如「模型额度耗尽」「模型响应超时」及工具参数纠错提示 |
+
+工具参数和文件错误在程序事件中记录细粒度原因，经中间件处理后作为下一步模型反馈；原错误记录不自动代表模型已看到反馈。白盒正文同样遵守 sensitive_values 和凭据字段脱敏规则，不记录未遮盖的密钥、Bearer Token。
+
+这些事件沿用既有鉴权单任务事件查询与流接口；`GET /stream`、`GET /status`、`GET /tasks` 和静态 Topic 图只返回轻量摘要，不夹带白盒正文。专用深度 HTTP 诊断接口与前端面板仍由 V1-02 / V1-03 交付。
+
 ## 验收依据
 
 | 条款与场景 | 可观察结果 | 测试入口 |
@@ -52,8 +71,9 @@ HTTP 服务通过 `GET /tasks/{id}/events` 原样返回 EventPage，并通过 `G
 | EVENT-001 HTTP 查询与 SSE | 两视图结果与读取器一致，实时增量、恢复游标与跨页终态不丢事件；断连和服务关闭清理流 | [观测接口回归](../../tests/test_service_observability.py) |
 | EVENT-002、003 工具返回全文、模型多轮只见裁剪文本 | 记录按节点、调用和轮次对应实际客户端输入 | [test_full_result_and_repeated_trimmed_requests_by_task_and_call](../../tests/workflows/test_08_compare_program_model_views.py) |
 | EVENT-003 工具完成但未投递 | 有工具结果，不虚构 model.feedback | [test_tool_completion_is_not_delivery](../../tests/workflows/test_08_compare_program_model_views.py) |
-| EVENT-003 缓存命中 | 保留任务关联，不声称发生客户端投递 | [test_cache_replay_correlates_tool_without_claiming_client_delivery](../../tests/workflows/test_08_compare_program_model_views.py) |
+| EVENT-003 缓存命中 | 保留任务关联，不声称发生客户端投递 | [test_cached_adapter_calls_keep_complete_logical_step_evidence](../../tests/workflows/test_08_compare_program_model_views.py) |
 | EVENT-003 同轮第二条反馈写入失败 | 整轮反馈不可见，不能部分提交 | [test_second_feedback_write_failure_never_exposes_partial_round](../../tests/workflows/test_08_compare_program_model_views.py) |
+| EVENT-005 配额、超时与工具纠错 | 失败节点四维坐标可读、同伴任务继续，下一步含脱敏工具反馈 | [白盒运行门禁](../../tests/workflows/test_14_whitebox_steps.py) |
 | EVENT-004 工具抛错 | 程序错误与模型收到的脱敏反馈可区分 | [test_original_exception_is_program_only](../../tests/workflows/test_08_compare_program_model_views.py) |
 
 分页实现见[读取器](../../workflow_runtime/sqlite_store.py)，证据采集见[evidence](../../workflow_runtime/evidence.py)。测试场景覆盖具体断言，不能据此推断所有自然语言敏感信息都会被识别。
