@@ -8,6 +8,7 @@
 | [变更方案模板](proposals/TEMPLATE.md) | 跨模块与复杂任务的通用方案模板（契约、依赖、写域与验收门禁） |
 | [阶段二执行方案](proposals/stage2-flow-observability.md) | 多主题 Agent 链路实时观测面（`UI-01`、`OBS-01`、`OBS-02`、`UI-02`、`OBS-03`）的契约、分层归因与并行排期 |
 | [阶段三执行方案](proposals/stage3-performance-resilience.md) | 基座性能实时遥测与生产韧性（`PERF-01`、`OPS-01`、`PERF-02`、`SEC-01`），待 `UI-02` 收口阶段二后启动 |
+| [阶段四执行方案（V1 单人成品版）](proposals/stage4-whitebox-panoramic-v1.md) | 白盒步进底座、四级全景观测与外部 Harness（`pi`）对接（`V1-01`、`V1-02`、`V1-03`、`V1-04`） |
 | [历史资料索引](archive/README.md) | 已结束工作的复现依据、结项方案（含[阶段一执行方案](archive/stage1-service-upgrade.md)）、冻结的 2026-12 归档与旧任务卡 |
 
 ## 跨会话接手
@@ -29,6 +30,7 @@
 
 ## 方案文档与并行交付规范
 
+- **场景锚定优先（防重复造轮子）**：新阶段立项前须先对照[成品场景与自研边界](../domains/product-scenarios.md)核验真实使用画面与自研/复用边界，再进入契约拆解。
 - **规划落 `main`，实现走独立分支**：复杂或跨模块方案按[模板](proposals/TEMPLATE.md)写入 `proposals/`，为拆分出的可执行任务创建 GitHub Issue（标 `status:ready` 或 `status:blocked`），经 `docs/<主题>` PR 合入 `main`。执行者从 `main` 切 `task/<任务编号>` 实施（并行任务各用独立 `git worktree`）。
 - **依赖与写域决定并行**：前置依赖已合入 `main` 且写域无冲突的任务可同时标为 `status:ready` 并行；否则保持 `status:blocked`，不得提前推进。
 - **方案粒度**：写清目标与边界、适用版本（日期 + SHA 或工作区指纹）、依赖、写域、外部契约、越界停止条件与可观察验收例；不写死私有函数拆分，也不重复抄写现行 Spec 或架构说明。

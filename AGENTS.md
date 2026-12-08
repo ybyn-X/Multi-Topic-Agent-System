@@ -14,6 +14,7 @@
 | 要做什么 | 阅读入口 |
 | --- | --- |
 | 安装、运行示例 | [项目 README](README.md) |
+| 确认成品目标场景与不造轮子边界 | [成品场景与自研边界](docs/domains/product-scenarios.md) |
 | 理解任务、主题、节点和产物 | [领域说明](docs/domains/README.md) |
 | 了解调用链和模块职责 | [架构说明](docs/architecture/README.md) |
 | 确认输入输出、行为边界和验收要求 | [产品规范](docs/specs/README.md) |
@@ -23,6 +24,7 @@
 
 ## 开发约束
 
+- 新需求或新阶段立项先对照[成品场景与自研边界](docs/domains/product-scenarios.md)核验真实使用画面与自研/复用红线，不重复自建外部成熟 Harness 能力。
 - 单任务交付一个可独立验收的结果；复杂任务开工按[任务边界与交付对照](docs/plans/README.md#任务边界与交付对照)写明职责、输入输出与验收例，引用[运行架构](docs/architecture/task-runtime.md#职责与范围)。
 - 已定边界内自主实现；需新增职责、改变依赖方向或行为承诺时，先给选项与影响由开发者拍板，交付时对照原约定与验证结果。
 - Agent 组装统一经 `AgentFactory` 与 `LangChainBuilder`；工作流复用工厂，组装层不反向依赖工作流层。
