@@ -32,7 +32,7 @@ function applyEventToTask(task: TaskRecord | null, event: EventRecord): TaskReco
       }],
     };
   }
-  if (kind.startsWith('node.') && kind !== 'node.started' && event.node_run_id) {
+  if (['node.succeeded', 'node.failed', 'node.interrupted', 'node.cancelled'].includes(kind) && event.node_run_id) {
     const status = kind.slice('node.'.length);
     return {
       ...task,

@@ -1,57 +1,79 @@
-# 任务流实时观测前端工作台规范
+# 全景观测台规范
 
-适用于 `frontend/` 工程实现的任务流观测控制台（阶段二 `UI-01` + `UI-02`）。后端 HTTP 与 SSE 契约见[单机生产部署](deployment.md#deploy-006-任务观测与-sse)，任务状态与失败码见[任务执行规范](task-execution.md)，事件与调度计时见[事件查询规范](event-query.md)与[资源限制规范](resource-limits.md)。
-
-> **实施状态**：`UI-01` MVP、`OBS-01` 静态拓扑与实时水位、`OBS-02` 5 层归因与全局摘要流，以及 `UI-02` 全量观测契约接入（静态拓扑骨架、全局流、实时水位/分 Topic 聚合、任务取消控制与 `task_service` 可选 `aiohttp` 静态托管）均已实现。
+适用于 `frontend/` 的 V1-03 四级观测界面。后端 HTTP 与 SSE 契约见[单机生产部署](deployment.md#deploy-006-任务观测与-sse)，任务状态与失败码见[任务执行规范](task-execution.md)，事件与调度计时见[事件查询规范](event-query.md)与[资源限制规范](resource-limits.md)。
 
 ## UI-001 通信与安全边界
 
-V1-02 已提供全景节点摘要和授权白盒诊断。下文 UI-002 的三层视图仍描述现有前端；V1-03 接入新接口后再更新界面行为。
+- 服务地址与 Bearer 令牌仅保存在页面内存，不写入 `localStorage`、`sessionStorage`、Cookie 或 URL Query，不输出至控制台日志。重新连接时清空上次连接的任务选择、诊断正文与缓存，并中止旧请求，避免迟到响应混入新连接。
+- HTTP 请求和 SSE 均通过 `fetch` 携带 `Authorization: Bearer <token>`。单任务流断线后使用 `Last-Event-ID` 续传并按 `seq` 去重；全局流重连后读取新 `snapshot`。
+- `terminal` 结束单任务订阅；HTTP `400` / `401` / `403` / `404` 停止重试并展示安全错误码；网络、5xx 或服务端 `error` 帧触发退避重连。诊断请求使用 `cache: no-store`，切换节点或返回全景时中止请求。
+- 开发期由 [vite.config.ts](../../frontend/vite.config.ts) 将 API 代理至本机 `task_service`（默认 `http://127.0.0.1:8765`，可用 `TASK_SERVICE_URL` 覆盖）。生产态继续兼容[可选前端静态托管](deployment.md#可选前端静态托管)，目标部署机无需 Node.js。
+- `frontend/` 不包含生产 `.py` 文件，不改变 Python 分层清单。
 
-- 服务地址与 Bearer 令牌仅保存在页面内存，不写入 `localStorage`、`sessionStorage`、Cookie 或 URL Query，也不输出至控制台日志。
-- 所有受保护请求（含 `GET /topics/{topic}/graph`、`POST /tasks/{id}/cancel`）与 SSE 连接（`GET /tasks/{id}/stream`、`GET /stream`）均通过 `fetch` 流式客户端携带 `Authorization: Bearer <token>` 请求头发送；单任务流断线后使用 `Last-Event-ID` 携带已收到的最大 `workflow` 事件序号续传，并对重复 `seq` 去重；全局流断线后按退避重连并以服务端新 `snapshot` 同步状态。
-- 收到 `terminal` 帧时正常关闭单任务流；收到 HTTP `400` / `401` / `403` / `404` 时停止重试并展示安全错误提示；网络抖动、5xx 或服务端 `error` 帧按指数退避重连。
-- 开发期通过 [vite.config.ts](../../frontend/vite.config.ts) 将 `/health`、`/agents`、`/topics`、`/tasks`、`/status`、`/stream`、`/admin` 代理至本机 `task_service`（默认 `http://127.0.0.1:8765`，可用环境变量 `TASK_SERVICE_URL` 覆盖）；生产态可由 `task_service` 直接托管预构建静态产物（见[可选前端静态托管](deployment.md#可选前端静态托管)），目标部署机无需安装 Node.js。
-- `frontend/` 不得包含任何生产 `.py` 文件，不改变 Python 分层清单。
+## UI-002 四级观测与下钻
 
-## UI-002 三层观测视图
+### L1：多 Topic 并发全景
 
-- **L1 多主题 × 多并发全局态势**：
-  - 顶部展示全局流状态、`active_tasks`、`agent_count`、`topic_count`、`revision`、`reload_at`、`last_reload`、实时 I/O 与 CPU 水位条（来自 `GET /status` / `GET /stream` 的 `StatusOverview.resources`，缺失时回退为 `io_limits`）及告警任务计数。
-  - 订阅 `GET /stream` 实时接收 `snapshot`、`task_update` 与 `status_update` 并与 `GET /tasks` 列表合并（全局流断开时无缝回退至低频轮询）；左侧按 Topic 分组展示并发任务泳道（优先使用 `topics_summary` 展示全量状态计数，任务卡片展示活跃节点 `active_node_keys`）；存在 `failed` / `interrupted` 任务时红闪/琥珀标记并置顶泳道与卡片，同时展示故障归因角标。
-- **L2 任务级 DAG 实时链路图与取消控制**：
-  - 使用 React Flow 与 `@dagrejs/dagre` 自动布局渲染任务节点与依赖边；默认通过 `httpTopologySource` 按 `revision` 缓存并加载 `GET /topics/{topic}/graph` 静态骨架，与 `TaskRecord.nodes`、`node.started.parent_run_ids`、`workflow.edge` 合并呈现未命中分支对比（主题不存在或读取失败时回退纯动态构图）。
-  - 节点按状态区分：`running` 流动边与呼吸高亮、`succeeded` 绿态与耗时徽章、`failed` 红框脉冲与归因标签、`interrupted` 琥珀斜纹、`skipped` 灰态虚线与 `workflow.edge` 选路依据。依据 `TASK-007`，任务终态为 `interrupted` / `cancelled` / `failed` 时，历史仍为 `running` 的节点不显示为仍在执行。
-  - 任务标题栏对 `accepted` / `running` 任务提供确认式「取消任务」操作，调用 `POST /tasks/{id}/cancel`（无请求体、Bearer 鉴权），已结束任务不展示取消按钮且重复取消安全。
-- **L3 节点诊断抽屉**：
-  - 点击节点侧滑展开，展示节点身份（`node_key`、`node_run_id`、`parent_run_ids`、状态、耗时及来自静态拓扑或 `GET /agents` 的安全摘要）、5 层故障归因卡、选路依据及按 `work_id` / `round_id` / `call_ref` 归并的执行甘特（区分 `queue_ns` 排队与 `execution_ns` 执行）。
+连接后的默认首屏直接按 Topic 展示并发任务链及节点进度，无需搜索或预选 `task_id`。每条链路展示状态、受理时间、耗时与「已完成 / 已启动」节点数；该计数不冒充静态 DAG 的总节点数。失败节点以红色和文字同时标记，异常 Topic 和链路置顶。可筛选 Topic、查看注册但尚无任务的主题。
 
-## UI-003 5 层故障归因与脱敏展示
+顶部保留活跃任务、Agent / Topic 数、配置版本和重载信息、实时 I/O / CPU 水位与告警数。Topic 全量状态计数来自 `topics_summary`，链路列表由最新 100 条任务页和有界全局摘要缓存合并。
 
-前端将任务失败码、终态与异常事件映射为稳定 5 层归因（若后端在 `OBS-02` 提供 `failure_category` 则优先采用）：
+- `GET /stream` 的 `snapshot.tasks[]` / `task_update` 直接提供 `nodes[]`、`workflow_healthy` 与失败节点摘要；首屏不逐任务订阅事件，不请求白盒上下文。
+- `GET /tasks` 每 3 秒刷新状态。全局流仅在初始快照中包含活跃任务，重开页面后的近期终态任务通过 `GET /tasks/{id}` 补读节点身份与状态，最多 4 个并发请求，成功结果只在当前任务页范围内缓存。只保留白名单身份字段，不保留任务结果或节点输出。
+- 当前连接已收到的终态节点与异常摘要优先于列表补读结果，轮询不会清除最终进度或使终态回退。没有收到精确 Hover 摘要的历史失败节点显示「节点执行失败，展开查看根因」，不从原始异常拼接猜测原因。
+- 全局流断开时继续刷新任务列表与资源状态，同时明确提示节点摘要可能滞后。
+
+### Hover：异常预判
+
+鼠标悬停或键盘聚焦异常节点即可展开浮层，显示 Topic、节点名、分类异常摘要、工作流健康及影响范围。`workflow_healthy=true` 显示「工作流程序正常运行」，并据 `failure.impact` 区分当前任务和工作流影响。
+
+只有全景流已连接、同主题其他任务明确为运行中、其工作流健康且有运行节点而无失败节点时，才显示对应数量的「同伴任务正常推进」。没有证据或连接中断时说明待确认，不把当前节点隔离等同于所有同伴健康。
+
+### L2：完整主题链路与取消
+
+点击链路或节点进入独立详情，可返回 L1。通过按 `revision` 缓存的 `GET /topics/{topic}/graph` 读取完整静态骨架，与单任务 SSE 的 `TaskRecord.nodes`、`node.started` 和 `workflow.edge` 合并；骨架或诊断布局变化时重新适配 DAG 视野。
+
+节点区分成功、执行中、失败、中断、未命中和受阻：失败祖先的未执行下游为 `blocked`，明确未选中的分支仍为 `skipped`，不通过未选分支传播受阻状态。任务终态下的历史 `running` 记录不再显示为仍在运行。`node.diagnostic` 只增加证据，不修改节点生命周期状态。
+
+顶部区分「工作流程序正常运行」与「单节点 Agent 异常」；编排或宿主故障单独提示。静态骨架不可用时明确说明仅显示已观察到的节点，不宣称链路完整。选择未执行节点时说明暂无诊断证据。
+
+`accepted` / `running` 任务保留确认式取消入口，调用 `POST /tasks/{id}/cancel`；终态任务不显示取消按钮。
+
+### L3 / L4：四单元与白盒诊断
+
+选择任意已执行节点，以当前页面令牌请求 `GET /tasks/{id}/nodes/{node_run_id}/diagnostics`。运行中的任务每 3 秒刷新已选节点，任务结束时补读最终证据并停止轮询；关闭详情中止请求。
+
+- **L3 四组装单元**：`Prompt / 上下文`、`Tools`、`Middleware / 保护门禁`、`Model` 分别展示 `healthy` / `failed` / `unused`，异常单元红色并默认展开摘要；`unused` 明确显示「暂无执行证据」。
+- **L4 根因**：展示 `human_reason`、有序 `arch_layer`、稳定 `code_location`、错误类型与安全上游状态；总耗时分别展示 `queue_ns` 与 `execution_ns`，空值为「未记录」，与 0 耗时不同。
+- **逐步上下文**：按 `step_index` 递增展开，步内按事件 `seq` 展示完整脱敏 `system prompt`、`messages`、`tools` Schema、模型输出、工具结果及细粒度错误反馈，并展示单步排队 / 执行耗时。内容只作为转义文本渲染，不作为 HTML 执行、不写入持久存储。
+- 404 / 鉴权 / 网络失败显示安全错误提示；已有数据遇刷新失败时明确标记为上次成功读取的证据。
+
+旧 `task_id` 侧栏、旧节点抽屉和旧甘特推导路径已移除。全应用只有这一套四级观测路径；DAG 的故障分类标签继续复用下述归因规则。
+
+## UI-003 故障分类与脱敏展示
+
+任务失败码与异常事件映射为以下类别，后端 `failure_category` 优先：
 
 | 归因层 | 覆盖失败码与事件 |
 | --- | --- |
 | `orchestration` | `BINDING_ERROR`、`WORKFLOW_FAILED`、`workflow.edge_error` |
 | `resource` | `RESOURCE_BUSY`、`CPU_WORKER_LOST`、`CPU_UNAVAILABLE`、`work.rejected` |
-| `agent_runtime` | `NODE_FAILED`（按 `stage=input\|agent\|output` 与 `reason`）、`tool.error` |
+| `agent_runtime` | `NODE_FAILED`（结合 `stage=input\|agent\|output`）、`tool.error` |
 | `storage_host` | `STORE_UNAVAILABLE`、`interrupted`、`task.interrupted`、`evaluation.interrupted` |
-| `guardrail_eval` | `TASK_TIMEOUT`、`NODE_TIMEOUT`、`RECURSION_LIMIT_EXCEEDED`、`TOKEN_BUDGET_EXCEEDED`、`cancelled`、`EVALUATION_FAILED`、`evaluation.error` |
+| `guardrail_eval` | 超时、步数 / Token 预算耗尽、取消及评估异常 |
 
-全景列表、拓扑与 Hover 只展示白名单内的状态、节点标识和分类摘要。`GET /stream` 的 `snapshot.tasks[]` 与 `task_update` 均含 `nodes[]`；按 Topic 分组即可还原并发任务各自的节点进度。失败节点的 `failure` 提供 `unit`、`human_reason` 与影响范围，任务上的 `workflow_healthy` 区分编排异常与单节点 Agent 异常。这些高频视图不得携带完整提示词、输入、工具参数或原始异常。
-
-授权观测者展开特定节点时，可以用当前内存中的 Bearer 令牌读取 `GET /tasks/{id}/nodes/{node_run_id}/diagnostics`，展示四单元健康状态、故障定位与排队、执行耗时，以及按步组织的完整脱敏系统提示词、消息、工具声明、模型输出和细粒度工具反馈。仅在节点详情中按文本渲染这些内容，不持久化凭据或诊断正文。字段与错误码以[单节点白盒诊断](deployment.md#单节点白盒诊断)为准。
+全景、拓扑与 Hover 只渲染状态、节点标识和分类摘要，不渲染提示词、输入正文、工具参数或原始异常。仅节点诊断面板开放服务端经 `sensitive_values` 脱敏后的完整白盒证据。响应字段与错误码以[单节点白盒诊断](deployment.md#单节点白盒诊断)为准。
 
 ## 验收依据
 
-| 条款与场景 | 操作与预期结果 | 测试入口 |
+| 场景 | 验收内容 | 测试入口 |
 | --- | --- | --- |
-| UI-001 SSE 解析与断点续传 | 任意分块切分、`Last-Event-ID` 续传、重复 `seq` 去重、`GET /stream` 全局流重连、`POST /tasks/{id}/cancel` 与 `GET /topics/{topic}/graph` 鉴权、`401` 不重试、令牌不进 URL | [sse.test.ts](../../frontend/src/test/sse.test.ts)、[client.test.ts](../../frontend/src/test/client.test.ts) |
-| UI-002 L1 分组置顶与渐进兼容 | 异常 Topic 与 `failed`/`interrupted` 任务置顶，兼容 `io_limits` 与 `OBS-01` 实时水位、`topics_summary` 聚合与 `GET /stream` 摘要合并 | [overview.test.ts](../../frontend/src/test/overview.test.ts)、[observatory.test.ts](../../frontend/src/test/observatory.test.ts) |
-| UI-002 L2 动态 DAG 与静态骨架 | `workflow.edge` 选路与未命中分支、`interrupted` 历史节点修正、`httpTopologySource` 静态骨架缓存与合并 | [graph.test.ts](../../frontend/src/test/graph.test.ts)、[observatory.test.ts](../../frontend/src/test/observatory.test.ts) |
-| UI-002 L3 调度甘特时间轴 | 按 `work_id`/`call_ref`/`round_id` 拆分 `queue_ns` 与 `execution_ns` | [timeline.test.ts](../../frontend/src/test/timeline.test.ts) |
-| UI-003 5 层归因与脱敏 | 覆盖 `RESOURCE_BUSY`、`BINDING_ERROR`、`NODE_FAILED(stage=agent)`、`interrupted` 并过滤未声明敏感字段 | [attribution.test.ts](../../frontend/src/test/attribution.test.ts) |
-| V1-02 后端分级观测 | 并发 Topic 中的 429 节点产生固定 Hover 摘要；授权读取具体节点可见四单元、逐步上下文与工具纠错证据，敏感值已遮盖 | [服务观测契约](../../tests/test_service_observability.py) |
-| UI-02 静态托管与纯 API 回退 | `aiohttp` 托管静态产物与 SPA 回退、API 严格 Bearer 鉴权隔离、路径穿越防护、无产物时纯 API 启动 | [test_deployment.py](../../tests/test_deployment.py) |
+| SSE / 鉴权 | 分块解析、续传去重、全局重连、401 不重试、令牌不进入 URL | [sse.test.ts](../../frontend/src/test/sse.test.ts)、[client.test.ts](../../frontend/src/test/client.test.ts) |
+| 四级下钻 | 多 Topic → 浮层 → 节点点击回调 → 服务流 / DAG → 四单元、429 根因、完整上下文及工具反馈渲染；文本转义与缺失证据 | [panorama.test.ts](../../frontend/src/test/panorama.test.ts) |
+| 历史全景 | 终态节点补读并发上限、缓存范围、取消连接、结果 / 输出不保留 | [taskOverview.test.ts](../../frontend/src/test/taskOverview.test.ts) |
+| 全景归并 | Topic 分组、水位、全量计数、终态摘要与轮询合并 | [overview.test.ts](../../frontend/src/test/overview.test.ts)、[observatory.test.ts](../../frontend/src/test/observatory.test.ts) |
+| DAG / 分类 | 分支选路、静态骨架、历史运行态修正、故障分类 | [graph.test.ts](../../frontend/src/test/graph.test.ts)、[attribution.test.ts](../../frontend/src/test/attribution.test.ts) |
+| 后端分级证据 | 并发任务隔离、四单元、上下文脱敏与工具纠错 | [服务观测契约](../../tests/test_service_observability.py) |
+| 静态托管 | API 鉴权、SPA 回退、路径穿越防护、无产物时纯 API 启动 | [test_deployment.py](../../tests/test_deployment.py) |
 
-完整前端门禁：`npm --prefix frontend run typecheck`、`npm --prefix frontend run test`、`npm --prefix frontend run build`。离线联调可使用内置模拟服务 `npm --prefix frontend run mock`（见 [frontend/README.md](../../frontend/README.md)）。
+完整前端门禁：`npm --prefix frontend run typecheck`、`npm --prefix frontend run test`、`npm --prefix frontend run build`。浏览器离线联调使用模拟服务的并发链路、订阅后 429 故障和脱敏逐步证据，操作见 [frontend/README.md](../../frontend/README.md)。

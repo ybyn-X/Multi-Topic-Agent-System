@@ -60,12 +60,12 @@ flowchart LR
 
 ## 3. 当前实现与成品目标的差距对照
 
-> 白盒执行由 V1-01 实现，证据见[白盒运行验收](../../tests/workflows/test_14_whitebox_steps.py)；全景观测接口、前端下钻与外部 Harness 接入仍由后续任务交付。合入状态以 Git 和 [Issue 看板](../plans/current.md)为准。
+> 白盒执行由 V1-01 实现，证据见[白盒运行验收](../../tests/workflows/test_14_whitebox_steps.py)；全景接口和四级前端下钻分别由 V1-02、V1-03 实现，接口与验收见[观测台规范](../specs/observatory-ui.md)。外部 Harness 接入由 V1-04 交付，合入状态以 Git 和 [Issue 看板](../plans/current.md)为准。
 
 | 维度 | 当前实现 | V1 成品目标（见[阶段四方案](../plans/proposals/stage4-whitebox-panoramic-v1.md)） |
 | --- | --- | --- |
 | **最小 Agent 执行单元** | `AgentFactory` 直接创建 `StepEngine`，按纯数据 `WorkSpec` 调度模型与工具；逐步保存脱敏上下文、工具反馈与四维异常诊断 | 显式白盒 `Step Engine` + 标准 `WorkSpec` 调度接口，100% 直接掌控模型上下文与工具细粒度报错，预留 C++ 无锁调度切口 |
-| **观测面首屏与交互** | `frontend/` 左侧按 Topic 列出 `task_id` 卡片，点选单条 `task_id` 查看单任务 DAG 与 5 层归因码 | 首屏直接呈现多 Topic 并发任务链进度全景 → Hover 节点预判 → L2 主题链路隔离 → L3 四组装单元 → L4 架构层位置、精确程序段与人话根因 |
+| **观测面首屏与交互** | `frontend/` 默认展示多 Topic 并发链路与节点进度，经异常浮层、完整 DAG 下钻到四单元与白盒证据；最终美术风格仍未定稿 | 首屏直接呈现多 Topic 并发任务链进度全景 → Hover 节点预判 → L2 主题链路隔离 → L3 四组装单元 → L4 架构层位置、精确程序段与人话根因 |
 | **多轮任务工作台入口** | 仅暴露无状态 HTTP `POST /tasks` 与 CLI `main.py`，无多轮对话入口 | 对接外部成熟 Harness（`pi`），用户选 Topic 开多轮对话、后台自动映射并在全景观测面实时呈现 |
 
 ---

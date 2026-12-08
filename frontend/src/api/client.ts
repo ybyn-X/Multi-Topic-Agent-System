@@ -6,6 +6,7 @@ import type {
   EventRecord,
   GlobalStreamFrame,
   GlobalTaskUpdate,
+  NodeDiagnostics,
   StatusOverview,
   StreamFrame,
   TaskPage,
@@ -178,6 +179,10 @@ export class ServiceClient {
 
   getTask(taskId: string, signal?: AbortSignal) {
     return this.getJson<TaskRecord>(`/tasks/${encodeURIComponent(taskId)}`, {}, signal);
+  }
+
+  getNodeDiagnostics(taskId: string, nodeRunId: string, signal?: AbortSignal) {
+    return this.getJson<NodeDiagnostics>(`/tasks/${encodeURIComponent(taskId)}/nodes/${encodeURIComponent(nodeRunId)}/diagnostics`, {}, signal);
   }
 
   getAgents(signal?: AbortSignal) {
