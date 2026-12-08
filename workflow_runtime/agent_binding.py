@@ -49,9 +49,10 @@ def _node_local_messages(inputs: dict[str, Any]) -> dict[str, Any]:
 
 
 async def invoke_agent(definition: AgentDefinition, inputs, context, journal, policies, workspace, io=None, cpu=None,
-                       guard=None, pending=None, *, deadline=None, node_deadline=None):
+                       guard=None, pending=None, *, deadline=None, node_deadline=None, task_timer=None, node_timer=None):
     evidence = NodeEvidence(context, journal, EvidenceRedactor(policies.sensitive_values), guard)
-    scheduler = WorkScheduler(context, evidence, io, cpu, guard, pending, deadline, node_deadline)
+    scheduler = WorkScheduler(context, evidence, io, cpu, guard, pending, deadline, node_deadline,
+                              task_timer=task_timer, node_timer=node_timer)
     config = {'metadata': {'task_id': context.task_id, 'node_run_id': context.node_run_id,
                            'node_key': context.node_key}}
     if workspace is not None:
@@ -62,13 +63,19 @@ async def invoke_agent(definition: AgentDefinition, inputs, context, journal, po
         config['token_budget'] = policies.max_tokens
     try:
         model = policies.model_factory(definition.name) if policies.model_factory else None
+    except (StoreUnavailable, ExecutionControlError):
+        raise
+    except Exception as exc:
+        await evidence.finish(exc, unit='model')
+        raise AgentExecutionFailure('assembly_error') from exc
+    try:
         agent = AgentFactory(scheduler=scheduler, observer=evidence).create_from_definition(definition, model_name=model)
     except (StoreUnavailable, ExecutionControlError):
         raise
     except Exception as exc:
-        message = str(exc)
-        unit = next((name for name in ('prompt', 'tools', 'middleware', 'model')
-                     if name in message or name == 'tools' and 'tool configuration' in message), 'middleware')
+        unit = getattr(exc, 'unit', None)
+        if unit not in ('prompt', 'tools', 'middleware', 'model'):
+            unit = 'middleware'
         await evidence.finish(exc, unit=unit)
         raise AgentExecutionFailure('assembly_error') from exc
     try:
@@ -81,8 +88,9 @@ async def invoke_agent(definition: AgentDefinition, inputs, context, journal, po
         except (ProtectionFailure, StoreUnavailable) as stopped:
             reason = stopped
         else:
-            expired = [(value, code) for value, code in ((deadline, 'TASK_TIMEOUT'), (node_deadline, 'NODE_TIMEOUT'))
-                       if value is not None and value <= asyncio.get_running_loop().time()]
+            expired = [(timer.when(), code) for timer, code in ((task_timer, 'TASK_TIMEOUT'),
+                                                                 (node_timer, 'NODE_TIMEOUT'))
+                       if timer is not None and timer.expired()]
             if expired:
                 reason = ProtectionFailure(min(expired)[1])
         if isinstance(reason, StoreUnavailable):

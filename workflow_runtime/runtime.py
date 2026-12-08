@@ -194,14 +194,15 @@ class WorkflowRuntime(WorkflowReader):
             await self.lifecycle.start_node(node, parents, is_join)
             node_deadline = deadline_after(policies.node_timeout_seconds)
             try:
-                async with time_limit(node_deadline, 'NODE_TIMEOUT'):
+                async with time_limit(node_deadline, 'NODE_TIMEOUT') as node_timer:
                     guard.check()
                     stage = 'input'
                     agent_input = prepare_input()
                     stage = 'agent'
                     state = await invoke_agent(agents[spec.node_key], agent_input, node,
                                                self.journal, policies, workspace, self.io, self.cpu, guard, self._atomic_work,
-                                               deadline=deadline, node_deadline=node_deadline)
+                                               deadline=deadline, node_deadline=node_deadline,
+                                               task_timer=task_timer, node_timer=node_timer)
                     guard.check()
                     stage = 'output'
                     output = declared_output(spec, state)
@@ -244,7 +245,7 @@ class WorkflowRuntime(WorkflowReader):
 
         try:
             await self.lifecycle.start_task(ctx)
-            async with time_limit(deadline, 'TASK_TIMEOUT'):
+            async with time_limit(deadline, 'TASK_TIMEOUT') as task_timer:
                 async with AsyncExitStack() as cancelled_nodes:
                     context = GraphContext(run_node, record_edge, record_edge_error)
                     config = {'recursion_limit': policies.recursion_limit} if policies.recursion_limit else None
@@ -307,7 +308,7 @@ class WorkflowRuntime(WorkflowReader):
         await asyncio.gather(*self._pending.values(), return_exceptions=True)
         await asyncio.gather(*(job for job, _ in self._cancellations.values()), return_exceptions=True)
         while self._atomic_work:
-            await asyncio.gather(*self._atomic_work, return_exceptions=True)
+            await asyncio.wait(tuple(self._atomic_work))
         if self.io is not None:
             try:
                 await self.io.close()

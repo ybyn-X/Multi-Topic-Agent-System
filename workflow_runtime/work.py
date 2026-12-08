@@ -10,7 +10,7 @@ class WorkScheduler:
     """The descriptor is transport data; model/tool objects stay in WorkExecutor."""
 
     def __init__(self, context, evidence, io=None, cpu=None, guard=None, pending=None,
-                 deadline=None, node_deadline=None):
+                 deadline=None, node_deadline=None, *, task_timer=None, node_timer=None):
         self.context = context
         self.evidence = evidence
         self.io = io
@@ -20,6 +20,7 @@ class WorkScheduler:
         self._loop = asyncio.get_running_loop()
         self.deadline = deadline
         self.node_deadline = node_deadline
+        self.timers = ((task_timer, 'TASK_TIMEOUT'), (node_timer, 'NODE_TIMEOUT'))
 
     def _host(self, coroutine):
         return asyncio.run_coroutine_threadsafe(coroutine, self._loop).result()
@@ -54,6 +55,9 @@ class WorkScheduler:
         def before_generate():
             if self.guard is not None:
                 self.guard.check()
+            for timer, code in self.timers:
+                if timer is not None and timer.expired():
+                    raise ProtectionFailure(code)
             if work_deadline is not None and self._loop.time() >= work_deadline:
                 raise ProtectionFailure(deadline_code)
 

@@ -20,7 +20,7 @@ def deadline_after(seconds):
 @asynccontextmanager
 async def time_limit(deadline, code):
     if deadline is None:
-        yield
+        yield None
         return
     loop = asyncio.get_running_loop()
     timer = asyncio.timeout_at(deadline)
@@ -28,7 +28,7 @@ async def time_limit(deadline, code):
         raise ProtectionFailure(code)
     try:
         async with timer:
-            yield
+            yield timer
     except TimeoutError as exc:
         if timer.expired():
             raise ProtectionFailure(code) from exc

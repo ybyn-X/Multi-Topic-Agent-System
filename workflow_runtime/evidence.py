@@ -137,7 +137,12 @@ def failure_locator(error, *, unit, resource='io', redactor):
         reason = {'prompt': '提示词组装失败', 'middleware': '中间件执行失败',
                   'model': '模型调用失败'}.get(unit, 'Agent 执行失败')
     location = f'{type(error).__module__}:{type(error).__qualname__}'
-    trace = error.__traceback__
+    origin = error
+    seen = {id(origin)}
+    while (cause := origin.__cause__ or origin.__context__) is not None and id(cause) not in seen:
+        origin = cause
+        seen.add(id(origin))
+    trace = origin.__traceback__
     while trace is not None:
         location = f"{trace.tb_frame.f_globals.get('__name__', 'unknown')}:{trace.tb_frame.f_code.co_qualname}"
         trace = trace.tb_next

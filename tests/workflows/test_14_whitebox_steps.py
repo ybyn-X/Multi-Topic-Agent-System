@@ -308,3 +308,107 @@ def test_queued_model_timeout_records_elapsed_queue_without_starting_provider(tm
             assert (await runtime.wait(first.task_id)).failure['code'] == 'NODE_TIMEOUT'
         assert model.calls == ['hold']
     asyncio.run(scenario())
+
+
+
+def test_model_factory_failure_is_classified_by_boundary_not_exception_text(tmp_path):
+    def broken_model_factory(_):
+        raise ValueError('invalid prompt')
+
+    async def scenario():
+        async with open_runtime([echo_definition()], tmp_path,
+                                policies=RuntimePolicies(model_factory=broken_model_factory)) as runtime:
+            task = await runtime.submit('echo', {'text': 'direct'})
+            record = await runtime.wait(task.task_id)
+            events = (await runtime.step_events(task.task_id, record.nodes[0].node_run_id)).events
+            diagnostic, = [event.payload for event in events if event.kind == 'node.diagnostic']
+            assert record.failure['reason'] == 'assembly_error'
+            assert diagnostic['unit'] == 'model'
+            assert 'broken_model_factory' in diagnostic['code_location']
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize('setting', ['node_timeout_seconds', 'task_timeout_seconds'])
+def test_expired_timer_is_authoritative_when_loop_wakes_before_deadline(tmp_path, monkeypatch, setting):
+    async def scenario():
+        loop = asyncio.get_running_loop()
+        original_call_at = loop.call_at
+        observed_lead = []
+
+        def early_call_at(when, callback, *args, context=None):
+            timer = getattr(callback, '__self__', None)
+            if isinstance(timer, asyncio.Timeout) and when - loop.time() > 0.5:
+                def wake_early():
+                    observed_lead.append(when - loop.time())
+                    callback(*args)
+                # Model the timer rounding permitted by event-loop clock resolution.
+                # The real asyncio.Timeout still owns cancellation and expired().
+                return original_call_at(loop.time() + 0.06, wake_early, context=context)
+            return original_call_at(when, callback, *args, context=context)
+
+        monkeypatch.setattr(loop, 'call_at', early_call_at)
+        entered = asyncio.Event()
+        policies = RuntimePolicies(model_factory=lambda _: DelayedWhiteboxModel(entered=entered),
+                                   **{setting: 1.0})
+        async with open_runtime([echo_definition()], tmp_path, RuntimeLimits(1, 1), policies) as runtime:
+            task = await runtime.submit('echo', {'text': 'blocked'})
+            await entered.wait()
+            record = await runtime.wait(task.task_id)
+            expected_code = 'NODE_TIMEOUT' if setting == 'node_timeout_seconds' else 'TASK_TIMEOUT'
+            assert record.failure['code'] == expected_code
+            assert observed_lead and observed_lead[0] > 0.5
+            events = (await runtime.step_events(task.task_id, record.nodes[0].node_run_id)).events
+            diagnostic, = [event.payload for event in events if event.kind == 'node.diagnostic']
+            assert diagnostic['unit'] == 'model'
+            assert diagnostic['human_reason'] == '模型响应超时'
+    asyncio.run(scenario())
+
+
+
+def test_host_close_yields_to_callbacks_of_already_done_background_tasks(tmp_path):
+    class PendingWithSpinWatchdog(set):
+        checks = 0
+
+        def __bool__(self):
+            if len(self):
+                self.checks += 1
+                if self.checks > 64:
+                    raise AssertionError('host close busy-spun without letting done callbacks drain')
+            return len(self) != 0
+
+    async def scenario():
+        async with open_runtime([echo_definition()], tmp_path) as runtime:
+            completed = asyncio.create_task(asyncio.sleep(0))
+            await completed
+            pending = runtime._atomic_work = PendingWithSpinWatchdog({completed})
+            completed.add_done_callback(pending.discard)
+            assert completed.done() and len(pending) == 1
+            await runtime.close()
+            assert len(pending) == 0
+    asyncio.run(scenario())
+
+
+
+class MisleadingModelConstructor(WhiteboxModel):
+    def __init__(self, **kwargs):
+        raise ValueError('invalid prompt')
+
+
+def test_factory_diagnostic_preserves_structured_unit_and_original_constructor(tmp_path):
+    configuration = tmp_path / 'config'
+    agent = configuration / 'agents' / 'shipping'
+    agent.mkdir(parents=True)
+    (agent / 'SOUL.md').write_text('Reply briefly.', encoding='utf-8')
+    (agent / 'config.toml').write_text(
+        f'[model]\nref="{__name__}:MisleadingModelConstructor"\n', encoding='utf-8')
+
+    async def scenario():
+        policies = RuntimePolicies(config_dir=configuration)
+        async with open_runtime([echo_definition()], tmp_path / 'data', policies=policies) as runtime:
+            task = await runtime.submit('echo', {'text': 'direct'})
+            record = await runtime.wait(task.task_id)
+            events = (await runtime.step_events(task.task_id, record.nodes[0].node_run_id)).events
+            diagnostic, = [event.payload for event in events if event.kind == 'node.diagnostic']
+            assert diagnostic['unit'] == 'model'
+            assert diagnostic['code_location'] == f'{__name__}:MisleadingModelConstructor.__init__'
+    asyncio.run(scenario())
