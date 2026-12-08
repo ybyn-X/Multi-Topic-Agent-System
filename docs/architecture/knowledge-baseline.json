@@ -1,9 +1,9 @@
 {
   "schema_version": 1,
   "review": {
-    "at_utc": "2026-12-07T16:49:09+00:00",
-    "note": "UI-02: integrated full observability contracts (graph, status, global stream, cancel) in frontend, added optional aiohttp static UI hosting and deploy integration, verified 35 frontend tests and 357 pytest tests",
-    "git_head_at_review": "f5ee763ff15ba980ebf229bd7e8c1341ff267b78"
+    "at_utc": "2026-12-08T01:20:52+00:00",
+    "note": "codify PR review receipt requirement in docs/plans/README.md",
+    "git_head_at_review": "135f5d1ef14f4950445193c1f842af2b8945d48a"
   },
   "files": {
     ".gitattributes": "d60f352d0db1404c70afb4bb8b2ca3fd1c610572aa40720e8a0b7baa7885418c",
@@ -45,7 +45,7 @@
     "docs/architecture/adr/README.md": "8f9d8d34b02d660053195750841cf16271abad1f435148a94eb893c03cc70d47",
     "docs/architecture/adr/template.md": "51a0ec85a406386cd0bf70977492273601838adba82e98feb4469b866e056825",
     "docs/architecture/documentation-map.json": "4ee009cc969c2ff400fe5e1a440cc55f18235b284472f45fa2093ca2d11501d8",
-    "docs/architecture/documentation-reviews.json": "8f63c9efb87c632faf16592265580d04e50f357366f417ed03ce693513d93412",
+    "docs/architecture/documentation-reviews.json": "0603210bd7c5fc38fb772183d2d0a3ff41e11d66031dbc9e70f59b5727ea2679",
     "docs/architecture/documentation-sync.md": "f87caf02fb6ceedcc1ca1bb4184a86a917e4b6ad2fe68f31f5e2629c71754189",
     "docs/architecture/import-layers.toml": "fe45814bee206656565e24cafb137c33c92039b3ba61078984fedb4483b9739c",
     "docs/architecture/knowledge-lifecycle.md": "77c4393fecdc0d8679f4d2d15a824cf8c55e5f0f6ab310e6c5fa6e9c37f08537",
@@ -53,7 +53,7 @@
     "docs/architecture/task-runtime.md": "5f9db49ea9aba8888ab1e885fd40dcda81f533ae226ebd84a248bc107b6c8699",
     "docs/domains/README.md": "181bf882c96cbc54011dc71fa0ba83168b671fb68693362ed0c28bd8cf6f3be7",
     "docs/domains/workflow.md": "54d839ccc5aded9b6203df802db2c8e26eed315ee63044cc8cc5b184df9782b9",
-    "docs/plans/README.md": "c03bdf73498114ddff935f8dfbc4416a5fee221a0e70ed037efdd51fcc100f9d",
+    "docs/plans/README.md": "0cfa1e5bb9297d93e68159779af03861906776d7da51e191466ca4d2ffec2620",
     "docs/plans/archive/README.md": "af705bfa5db690c02e70f18728f0be543100ad3a0b6d63e34842b7b9c352a945",
     "docs/plans/archive/architecture-boundaries-v1.md": "df67ae110f840c7cb85b67402abc2f482a38548291180137d633e467648b3084",
     "docs/plans/archive/completed-2026-12.md": "f80adb715d111c0f4ad8517cf111372b37085b2302eca56cb82aa8bfe1d11d94",

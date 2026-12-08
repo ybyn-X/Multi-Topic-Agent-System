@@ -35,7 +35,7 @@
 - **共享文件收口**：单任务在 `task/<任务编号>` 直接建 PR；同批并行任务自检后可在集成分支合并、统一解决 `docs/architecture/knowledge-baseline.json` 冲突并跑联合门禁再建 PR。分批合入时，后合入者先 `git rebase main`，**刷新快照前必须复核本分支新增或修改的文档中是否存在已被上游合入改变的前置状态或接口描述**，再运行 `python scripts/check_knowledge.py record`（自动清理已合入 `main` 的过期 review 记录并刷新快照）。
 - **三段式闭环（自动推 PR + 异步复审 + 人工终审）**：
   1. **执行者自动推 PR 停机**：边界已定任务在独立分支自动完成「实施与本地门禁 → 刷新快照（`check_knowledge.py record`）→ `commit` → 提交后校验（`check_knowledge.py check --require-git`、`check_doc_sync.py --base main`）→ `push` 远端同名分支 → 创建 PR（**PR 正文写明 `Closes #<Issue号>` 及唯一详细执行回执**，含契约对照、改动范围与实跑门禁证据；**不再向共享 `proposals/*.md` 文末追加回执**）」后停机。
-  2. **远端 CI + 独立复审者 PR 异步把关**：代码、架构或跨模块 PR 由 CI 与独立复审者基于固定 commit SHA、PR diff、PR 回执与锁定契约核验。发现缺陷打回执行者在原分支重修重验，不代改业务代码自签；遇越界交开发者拍板。纯计划文档 PR（仅 `docs/plans/**` 与伴随快照）走 CI 快车道，不强制代码复审。
+  2. **远端 CI + 独立复审者 PR 异步把关（写回 PR 复审回执）**：代码、架构或跨模块 PR 由 CI 与独立复审者基于固定 commit SHA、PR diff、PR 执行回执与锁定契约核验；**复审完成后必须将复审回执（含复审结论、绑定的 commit SHA、契约/安全核验摘要与实跑门禁结果）通过 `gh pr review` 或 PR 评论写回远端 PR，不得仅停留在本地会话回复**。发现缺陷打回执行者在原分支重修重验，不代改业务代码自签；遇越界交开发者拍板。纯计划文档 PR（仅 `docs/plans/**` 与伴随快照）走 CI 快车道，不强制代码复审。
   3. **唯一人工终审红线与自动关单**：严禁代理直接 `push main`、自行 `merge PR` 或自行关闭未合并任务的 Issue。开发者在 `CI 全绿 + 独立复审通过`（纯计划为 CI 通过）后合并 PR，由 GitHub 依据 `Closes #<Issue号>` 自动关单归档，不再手工搬运 `current.md` 与 `archive/completed-*.md`。
 - **结项沉淀**：专题全部任务合入 `main` 后，稳定对外契约沉淀至 `docs/specs/`，架构取舍记入 `docs/architecture/adr/`，结项方案文档移入 `archive/`。
 
