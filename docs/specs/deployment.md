@@ -134,22 +134,30 @@ Origin 存在时必须是精确的 `http(s)://127.0.0.1:<port>`，协议取实�
 
 部署者先安装 Node 22.19+ 与固定宿主 `npm install -g @earendil-works/pi-coding-agent@1.7.0`，确保服务进程 PATH 可找到 `pi`（Windows 为 npm 的 `pi.cmd`）和 Node，再按 `constraints.txt` 安装本项目生产扩展。Windows 使用 `pywinpty==3.0.2`，POSIX 使用标准库 `pty`。Python wheel 将桥接文件安装到 `<虚拟环境>/share/session-agent-runtime/integrations/pi/`，服务固定启动 `pi -e <已安装的 index.ts>`；Windows 直接通过 Node 执行该 npm 宿主的固定 CLI 文件，避免批处理 shell。没有 pi 或桥接文件时，新建返回 503 `TERMINAL_UNAVAILABLE`，不探测替代命令、不影响只读观测功能。
 
-服务创建 `state_dir/terminals/<随机终端标识>/`，作为子进程 cwd，自动注入 `TASK_SERVICE_URL=http://127.0.0.1:<实际监听端口>`、当前 `TASK_API_TOKEN` 和 `TERM=xterm-256color`。令牌不放入命令行、URL 或日志。端点不接受可执行命令、附加参数、环境变量或自选目录；工作区不是任意文件系统访问权限边界。工作区产物在进程退出后保留，由使用者管理。
+新建会话默认使用固定托管目录 `state_dir/terminals/default/` 作为子进程 cwd，使 pi 原生 `/resume` 可见该目录的日常对话；指定 `mode="isolated"` 时使用 `state_dir/terminals/<随机终端标识>/`。服务自动注入 `TASK_SERVICE_URL=http://127.0.0.1:<实际监听端口>`、当前 `TASK_API_TOKEN` 和 `TERM=xterm-256color`。令牌不放入命令行、URL 或日志。端点不接受可执行命令、附加参数、环境变量或自选目录；工作区不是任意文件系统访问权限边界。工作区产物在进程退出、停止或删除记录后均保留，由使用者管理。
+
+会话清单在 `state_dir/terminals/sessions.json` 以 `{"sessions": [...]}` 原子替换写入。每项包含 `id`、`title`、相对工作区名 `workspace`、`mode`（`default` / `isolated`）、`status`（`running` / `stopped`）、`created_at` 和 `last_active_at`（UTC Unix 秒数）。清单不保存凭据、输出缓冲或 PID；生命周期与标题变化立即写回，输入输出和连接活动的时间约每秒检查写回。加载发生在取得数据目录的宿主所有权之后；重启将遗留 `running` 项校正为 `stopped`，不自动重启 pi。损坏清单会阻止启动且保留原文件，避免覆盖历史。历史记录数不占 PTY 并发额度。
 
 | 接口 | 鉴权与行为 |
 | --- | --- |
-| `POST /terminal/sessions` | [统一鉴权](#deploy-009-本机同源访问与鉴权) + JSON `{}`；返回 201 `{id, ticket, expires_in: 30, workspace}`，`Cache-Control: no-store`。非空对象或其他正文返回 400 `INVALID_TERMINAL_REQUEST` |
-| `POST /terminal/sessions/{id}/ticket` | 统一鉴权；为已断开的存活进程签发新票据，并使旧票据立即失效。不存在返回 404 `TERMINAL_NOT_FOUND`，仍连接返回 409 `TERMINAL_CONNECTED` |
-| `GET /ws/terminal/{id}` | WebSocket 握手通过 `Sec-WebSocket-Protocol: terminal, <ticket>` 传递票据，服务选择 `terminal`。不需要浏览器设置 Authorization；无票据、过期、重放、串用返回 401 `INVALID_TERMINAL_TICKET`，连接竞争返回 409 |
-| `DELETE /terminal/sessions/{id}` | 统一鉴权；终止该进程树并关闭 WebSocket，返回 204；不存在也返回 204 |
+| `POST /terminal/sessions` | [统一鉴权](#deploy-009-本机同源访问与鉴权) + JSON `{}` 或可选 `mode`、`title`；模式默认 `default`，仅允许 `default` / `isolated`；标题默认 `pi`，显式标题须为非空白字符串且不超过 80 字符。未知字段、非法类型或值返回 400 `INVALID_TERMINAL_REQUEST`。成功返回 201：会话摘要加 `{ticket, expires_in: 30}` |
+| `GET /terminal/sessions` | 统一鉴权；返回 `{"sessions": [...]}` 全部会话摘要，按运行中优先、`last_active_at` 倒序排列，不包含票据 |
+| `POST /terminal/sessions/{id}/resume` | 统一鉴权；运行中只签发新一次性票据；已停止则在原工作区启动 `pi -e <已安装的 index.ts> --continue`，返回 200：会话摘要加票据。ID 不存在或原工作区缺失返回 404 `TERMINAL_NOT_FOUND`；不重建缺失的历史目录。冷恢复由 pi 根据该工作区选择最近对话，共享工作区中的不同终端记录不绑定独立 pi Session ID |
+| `POST /terminal/sessions/{id}/ticket` | 统一鉴权；保留现有热重连入口，为运行中的会话签发新票据，使旧票据立即失效；连接中也可申请。不存在或已停止返回 404 `TERMINAL_NOT_FOUND` |
+| `PATCH /terminal/sessions/{id}` | 统一鉴权 + `{"title":"非空标题"}`，仅接受 title 且沿用创建时的校验；返回 200 更新后摘要。不存在返回 404 `TERMINAL_NOT_FOUND` |
+| `POST /terminal/sessions/{id}/stop` | 统一鉴权；停止进程树并关闭 WebSocket，置为 `stopped`，保留历史与工作区，返回 200 摘要；已停止时幂等，不存在返回 404 `TERMINAL_NOT_FOUND` |
+| `GET /ws/terminal/{id}` | WebSocket 握手通过 `Sec-WebSocket-Protocol: terminal, <ticket>` 传递票据，服务选择 `terminal`。不需要浏览器设置 Authorization；无票据、过期、重放、串用返回 401 `INVALID_TERMINAL_TICKET`。握手成功后接管已有连接，旧连接关闭码为 `4001`（`replaced`），新连接回放输出缓冲 |
+| `DELETE /terminal/sessions/{id}` | 统一鉴权；停止进程树、关闭 WebSocket 并移除清单记录，返回 204；不存在也返回 204。绝不递归删除工作区文件，即使默认工作区由多条记录共用 |
 
-票据只绑定一个终端、有效期 30 秒、原子消费一次，放在请求头以免进入默认访问日志。浏览器 API 令牌仍只用于 HTTP Authorization。`/terminal` 与 `/ws` 是保留 API 前缀，不会回退为公开 SPA 页面。非回环请求返回 403 `TERMINAL_LOOPBACK_ONLY`。HTTP 请求体上限沿用 64 KiB，WebSocket 帧上限为 32 KiB。
+成功的摘要、列表与票据响应均发送 `Cache-Control: no-store`。票据只绑定一个终端、有效期 30 秒、原子消费一次，放在请求头以免进入默认访问日志。停止进程同时失效尚未消费的票据。浏览器 API 令牌仍只用于 HTTP Authorization。`/terminal` 与 `/ws` 是保留 API 前缀，不会回退为公开 SPA 页面。非回环请求返回 403 `TERMINAL_LOOPBACK_ONLY`。HTTP 请求体上限沿用 64 KiB，WebSocket 帧上限为 32 KiB。
 
-WebSocket 只接受 JSON `{"type":"input","data":"..."}` 或 `{"type":"resize","cols":80,"rows":24}`，尺寸为 2～500 的整数，不接受额外字段。输出为 `{"type":"output","data":"..."}`，保留终端控制序列；非法帧以 1008 关闭。每宿主最多 8 个终端（包含创建和回收中），达到上限返回 503 `TERMINAL_LIMIT`。阻塞 PTY 读取使用独立有界线程池，避免占满工作流及终端写入、关闭所用的共享线程池。断线保留原进程 60 秒，缓冲最近 256 Ki 字符输出，再次换票连接继续原会话；无输入输出 30 分钟回收，连接心跳不延长空闲期。计时按约一秒周期检查。
+WebSocket 只接受 JSON `{"type":"input","data":"..."}` 或 `{"type":"resize","cols":80,"rows":24}`，尺寸为 2～500 的整数，不接受额外字段。输出为 `{"type":"output","data":"..."}`，保留终端控制序列；非法帧以 1008 关闭。每宿主最多 8 个运行中 PTY；创建、恢复和回收串行化，超过额度时先停止未连接会话中最久未活跃的一项，保留历史；若所有运行会话均有连接，返回 503 `TERMINAL_LIMIT`。阻塞 PTY 读取使用独立有界线程池，避免占满工作流及终端写入、关闭所用的共享线程池。
 
-关闭面板、进程自行退出、断线/空闲到期或服务关闭时回收托管进程树。服务退出先关闭终端 WebSocket，再排空运行库；强制杀死整个服务不属于正常关闭保障。进程终止不代表后台任务已取消，须在全景观测台核对在途任务。PTY 会话和票据只存宿主内存，不增加 SQLite 表或改变 schema；服务重启后新建终端。
+WebSocket 断开不终止进程；运行期间始终缓冲最近 256 Ki 字符输出，换票重连或接管时回放，缓冲在冷恢复或服务重启后重新开始。输入、输出、尺寸调整与新连接更新活跃时间，心跳不更新；空闲超过 24 小时停止进程，计时按约一秒周期检查。用户显式停止、容量淘汰、进程自行退出或服务关闭同样将记录转为 `stopped`。服务退出先关闭终端 WebSocket，再排空运行库；强制杀死整个服务不属于正常关闭保障。进程终止不代表后台任务已取消，须在全景观测台核对在途任务。持久化只使用 JSON 清单，不增加 SQLite 表，保持 `PRAGMA user_version = 1`。
 
-[终端契约测试](../../tests/test_service_terminal.py)在 Windows/POSIX 使用真实 PTY 加离线回显程序验证鉴权、非法命令拒绝、票据过期与重放、输入输出、尺寸、隔离目录、重连及回收，并覆盖同源无令牌创建/换票/删除和开发代理凭据兼容性；完整使用入口见[pi 多轮工作流](agent-workflow-usage.md#6-通过-pi-运行多轮工作流)。
+上述列表、恢复和停止均为后端能力；当前前端仍提供原有创建、换票和删除面板入口，卸载仍会发出删除请求。刷新保活、历史管理与接管提示的界面适配由 V1.1-03 交付，不能将单纯断开 WebSocket 与当前页面卸载行为等同。
+
+[终端契约测试](../../tests/test_service_terminal.py)在 Windows/POSIX 使用真实 PTY 加离线回显程序验证鉴权、票据过期与重放、输入输出、尺寸、共享/隔离目录、断线保活、连接接管、停止/冷恢复、重启清单、LRU 与进程树回收，并核验原子写入失败保留原清单且不泄漏进程；完整使用入口见[pi 多轮工作流](agent-workflow-usage.md#6-通过-pi-运行多轮工作流)。
 
 ## DEPLOY-004 Agent 查询与热重载
 
