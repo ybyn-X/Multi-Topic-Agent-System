@@ -1,9 +1,9 @@
 {
   "schema_version": 1,
   "review": {
-    "at_utc": "2026-12-09T02:57:10+00:00",
-    "note": "V1-08: 核对回环票据鉴权、固定 pi 与安装包桥接、PTY 读线程隔离、工作区及进程树生命周期、双页保活和规范映射；全量 Python 453 项及 12 子测试、端到端与 PTY 专项 8 项、静态托管鉴权复验 7 项、前端 52 项与构建、pi 8 项通过；Windows 浏览器真实 pi 两轮聚合与切页保活验证通过。",
-    "git_head_at_review": "f03f70460175eb11ada991d9f6a74de5107c1117"
+    "at_utc": "2026-12-09T05:43:21+00:00",
+    "note": "Stage 5 proposal: lock V1.1 local daemon UX (same-origin auth, persistent pi terminal resume, reload button) and Obsidian Linear visual polish (#49-#52)",
+    "git_head_at_review": "16e4bd62773a14e3320d98a0aa08b0b306564fb8"
   },
   "files": {
     ".gitattributes": "d60f352d0db1404c70afb4bb8b2ca3fd1c610572aa40720e8a0b7baa7885418c",
@@ -58,7 +58,7 @@
     "docs/domains/README.md": "f170cd0cf0c8667d5b0d96cc7343b5e0458577e1f5b784bb212b089a687e2768",
     "docs/domains/product-scenarios.md": "c002028c9c1e41e6367e9659a456361d6beba9e595903e25943ce1404501f076",
     "docs/domains/workflow.md": "aef1901c18ce102bc0b88bffece88beea95a8d5f409ea305396bc4d30841ac66",
-    "docs/plans/README.md": "f8945a8ce40fa93db6fa4e7dbeae9cf4df905d69115023513ef5f5ad45d8b5c5",
+    "docs/plans/README.md": "2aee14bbd2ea47d79da04dd0328ea07fa27ab3dd0d8d3f31e45542f42c250893",
     "docs/plans/archive/README.md": "0b587b82da9088c22c568a9f6bfcf77854d587493b4cdebcd0416b32e98d6a5f",
     "docs/plans/archive/architecture-boundaries-v1.md": "df67ae110f840c7cb85b67402abc2f482a38548291180137d633e467648b3084",
     "docs/plans/archive/completed-2026-12.md": "f80adb715d111c0f4ad8517cf111372b37085b2302eca56cb82aa8bfe1d11d94",
@@ -79,9 +79,10 @@
     "docs/plans/archive/stage1-service-upgrade.md": "e8384f06af7acb4d48db4a7896fcd59ce268d67de4d470bef5bfbb09ad57e1bd",
     "docs/plans/archive/stage2-flow-observability.md": "57dbbdbc861addb74b2b75d8f134bd42a90a6efb3836036d65f0eec31e50a261",
     "docs/plans/archive/stage3-performance-resilience.md": "4b200cac3f704f48040dc050031a9c7e94dc95cdcb477965c45afc6d6f572e09",
-    "docs/plans/current.md": "6054a4b9090f3ea91401d852f6c39216d371b5cf25829fbb3d74cbd271eb8146",
+    "docs/plans/current.md": "80484f7e4e3df7506c6faffdb56124af3991e9bd310ea17e7d6b7ea97e77f202",
     "docs/plans/proposals/TEMPLATE.md": "26a01cca3ebf87342fc4599d94ed791b2a03f23c63d3aa2626ab92020b2da635",
     "docs/plans/proposals/stage4-whitebox-panoramic-v1.md": "2d1902e80a7b1ac18a4f77b2e9d9c13508cb622377fabfa7526652d43067cc80",
+    "docs/plans/proposals/stage5-local-daemon-ux.md": "e90371ea458c17c2d3fbfc6afb498b083d222040f85d7f1bd2cb43e4a537e413",
     "docs/specs/README.md": "f7a7e0d772d7e7ed90344b3662a91d9d492594eea5e15bf979f3834b2308d0c1",
     "docs/specs/agent-contract.md": "5c0ba6986cfb1f3aea7c6432c6cc5865b9a73d085952dc8fc432159e38253857",
     "docs/specs/agent-workflow-usage.md": "6fa7d960288531627bca2c02107c9f1b3b094544c2211f30e0d079d708bfc894",
