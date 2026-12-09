@@ -16,7 +16,7 @@ export function describeError(error: unknown): string {
 }
 
 /** 低频轮询：组件卸载或依赖变化时中止在途请求。 */
-export function usePolling<T>(fetcher: ((signal: AbortSignal) => Promise<T>) | null, intervalMs: number | null) {
+export function usePolling<T>(fetcher: ((signal: AbortSignal) => Promise<T>) | null, intervalMs: number | null, refresh = 0) {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [updatedAt, setUpdatedAt] = useState<number | null>(null);
@@ -25,6 +25,9 @@ export function usePolling<T>(fetcher: ((signal: AbortSignal) => Promise<T>) | n
     setData(null);
     setError(null);
     setUpdatedAt(null);
+  }, [fetcher, intervalMs]);
+
+  useEffect(() => {
     if (!fetcher) return undefined;
     let alive = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -49,7 +52,7 @@ export function usePolling<T>(fetcher: ((signal: AbortSignal) => Promise<T>) | n
       controller?.abort();
       if (timer) clearTimeout(timer);
     };
-  }, [fetcher, intervalMs]);
+  }, [fetcher, intervalMs, refresh]);
 
   return { data, error, updatedAt };
 }

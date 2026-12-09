@@ -22,11 +22,28 @@ export interface ServiceConfig {
   token: string;
 }
 
-export interface TerminalTicket {
+export interface TerminalSession {
   id: string;
+  title: string;
+  workspace: string;
+  mode: 'default' | 'isolated';
+  status: 'running' | 'stopped';
+  created_at: number;
+  last_active_at: number;
+  native_session_id: string | null;
+  topic: string | null;
+  native_history: Array<{ session_id: string; topic: string | null }>;
+}
+
+export interface TerminalTicket extends TerminalSession {
   ticket: string;
   expires_in: number;
-  workspace: string;
+}
+
+export interface ReloadResult {
+  reloaded: boolean;
+  revision: number;
+  restart_required: string[];
 }
 
 export class ApiError extends Error {
@@ -180,16 +197,36 @@ export class ServiceClient {
     return this.getJson<StatusOverview>('/status', {}, signal);
   }
 
-  async createTerminal(): Promise<TerminalTicket> {
-    return this.terminalRequest('/terminal/sessions', 'POST', {});
+  reload(signal?: AbortSignal) {
+    return this.mutate<ReloadResult>('/admin/reload', 'POST', signal);
   }
 
-  async reconnectTerminal(id: string): Promise<TerminalTicket> {
-    return this.terminalRequest(`/terminal/sessions/${encodeURIComponent(id)}/ticket`, 'POST');
+  listTerminals(signal?: AbortSignal) {
+    return this.getJson<{ sessions: TerminalSession[] }>('/terminal/sessions', {}, signal);
   }
 
-  async closeTerminal(id: string): Promise<void> {
-    await this.terminalRequest(`/terminal/sessions/${encodeURIComponent(id)}`, 'DELETE');
+  createTerminal(mode: TerminalSession['mode'], signal?: AbortSignal) {
+    return this.mutate<TerminalTicket>('/terminal/sessions', 'POST', signal, { mode });
+  }
+
+  getTerminalTicket(id: string, signal?: AbortSignal) {
+    return this.mutate<TerminalTicket>(`/terminal/sessions/${encodeURIComponent(id)}/ticket`, 'POST', signal);
+  }
+
+  resumeNativeTerminal(id: string, signal?: AbortSignal) {
+    return this.mutate<TerminalTicket>(`/terminal/native-sessions/${encodeURIComponent(id)}/resume`, 'POST', signal);
+  }
+
+  renameTerminal(id: string, title: string, signal?: AbortSignal) {
+    return this.mutate<TerminalSession>(`/terminal/sessions/${encodeURIComponent(id)}`, 'PATCH', signal, { title });
+  }
+
+  stopTerminal(id: string, signal?: AbortSignal) {
+    return this.mutate<TerminalSession>(`/terminal/sessions/${encodeURIComponent(id)}/stop`, 'POST', signal);
+  }
+
+  removeTerminal(id: string, signal?: AbortSignal) {
+    return this.mutate<void>(`/terminal/sessions/${encodeURIComponent(id)}`, 'DELETE', signal);
   }
 
   terminalSocketUrl(id: string, origin = globalThis.location.href): string {
@@ -198,13 +235,13 @@ export class ServiceClient {
     return url.href;
   }
 
-  private async terminalRequest(path: string, method: string, body?: object) {
+  private async mutate<T>(path: string, method: 'POST' | 'PATCH' | 'DELETE', signal?: AbortSignal, body?: object): Promise<T> {
     const response = await this.fetchImpl(buildUrl(this.config.baseUrl, path), {
-      method, headers: this.headers({ 'Content-Type': 'application/json' }),
+      method, signal, headers: this.headers(body ? { 'Content-Type': 'application/json' } : {}),
       body: body === undefined ? undefined : JSON.stringify(body), cache: 'no-store', credentials: 'omit',
     });
     if (!response.ok) throw new ApiError(response.status, await errorCode(response));
-    return response.status === 204 ? undefined : response.json();
+    return response.status === 204 ? undefined as T : (await response.json()) as T;
   }
 
   listTasks(query: ListTasksQuery = {}, signal?: AbortSignal) {

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { ApiError, ServiceClient, buildUrl } from '../api/client';
 import type { StreamFrame } from '../api/types';
 import { event, resetSeq, task } from './fixtures';
@@ -33,6 +33,21 @@ describe('buildUrl', () => {
 });
 
 describe('ServiceClient', () => {
+  it('omits empty same-origin credentials for the list, status probe, and reload', async () => {
+    const fetcher = vi.fn(async (_url: string, _init?: RequestInit) => Response.json({ revision: 2, reloaded: true }));
+    const client = new ServiceClient({ baseUrl: '', token: '' }, fetcher);
+    await client.listTerminals();
+    await client.getStatus();
+    await expect(client.reload()).resolves.toMatchObject({ revision: 2 });
+    expect(fetcher.mock.calls.map(([url, init]) => [url, init?.method])).toEqual([
+      ['/terminal/sessions', 'GET'], ['/status', 'GET'], ['/admin/reload', 'POST'],
+    ]);
+    for (const [, init] of fetcher.mock.calls) {
+      expect(init?.headers).not.toHaveProperty('Authorization');
+      expect(init?.body).toBeUndefined();
+    }
+  });
+
   it('sends the token only in the Authorization header', async () => {
     const calls: Call[] = [];
     const client = new ServiceClient({ baseUrl: '', token: TOKEN }, async (url, init) => {
