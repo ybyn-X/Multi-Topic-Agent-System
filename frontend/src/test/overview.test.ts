@@ -4,6 +4,25 @@ import { initialStreamState, reduceStream } from '../model/taskStream';
 import { event, resetSeq, task } from './fixtures';
 
 describe('overview grouping & resources', () => {
+  it('groups Session turns chronologically, isolates Topics and falls back to task IDs without collisions', () => {
+    const inputs = [
+      { ...task({ task_id: 'two', status: 'running', accepted_at: '2026-12-09T10:01:00Z' }), session_id: 'shared' },
+      { ...task({ task_id: 'one', status: 'succeeded', accepted_at: '2026-12-09T10:00:00Z' }), session_id: 'shared' },
+      { ...task({ task_id: 'another' }), session_id: 'different' },
+      task({ task_id: 'shared' }),
+      { ...task({ task_id: 'standalone' }), session_id: null },
+      { ...task({ task_id: 'other-topic', topic: 'other' }), session_id: 'shared' },
+    ];
+    const lanes = groupByTopic(inputs);
+    const lane = lanes.find(l => l.topic === inputs[0].topic)!;
+    expect(lane.sessions).toHaveLength(4);
+    const session = lane.sessions.find(s => s.turns.length === 2)!;
+    expect(session.turns.map(t => t.task_id)).toEqual(['one', 'two']);
+    expect(session.latest.task_id).toBe('two');
+    expect(lanes.find(l => l.topic === 'other')?.sessions).toHaveLength(1);
+    expect(groupByTopic([...inputs].reverse())).toEqual(lanes);
+  });
+
   it('groups by topic and pins alarming lanes & failed/interrupted tasks to the top', () => {
     const lanes = groupByTopic(
       [

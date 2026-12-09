@@ -12,12 +12,12 @@ class Lifecycle:
         self.journal = journal
         self.epoch = epoch
 
-    async def accept(self, ctx: RunContext, topic: str, *, evaluate: bool = False):
+    async def accept(self, ctx: RunContext, topic: str, *, evaluate: bool = False, metadata: dict | None = None):
         def insert(db, at):
             db.execute('''INSERT INTO tasks(task_id,topic,owner_epoch,status,accepted_at,evaluation_status)
                        VALUES (?,?,?,'accepted',?,?)''',
                        (ctx.task_id, topic, self.epoch, at, 'waiting' if evaluate else 'not_configured'))
-        await self.journal.emit(ctx, Event('task.accepted'), transition=insert)
+        await self.journal.emit(ctx, Event('task.accepted', metadata or {}), transition=insert)
 
     async def start_task(self, ctx):
         def start(db, at):

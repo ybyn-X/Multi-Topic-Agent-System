@@ -2,28 +2,15 @@
   "schema_version": 1,
   "reviews": [
     {
-      "rule": "repository-automation",
-      "base": "d66904b5bc58b24f06dea8e2b3841e6755bfe590",
+      "rule": "workflow-resources",
+      "base": "3a0a28b9abc015f692d95370562946e56dfd1033",
       "sources": {
-        "pyproject.toml": "91f08fe868d2e32b285a7d9b1d6cf31fdd43a90d28ec825faa6c11e383e3581d"
+        "workflow_runtime/runtime.py": "23d45154755ef13655bd990be66cfe128f394f05b09fdc100bca21c2625a1c45"
       },
       "documents": {
-        "docs/architecture/repository-workflow.md": "5169b338594dff5c87ce9888a9a7b70025c5da610558092aa680969c349b4ab6"
+        "docs/specs/resource-limits.md": "fc04c9d22d7ed9b780ac1c48445d63b4fac5fa203170894c77208c5d24bd35a1"
       },
-      "reason": "pyproject.toml 仅把 config/topics/*.toml 纳入既有 config 包的数据文件，未增加依赖、顶层包或改变 CI 工作流。已重新构建安装 wheel，真实服务两节点执行及重启读回通过；repository-workflow.md 的安装与门禁规则仍准确。"
-    },
-    {
-      "rule": "workflow-runtime",
-      "base": "d66904b5bc58b24f06dea8e2b3841e6755bfe590",
-      "sources": {
-        "tests/test_deployment.py": "2c80113e62d2055f26ed17885feed7a272173267ea711f13c676278cd25ea7ae"
-      },
-      "documents": {
-        "docs/architecture/task-runtime.md": "4c0d9547041c21470bfd40eb1df0289f5aeb503097349e88d8b5c5ec5d019187",
-        "docs/domains/workflow.md": "12411d73b4de4ce50e32ffb840c6284937793551dffff7779d05ea5cfffb8d32",
-        "docs/specs/task-execution.md": "3479288d39f0c9a0a44c10607391fe0f1525f513e5f62bb0036fe9bde4d398a4"
-      },
-      "reason": "test_deployment.py 的服务 fixture 改为显式 Topic，安装验收改为 quote/explain 两个节点；运行库 sync_topics、绑定、状态、持久化与隔离实现未变。task-runtime.md 和 domains/workflow.md 已纠正服务注册事实；task-execution.md 的运行库输入输出和热替换契约仍由原动态刷新测试及端到端门禁验证。"
+      "reason": "V1-07 在 runtime.submit 受理前复制、校验并脱敏 admission_metadata，将其传给既有受理事务；不修改 WorkSpec、I/O 或 CPU 准入、限额、排队、取消及释放路径。已逐项核对运行器 diff 与 resource-limits.md，独立运行端到端门禁验证 CPU spawn、并发故障隔离及迟到分支排空；资源规范仍准确。"
     }
   ]
 }

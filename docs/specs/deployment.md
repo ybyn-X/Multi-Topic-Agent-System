@@ -168,9 +168,12 @@ do {
 $record | Select-Object task_id,status,result,failure
 ```
 
-成功受理返回 HTTP 202、`task_id`、`topic`、`workspace` 和 `route`，响应头 `Location` 指向查询地址。无有效令牌返回 401，非 JSON 请求返回 415，正文超过 64 KiB 时返回 413。文本须为非空字符串，正文接受 `text`、可选 `topic`、`history`、`workspace`；格式错误返回 400，任务号不存在返回 404。每次有效提交都创建新任务，等待超时后沿用原任务号查询。样例订单在成功时应得到免运费的回答，执行异常时查看 `status` 和 `failure`。[状态及失败含义](task-execution.md)
+成功受理返回 HTTP 202、`task_id`、`topic`、`workspace` 和 `route`，响应头 `Location` 指向查询地址。无有效令牌返回 401，非 JSON 请求返回 415，正文超过 64 KiB 时返回 413。文本须为非空字符串，正文接受 `text`、可选 `topic`、`history`、`workspace`、`session_id`；格式错误返回 400，任务号不存在返回 404。每次有效提交都创建新任务，等待超时后沿用原任务号查询。样例订单在成功时应得到免运费的回答，执行异常时查看 `status` 和 `failure`。[状态及失败含义](task-execution.md)
 
 多轮入口沿用相同鉴权和 64 KiB 总正文上限：
+
+- `session_id` 可省略；提供时必须是 1–128 字符的可打印 ASCII 字符串，不得含空白或控制字符。显式 null、空串、非字符串及超长值返回 HTTP 400 `INVALID_SESSION_ID`，不受理任务或分配工作目录。相同标识不去重提交、不改变任务隔离，也不隐式继承上下文。
+- 服务通过受理元数据将标识与 `task.accepted` 原子写入现有 events 表，SQLite user_version 仍为 1，无新表。读回时从首个受理事件投影，重启后关联仍在；旧记录和省略标识的任务返回 null。若标识含已知凭据或被识别为凭据文本，保存为稳定 `redacted:<sha256>` 关联标识，避免泄密和遮盖后的串链；日志不增加 Session 标识。
 
 - `history` 省略时为 `[]`，仅接受由 `{"role":"user"|"assistant","content":"非空文本"}` 组成的数组；不接受 system/tool 角色、额外键或附件，非法值返回 `INVALID_HISTORY`。声明式 Topic 通过 `history_binding` 显式传入历史；模块工作流使用自己的输入适配器，不覆盖部署的系统提示词。
 - 自定义工作流通过 `input_fields={"text": str, "history": list}` 与节点的 `InputBinding("history", "history")` 显式接入上下文；服务为此类主题补齐省略的空历史。未声明 `history: list` 的旧主题继续接受原请求和空历史；非空历史返回 `HISTORY_UNSUPPORTED`，不受理任务。服务不隐式改写工作流节点的输入适配器。
@@ -225,13 +228,13 @@ regex = '订单[0-9]+'
 
 | 接口 | 参数与响应 |
 | --- | --- |
-| `GET /tasks` | 可选 status、topic、limit（默认 50，1..200）、cursor。返回 `{tasks: [...], next_cursor: string或null}`。摘要字段、倒序、筛选和游标约束见[任务列表](task-execution.md#任务列表) |
+| `GET /tasks` | 可选 status、topic、limit（默认 50，1..200）、cursor。返回 `{tasks: [...], next_cursor: string或null}`。在运行库摘要上增加 `session_id` 投影；其余摘要字段、倒序、筛选和游标约束见[任务列表](task-execution.md#任务列表) |
 | `GET /tasks/{id}/events` | 可选 view（默认 program，可选 model）、after_seq（默认 0）、limit（默认 100，1..500）。直接返回读取器的 `{events: [...], next_after_seq: 整数}`，不改变事件内容及序号；[事件分页约束](event-query.md#event-001-查询与分页) |
 | `GET /tasks/{id}/stream` | 接受与 events 相同的查询参数，以 `text/event-stream` 推送下表事件。未传 after_seq 时可用 Last-Event-ID 请求头恢复；显式 after_seq 优先 |
 | `GET /tasks/{id}/nodes/{node_run_id}/diagnostics` | 无查询参数。返回该任务中一次节点运行的脱敏诊断，结构见下文。任务不存在返回 404 `TASK_NOT_FOUND`，节点运行号不属于该任务返回 404 `NODE_NOT_FOUND` |
 | `GET /topics/{topic}/graph` | 无查询参数。未知主题返回 404 `UNKNOWN_TOPIC`；非法或多余查询参数返回 400 `INVALID_PAGE`。返回静态拓扑与节点身份摘要 `{topic, revision, requires_workspace, input_fields, nodes, edges}`，含义见下文 |
 | `GET /stream` | 无查询参数，Bearer 鉴权，以 `text/event-stream` 推送服务级全局任务摘要与概览变化（见下文）；不推送完整事件正文、输入文本、提示词或大体积产物 |
-| `GET /status` | 无查询参数。返回 active_tasks、agent_count、topic_count、revision、reload_at、last_reload、io_limits、resources、topics_summary，含义见下文 |
+| `GET /status` | 无查询参数。返回 active_tasks、agent_count、topic_count、revision、reload_at、last_reload、io_limits、resources、topics_summary，以及带 session_id 的最近 100 条任务摘要 tasks 和 next_cursor，含义见下文 |
 
 SSE 使用 UTF-8，每帧以空行分隔，JSON 位于单行 `data:`。它是已提交事件的增量流；需要逐 Token 内容时不能据此假定模型支持该能力。
 
@@ -246,14 +249,17 @@ SSE 使用 UTF-8，每帧以空行分隔，JSON 位于单行 `data:`。它是已
 
 | 全局 SSE event | data 与含义 |
 | --- | --- |
-| `snapshot` | `{tasks: [...], status: {...}}`；连接建立后立即发送当前活跃任务（`accepted`/`running`）摘要数组与 `GET /status` 概览 |
-| `task_update` | 任务或节点状态变化时推送一条完整任务摘要，字段与 `snapshot.tasks[]` 相同。以 `task_id` 替换旧摘要，按 `topic` 分组展示各条并发链路 |
-| `status_update` | 与 `GET /status` 同结构的概览对象；当活跃任务数、重载版本或概览字段变化时按增量推送 |
+| `snapshot` | `{tasks: [...], status: {...}}`；连接建立后立即发送当前活跃任务（`accepted`/`running`）摘要数组与服务概览；status 不重复携带 HTTP 历史任务页 |
+| `task_update` | 任务或节点状态变化时推送一条完整任务摘要，字段与 `snapshot.tasks[]` 相同。以 `task_id` 替换旧摘要，前端按 `(topic, session_id)` 聚合各轮；无 Session 时独立成链 |
+| `status_update` | 服务概览对象；当活跃任务数、重载版本或概览字段变化时按增量推送，不重复携带 HTTP 历史任务页 |
 | `error` | `{error: 安全错误码}`；已发送响应头后存储读取失败以此结束 |
 
 `GET /tasks/{id}`、`POST /tasks/{id}/cancel` 与任务 SSE 中的 `TaskRecord` 同样向后兼容包含 `failure_category` 字段。
 
 全景任务摘要保留 `task_id`、`topic`、`status`、`active_node_keys`、`failure_code`、`failure_category` 和 `updated_at`，并提供下列信息。
+
+- `session_id` 为持久化会话标识或 null；`accepted_at`、`started_at`、`ended_at` 为原始生命周期时间，前端以受理时间固定轮次顺序，不用会随进度变化的 updated_at 排轮次。
+- `GET /status` 在服务概览外提供 `tasks` 和 `next_cursor`：最近 100 条任务摘要（含终态、session_id），更多历史沿用 `GET /tasks?limit=100&cursor=...` 分页。它不是完整会话历史，任务页与统计分别读取当前快照。高频 SSE 的 status 对象只包含概览，Session 信息放在 snapshot.tasks 与 task_update 中。
 
 - `nodes[]` 按节点开始顺序列出实际启动的节点，每项含 `node_key`、`node_run_id`、`status`、`started_at`、`ended_at`。尚未执行的条件分支不计入进度。已中断任务中遗留的 running 节点随任务显示终态。
 - 失败节点另带 `failure`，其中 `unit` 指向故障组装单元，缺少该证据时为 null。`human_reason` 只给出固定类别摘要，例如「模型额度耗尽」。`impact=task` 表示故障限于该任务，`workflow` 表示观察到宿主或编排异常。其他任务的进度由它们各自的摘要给出。

@@ -60,6 +60,7 @@ test("real pi sessions persist two turns, restore branch history and cancel thro
       return session;
     }
     let manager = SessionManager.create(workspace, join(workspace, "sessions"));
+    const sessionId = manager.getSessionId();
     let session = await load(manager);
     await session.prompt("before selection");
     assert.equal(requests.length, 0);
@@ -67,6 +68,7 @@ test("real pi sessions persist two turns, restore branch history and cancel thro
     const branchPoint = manager.getLeafId()!;
     await session.prompt("first");
     assert.equal(requests.length, 1, JSON.stringify(notices));
+    assert.equal(requests[0].session_id, sessionId);
     const path = manager.getSessionFile()!;
     const disk = await readFile(path, "utf8");
     assert(disk.includes('"role":"user"') && disk.includes('"role":"assistant"'));
@@ -78,7 +80,7 @@ test("real pi sessions persist two turns, restore branch history and cancel thro
     manager = SessionManager.open(path);
     session = await load(manager);
     await session.prompt("second");
-    assert.deepEqual(requests[1], { topic: "writing", workspace, text: "second", history: [
+    assert.deepEqual(requests[1], { topic: "writing", session_id: sessionId, workspace, text: "second", history: [
       { role: "user", content: "first" }, { role: "assistant", content: "reply 1" },
     ] });
     await session.prompt("image", { images: [{ type: "image", data: "", mimeType: "image/png" }] });
@@ -86,6 +88,7 @@ test("real pi sessions persist two turns, restore branch history and cancel thro
     await session.navigateTree(branchPoint, { summarize: false });
     await session.prompt("fork synthetic-bridge-token");
     assert.deepEqual(requests[2].history, []);
+    assert.equal(requests[2].session_id, sessionId);
     const beforeConcurrent: number = requests.length;
     await Promise.all([session.prompt("concurrent one"), session.prompt("concurrent two")]);
     assert.equal(requests.length, beforeConcurrent + 1);
@@ -109,6 +112,15 @@ test("real pi sessions persist two turns, restore branch history and cancel thro
     const completed = saved.trim().split("\n").map(line => JSON.parse(line))
       .filter(entry => entry.type === "custom" && entry.customType === "workflow-turn");
     assert(!completed.some(entry => entry.data.text === "slow"));
+    blocked = false;
+    await session.extensionRunner.emit({ type: "session_shutdown", reason: "new" });
+    session.dispose();
+    manager = SessionManager.create(workspace, join(workspace, "sessions"));
+    session = await load(manager);
+    await session.prompt("/topic writing");
+    await session.prompt("new session");
+    assert.equal(requests.at(-1)?.session_id, manager.getSessionId());
+    assert.notEqual(requests.at(-1)?.session_id, sessionId);
   } finally {
     await current?.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
     current?.dispose();

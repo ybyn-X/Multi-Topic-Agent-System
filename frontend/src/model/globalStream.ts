@@ -57,10 +57,11 @@ export function mergeTaskSummaries(page: TaskSummary[], updates: Record<string, 
     // A terminal list record must not lose its final node evidence to polling,
     // nor inherit an older running snapshot's health or node states.
     if (isTerminal(task.status)) return isTerminal(update.status) && update.status === task.status
-      ? { ...task, nodes: update.nodes ?? task.nodes, workflow_healthy: update.workflow_healthy ?? task.workflow_healthy, active_node_keys: [] }
+      ? { ...task, session_id: task.session_id ?? update.session_id, nodes: update.nodes ?? task.nodes, workflow_healthy: update.workflow_healthy ?? task.workflow_healthy, active_node_keys: [] }
       : task;
     return {
       ...task,
+      session_id: task.session_id ?? update.session_id,
       status: update.status,
       failure_code: update.failure_code ?? task.failure_code ?? null,
       failure_category: update.failure_category ?? task.failure_category ?? null,
@@ -76,10 +77,11 @@ export function mergeTaskSummaries(page: TaskSummary[], updates: Record<string, 
     merged.push({
       task_id: update.task_id,
       topic: update.topic,
+      session_id: update.session_id,
       status: update.status,
-      accepted_at: update.updated_at,
-      started_at: update.status === 'accepted' ? null : update.updated_at,
-      ended_at: terminal ? update.updated_at : null,
+      accepted_at: update.accepted_at ?? update.updated_at,
+      started_at: update.started_at ?? (update.status === 'accepted' ? null : update.updated_at),
+      ended_at: update.ended_at ?? (terminal ? update.updated_at : null),
       evaluation_status: 'not_configured',
       failure_code: update.failure_code,
       failure_category: update.failure_category,

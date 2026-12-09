@@ -5,10 +5,18 @@ import { attributeSummary, type FailureLayer } from './attribution';
 export interface TopicLane {
   topic: string;
   tasks: Array<TaskSummary & { layer: FailureLayer | null; alarm: boolean }>;
+  sessions: SessionChain[];
   /** 当前已加载任务页内的状态计数 */
   counts: Record<string, number>;
   /** GET /status topics_summary 的全量计数（仅非零项）；后端未提供时为 null */
   totals: Record<string, number> | null;
+  alarm: boolean;
+}
+
+export interface SessionChain {
+  key: string;
+  turns: TaskSummary[];
+  latest: TaskSummary;
   alarm: boolean;
 }
 
@@ -27,7 +35,7 @@ export function groupByTopic(
   const lane = (topic: string) => {
     let value = lanes.get(topic);
     if (!value) {
-      value = { topic, tasks: [], counts: {}, totals: null, alarm: false };
+      value = { topic, tasks: [], sessions: [], counts: {}, totals: null, alarm: false };
       lanes.set(topic, value);
     }
     return value;
@@ -48,7 +56,21 @@ export function groupByTopic(
         Object.entries(bucket).filter((entry): entry is [string, number] => typeof entry[1] === 'number' && entry[1] > 0),
       );
     }
-    value.tasks.sort((a, b) => (STATUS_RANK[a.status] ?? 9) - (STATUS_RANK[b.status] ?? 9) || b.accepted_at.localeCompare(a.accepted_at));
+    value.tasks.sort((a, b) => (STATUS_RANK[a.status] ?? 9) - (STATUS_RANK[b.status] ?? 9)
+      || b.accepted_at.localeCompare(a.accepted_at) || a.task_id.localeCompare(b.task_id));
+    const sessions = new Map<string, TaskSummary[]>();
+    for (const task of value.tasks) {
+      // Separate namespaces keep a standalone task from colliding with a Session ID.
+      const key = JSON.stringify(task.session_id == null ? ['task', task.task_id] : ['session', task.session_id]);
+      const turns = sessions.get(key) ?? [];
+      turns.push(task);
+      sessions.set(key, turns);
+    }
+    value.sessions = [...sessions].map(([key, turns]) => {
+      turns.sort((a, b) => a.accepted_at.localeCompare(b.accepted_at) || a.task_id.localeCompare(b.task_id));
+      return { key, turns, latest: turns[turns.length - 1], alarm: turns.some(t => isAlarm(t.status)) };
+    }).sort((a, b) => Number(b.alarm) - Number(a.alarm)
+      || b.latest.accepted_at.localeCompare(a.latest.accepted_at) || a.key.localeCompare(b.key));
   }
   return [...lanes.values()].sort((a, b) => Number(b.alarm) - Number(a.alarm) || a.topic.localeCompare(b.topic));
 }

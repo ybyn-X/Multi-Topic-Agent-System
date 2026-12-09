@@ -15,6 +15,7 @@ from workflow_runtime import (
     RuntimeLimits, RuntimePolicies,
     WorkflowError, WorkflowRuntime, open_runtime,
 )
+from workflow_runtime.evidence import EvidenceRedactor
 from .observability import install_observability
 from .registry import prepare_snapshot
 from .reload_boundary import read_settings, restart_required
@@ -93,9 +94,14 @@ def application(settings_path, *, default_ui_dist=None):
             body = await request.json()
         except (ValueError, LookupError, RecursionError):
             body = None
-        if (not isinstance(body, dict) or body.keys() - {"text", "topic", "history", "workspace"}
+        if (not isinstance(body, dict) or body.keys() - {"text", "topic", "history", "workspace", "session_id"}
                 or not isinstance(body.get("text"), str) or not body["text"].strip()):
             return web.json_response({"error": "EXPECTED_TEXT"}, status=400)
+        session_id = body.get("session_id")
+        if "session_id" in body and (not isinstance(session_id, str) or not 1 <= len(session_id) <= 128
+                or not session_id.isascii() or not session_id.isprintable()
+                or any(c.isspace() for c in session_id)):
+            return web.json_response({"error": "INVALID_SESSION_ID"}, status=400)
         selected_snapshot = snapshot
         try:
             route = select_route(body, selected_snapshot)
@@ -129,7 +135,9 @@ def application(settings_path, *, default_ui_dist=None):
             except (OSError, ValueError, RuntimeError):
                 return web.json_response({"error": "INVALID_WORKSPACE"}, status=400)
         try:
-            handle = await request.app[RUNTIME].submit(route["topic"], inputs, workspace_root=workspace)
+            handle = await request.app[RUNTIME].submit(route["topic"], inputs, workspace_root=workspace,
+                admission_metadata={"session_id": EvidenceRedactor(policies.sensitive_values).call_ref(session_id)}
+                if session_id is not None else None)
         except WorkflowError:
             if owned_workspace:
                 workspace.rmdir()  # Never remove a caller-owned workspace on failed admission.

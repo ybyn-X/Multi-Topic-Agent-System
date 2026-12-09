@@ -1,6 +1,8 @@
 """Two real white-box turns, a caller-owned workspace and both observation streams."""
 import asyncio
 import json
+from contextlib import closing
+import sqlite3
 
 from aiohttp.test_utils import TestClient, TestServer
 from langchain_core.language_models import BaseChatModel
@@ -11,6 +13,7 @@ import pytest
 from task_service.__main__ import RUNTIME, application
 from tests.test_deployment import write_agent_and_topic
 from workflow_runtime import InputBinding, NodeSpec, WorkflowDefinition, WorkflowError
+from workflow_runtime.sqlite_store import DATABASE
 
 
 AUTH = {"Authorization": "Bearer conversation-token"}
@@ -106,7 +109,7 @@ def test_two_turns_share_files_history_and_panorama(tmp_path, monkeypatch, topic
             ids = []
             for text, expected in (("write pear", "saved pear"), ("read it", "read pear with previous conversation")):
                 response = await client.post("/tasks", headers=AUTH, json={
-                    "topic": topic, "text": text, "history": history,
+                    "topic": topic, "text": text, "history": history, "session_id": "pi-session-stable",
                     "workspace": str(workspace / "child" / ".."),
                 })
                 assert response.status == 202
@@ -131,6 +134,8 @@ def test_two_turns_share_files_history_and_panorama(tmp_path, monkeypatch, topic
                 kind, data = await read_frame(panorama)
                 if kind == "task_update" and data["task_id"] in ids:
                     assert data["topic"] == topic and "nodes" in data
+                    assert data["session_id"] == "pi-session-stable"
+                    assert data["accepted_at"] <= data["updated_at"]
                     observed.add(data["task_id"])
             panorama.close()
             assert not list((tmp_path / "state" / "workspaces").iterdir())
@@ -140,7 +145,98 @@ def test_two_turns_share_files_history_and_panorama(tmp_path, monkeypatch, topic
                 f"/tasks/{ids[-1]}/nodes/{record.nodes[0].node_run_id}/diagnostics", headers=AUTH,
             )).json()
             assert "saved pear" in json.dumps(diagnostics)
+        # Reopen the same durable store; neither projection nor association relies on process memory.
+        app, _ = application(settings)
+        async with TestClient(TestServer(app)) as client:
+            status = await (await client.get('/status', headers=AUTH)).json()
+            listing = await (await client.get('/tasks', headers=AUTH)).json()
+            for summaries in (status['tasks'], listing['tasks']):
+                assert {t['task_id'] for t in summaries} == set(ids)
+                assert all(t['session_id'] == 'pi-session-stable' for t in summaries)
+            for task_id in ids:
+                events = await (await client.get(f'/tasks/{task_id}/events?limit=1', headers=AUTH)).json()
+                assert events['events'][0]['kind'] == 'task.accepted'
+                assert events['events'][0]['payload']['session_id'] == 'pi-session-stable'
+        with closing(sqlite3.connect(tmp_path / 'state' / 'data' / DATABASE)) as db:
+            assert db.execute('PRAGMA user_version').fetchone() == (1,)
+            assert {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")} == {'tasks', 'node_runs', 'events'}
 
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize('session_id', [None, '', ' ', 'a b', 'a\tb', 'a\nb', 'a\rb', '\0', '\x7f', '中文', 'é', 42, True, [], {}, 'a' * 129])
+def test_invalid_session_id_never_accepts_or_allocates_workspace(tmp_path, monkeypatch, session_id):
+    settings = setup_service(tmp_path, monkeypatch)
+
+    async def scenario():
+        app, _ = application(settings)
+        async with TestClient(TestServer(app)) as client:
+            response = await client.post('/tasks', headers=AUTH, json={'text': 'write pear', 'session_id': session_id})
+            assert response.status == 400
+            assert await response.json() == {'error': 'INVALID_SESSION_ID'}
+            assert not (await app[RUNTIME].list_tasks()).tasks
+            assert not list((tmp_path / 'state' / 'workspaces').iterdir())
+    asyncio.run(scenario())
+
+
+def test_session_projection_accepts_ascii_boundaries_and_redacts_credentials(tmp_path, monkeypatch):
+    settings = setup_service(tmp_path, monkeypatch)
+
+    async def scenario():
+        app, _ = application(settings)
+        async with TestClient(TestServer(app)) as client:
+            ids = {}
+            for session_id in (None, '!', '~' * 128, 'conversation-token', 'conversation-token-suffix'):
+                response = await client.post('/tasks', headers=AUTH, json={'text': 'write pear',
+                    **({'session_id': session_id} if session_id is not None else {})})
+                assert response.status == 202
+                task_id = (await response.json())['task_id']
+                ids[session_id] = task_id
+                assert (await app[RUNTIME].wait(task_id)).status == 'succeeded'
+            status = await (await client.get('/status', headers=AUTH)).json()
+            by_id = {t['task_id']: t['session_id'] for t in status['tasks']}
+            for session_id in (None, '!', '~' * 128):
+                assert by_id[ids[session_id]] == session_id
+            assert by_id[ids['conversation-token']] != by_id[ids['conversation-token-suffix']]
+            assert 'conversation-token' not in json.dumps(status)
+            for task_id in ids.values():
+                content = await (await client.get(f'/tasks/{task_id}/events?limit=1', headers=AUTH)).text()
+                assert 'conversation-token' not in content
+    asyncio.run(scenario())
+
+
+def test_live_snapshot_keeps_concurrent_session_associations(tmp_path, monkeypatch):
+    settings = setup_service(tmp_path, monkeypatch)
+
+    async def scenario():
+        release = asyncio.Event()
+        generate = ConversationModel._agenerate
+
+        async def blocked(self, messages, **kwargs):
+            await release.wait()
+            return await generate(self, messages, **kwargs)
+
+        monkeypatch.setattr(ConversationModel, '_agenerate', blocked)
+        app, _ = application(settings)
+        async with TestClient(TestServer(app)) as client:
+            expected = {}
+            try:
+                for session_id in ('same', 'same', 'other', None):
+                    response = await client.post('/tasks', headers=AUTH, json={'text': 'write pear',
+                        **({'session_id': session_id} if session_id else {})})
+                    assert response.status == 202
+                    expected[(await response.json())['task_id']] = session_id
+                stream = await client.get('/stream', headers=AUTH)
+                try:
+                    kind, snapshot = await read_frame(stream)
+                    assert kind == 'snapshot'
+                    assert {t['task_id']: t['session_id'] for t in snapshot['tasks']} == expected
+                finally:
+                    stream.close()
+            finally:
+                release.set()
+            for task_id in expected:
+                assert (await app[RUNTIME].wait(task_id)).status == 'succeeded'
     asyncio.run(scenario())
 
 

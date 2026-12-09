@@ -49,6 +49,7 @@ export interface TaskRecord {
 export interface TaskSummary {
   task_id: string;
   topic: string;
+  session_id?: string | null;
   status: TaskStatus | string;
   accepted_at: string;
   started_at: string | null;
@@ -56,7 +57,7 @@ export interface TaskSummary {
   evaluation_status: EvaluationStatus | string;
   failure_code?: string | null;
   failure_category?: string | null;
-  /** 仅来自 GET /stream 的 task_update 叠加，GET /tasks 不返回 */
+  /** 来自全景流或详情补读的节点进度 */
   active_node_keys?: string[];
   nodes?: ProgressNode[];
   workflow_healthy?: boolean;
@@ -106,6 +107,8 @@ export interface StatusOverview {
   // OBS-01 向后兼容扩展（合入前缺省）
   resources?: { io?: ResourceGauge; cpu?: ResourceGauge };
   topics_summary?: Record<string, Partial<Record<string, number>>>;
+  tasks?: TaskSummary[];
+  next_cursor?: string | null;
 }
 
 export interface AgentSummary {
@@ -150,6 +153,10 @@ export interface TopicGraph {
 export interface GlobalTaskUpdate {
   task_id: string;
   topic: string;
+  session_id?: string | null;
+  accepted_at?: string;
+  started_at?: string | null;
+  ended_at?: string | null;
   status: TaskStatus | string;
   active_node_keys: string[];
   failure_code: string | null;

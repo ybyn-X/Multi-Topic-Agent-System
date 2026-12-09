@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { ServiceClient, frames } from "../client.ts";
 
 const token = "synthetic-bridge-secret";
-const turn = { topic: "writing", workspace: "C:/workspace", text: "你好", history: [] };
+const turn = { topic: "writing", session_id: "pi-session", workspace: "C:/workspace", text: "你好", history: [] };
 const terminal = (result: unknown = { answer: "完成" }, status = "succeeded") =>
   `event: terminal\ndata: ${JSON.stringify({ task: { status, result } })}\n\n`;
 const progress = (seq = 1) => `event: workflow\nid: ${seq}\ndata: {"kind":"node.started","node_key":"reply"}\n\n`;
