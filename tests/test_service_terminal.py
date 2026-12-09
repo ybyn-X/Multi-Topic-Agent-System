@@ -501,7 +501,8 @@ def test_restart_preserves_history_and_normalizes_running_metadata(service):
     asyncio.run(scenario())
 
 
-def test_capacity_evicts_only_disconnected_lru_and_keeps_history(service, monkeypatch):
+@pytest.mark.parametrize("attempt", range(12))
+def test_capacity_evicts_only_disconnected_lru_and_keeps_history(service, monkeypatch, attempt):
     async def scenario():
         async with TestClient(TestServer(service)) as client:
             monkeypatch.setattr(terminal, "MAX_SESSIONS", 2)

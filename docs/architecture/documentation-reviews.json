@@ -3,27 +3,27 @@
   "reviews": [
     {
       "rule": "embedded-pi-terminal",
-      "base": "8df14f607195180ea00539222d99187ee695de64",
+      "base": "004721842d1caa5fb5a3a651ca0d97ba02331183",
       "sources": {
-        "tests/test_service_terminal.py": "6c1ed3902deb9fd2a2228e400b74ed68ad0a50a8731b49d43484a5af05eb6a09"
+        "tests/test_service_terminal.py": "5e9d5ee4e223a969fe74406fae772f6dbc74bfaf9788609c9a851ec9b13d2525"
       },
       "documents": {
         "docs/specs/agent-workflow-usage.md": "2099382733556db251a962af30c62b746ee1d5eb83be0f1cd2fbc93b1615f603",
         "docs/specs/deployment.md": "2e69ea83c08050db765ccc51782afa8e4d93a2408bc1c66b953d4fc85e88641a",
         "docs/specs/observatory-ui.md": "3271b8bfd1a6adb234348fd0ed2dee598dcd627ed4049354b5cebda335ca8fc3"
       },
-      "reason": "本次仅为 PR #55 Windows 断连超时增加失败现场诊断，保留 5 秒超时、socket 必须清空以及真实 PTY/LRU 断言。诊断仅输出布尔连接状态与协程代码位置，不输出票据、请求或帧内容；未改变生产逻辑。已对照三份规范的断线保活、接管、容量淘汰与前端尚待适配描述，契约仍准确；此提交不宣称问题已修复。"
+      "reason": "PR #55 的诊断提交在本地及 Windows CI 两轮全量门禁均未复现，现临时将同一真实 PTY/LRU 用例参数化重复 12 次以提高远端捕获概率。保留 5 秒超时、socket 必须清空与原断言；失败诊断不含票据或帧内容。生产代码未变，三份规范的断线保活、接管、容量淘汰与前端尚待适配描述仍准确；未宣称根因已修复。"
     },
     {
       "rule": "single-host-deployment",
-      "base": "8df14f607195180ea00539222d99187ee695de64",
+      "base": "004721842d1caa5fb5a3a651ca0d97ba02331183",
       "sources": {
-        "tests/test_service_terminal.py": "6c1ed3902deb9fd2a2228e400b74ed68ad0a50a8731b49d43484a5af05eb6a09"
+        "tests/test_service_terminal.py": "5e9d5ee4e223a969fe74406fae772f6dbc74bfaf9788609c9a851ec9b13d2525"
       },
       "documents": {
         "docs/specs/deployment.md": "2e69ea83c08050db765ccc51782afa8e4d93a2408bc1c66b953d4fc85e88641a"
       },
-      "reason": "仅增强终端容量测试的失败现场，不改变安装、服务鉴权、运行期限或停止/恢复行为。核对 DEPLOY-008 的断线不杀进程、只淘汰未连接 LRU 与真实平台 PTY 测试说明仍适用；远端失败根因尚待现场证据确认。"
+      "reason": "仅临时重复既有终端容量回归以捕获间歇故障，不改变安装、服务鉴权、运行期限或停止/恢复行为。DEPLOY-008 的断线不杀进程、只淘汰未连接 LRU 与真实平台 PTY 测试说明仍适用；根因尚待失败现场证据确认。"
     }
   ]
 }
