@@ -112,6 +112,22 @@ openai_proxy = "http://127.0.0.1:11081"
 
 删除 `openai_proxy` 即恢复直连；修改后按 Agent 配置热重载规则应用。同步和异步模型请求使用同一配置，环境中的 `HTTP_PROXY`、`HTTPS_PROXY`、`ALL_PROXY`、`NO_PROXY`（含小写形式）及 `OPENAI_PROXY` 均不改变此选择。无效代理会使组装失败，不会尝试环境代理或其他本机端口。凭据和模型服务地址仍按原有配置读取。自定义模型及显式客户端的适用范围见[组装规范 AGENT-001](agent-contract.md#agent-001-配置输入)。
 
+## DEPLOY-009 本机同源访问与鉴权
+
+服务仍只监听 `127.0.0.1`，启动时仍须配置 `TASK_API_TOKEN`。任务、状态、查询、SSE、配置重载及终端 HTTP 接口共用以下鉴权规则；`/health`、公开静态资源和使用一次性票据的终端 WebSocket 保持各自入口规则。
+
+- **Bearer 调用**：脚本、CLI 与 pi 扩展继续发送 `Authorization: Bearer <TASK_API_TOKEN>`。显式提供空、错误或重复的 Authorization 头会返回 `401 UNAUTHORIZED`，不会回退至浏览器免令牌通道。
+- **浏览器免令牌调用**：仅当请求没有 Authorization 头、传输层本地与对端地址均为 `127.0.0.1`，且唯一的 Host 头精确等于实际监听的 `127.0.0.1:<port>` 时，才进一步验证同源信号。不信任 `Forwarded` 或 `X-Forwarded-*` 头。
+
+| 无令牌请求 | 额外要求 |
+| --- | --- |
+| `GET` / `HEAD`（含状态、任务、诊断和 SSE） | 至少携带 `Sec-Fetch-Site: same-origin` 或精确匹配服务协议、地址及实际端口的 Origin |
+| 其他方法（含任务提交、重载、终端创建、票据签发和删除） | 必须携带精确匹配的 Origin；只有 `Sec-Fetch-Site` 不足以放行 |
+
+Origin 存在时必须是精确的 `http(s)://127.0.0.1:<port>`，协议取实际连接；不接受其他端口、`localhost`、`null`、用户信息、路径、查询串或重复头。Sec-Fetch-Site 存在时只能是单个 `same-origin`，两种信号冲突时拒绝。跨站 Origin、伪造 Host、无浏览器信号的普通无令牌请求均返回 `401 UNAUTHORIZED`，响应保留 `WWW-Authenticate: Bearer`。
+
+该通道适用于直接访问服务同源地址。不同端口的 Vite 开发代理仍使用既有 Bearer 与终端票据方式。当前前端仍发送 Bearer；页面自动免令牌连接属于后续前端任务，本节描述服务端已支持的能力。[鉴权契约测试](../../tests/test_service_auth.py)覆盖真实 HTTP/SSE、无令牌提交与重载、跨站与伪造请求拒绝、传输层约束及 Bearer 兼容性。
+
 ## DEPLOY-008 内嵌 pi 终端
 
 「工作台终端」仅服务本机可信使用者。服务仍只监听 `127.0.0.1`，终端端点另外校验连接两端地址、Host 与浏览器 Origin（存在时必须为 HTTP(S) `127.0.0.1`）；不接受其他主机名。开发期通过 Vite 的同源 HTTP/WebSocket 代理访问。令牌意味着可在服务账号权限下操作 pi 及工作区，不提供操作系统沙箱或多用户隔离。
@@ -122,10 +138,10 @@ openai_proxy = "http://127.0.0.1:11081"
 
 | 接口 | 鉴权与行为 |
 | --- | --- |
-| `POST /terminal/sessions` | Bearer + JSON `{}`；返回 201 `{id, ticket, expires_in: 30, workspace}`，`Cache-Control: no-store`。非空对象或其他正文返回 400 `INVALID_TERMINAL_REQUEST` |
-| `POST /terminal/sessions/{id}/ticket` | Bearer；为已断开的存活进程签发新票据，并使旧票据立即失效。不存在返回 404 `TERMINAL_NOT_FOUND`，仍连接返回 409 `TERMINAL_CONNECTED` |
+| `POST /terminal/sessions` | [统一鉴权](#deploy-009-本机同源访问与鉴权) + JSON `{}`；返回 201 `{id, ticket, expires_in: 30, workspace}`，`Cache-Control: no-store`。非空对象或其他正文返回 400 `INVALID_TERMINAL_REQUEST` |
+| `POST /terminal/sessions/{id}/ticket` | 统一鉴权；为已断开的存活进程签发新票据，并使旧票据立即失效。不存在返回 404 `TERMINAL_NOT_FOUND`，仍连接返回 409 `TERMINAL_CONNECTED` |
 | `GET /ws/terminal/{id}` | WebSocket 握手通过 `Sec-WebSocket-Protocol: terminal, <ticket>` 传递票据，服务选择 `terminal`。不需要浏览器设置 Authorization；无票据、过期、重放、串用返回 401 `INVALID_TERMINAL_TICKET`，连接竞争返回 409 |
-| `DELETE /terminal/sessions/{id}` | Bearer；终止该进程树并关闭 WebSocket，返回 204；不存在也返回 204 |
+| `DELETE /terminal/sessions/{id}` | 统一鉴权；终止该进程树并关闭 WebSocket，返回 204；不存在也返回 204 |
 
 票据只绑定一个终端、有效期 30 秒、原子消费一次，放在请求头以免进入默认访问日志。浏览器 API 令牌仍只用于 HTTP Authorization。`/terminal` 与 `/ws` 是保留 API 前缀，不会回退为公开 SPA 页面。非回环请求返回 403 `TERMINAL_LOOPBACK_ONLY`。HTTP 请求体上限沿用 64 KiB，WebSocket 帧上限为 32 KiB。
 
@@ -133,11 +149,11 @@ WebSocket 只接受 JSON `{"type":"input","data":"..."}` 或 `{"type":"resize","
 
 关闭面板、进程自行退出、断线/空闲到期或服务关闭时回收托管进程树。服务退出先关闭终端 WebSocket，再排空运行库；强制杀死整个服务不属于正常关闭保障。进程终止不代表后台任务已取消，须在全景观测台核对在途任务。PTY 会话和票据只存宿主内存，不增加 SQLite 表或改变 schema；服务重启后新建终端。
 
-[终端契约测试](../../tests/test_service_terminal.py)在 Windows/POSIX 使用真实 PTY 加离线回显程序验证鉴权、非法命令拒绝、票据过期与重放、输入输出、尺寸、隔离目录、重连及回收；完整使用入口见[pi 多轮工作流](agent-workflow-usage.md#6-通过-pi-运行多轮工作流)。
+[终端契约测试](../../tests/test_service_terminal.py)在 Windows/POSIX 使用真实 PTY 加离线回显程序验证鉴权、非法命令拒绝、票据过期与重放、输入输出、尺寸、隔离目录、重连及回收，并覆盖同源无令牌创建/换票/删除和开发代理凭据兼容性；完整使用入口见[pi 多轮工作流](agent-workflow-usage.md#6-通过-pi-运行多轮工作流)。
 
 ## DEPLOY-004 Agent 查询与热重载
 
-以下接口与任务接口使用相同的 Bearer 鉴权，无有效令牌返回 401。
+以下接口与任务接口使用相同的[统一鉴权](#deploy-009-本机同源访问与鉴权)，不满足条件时返回 401。
 
 | 接口 | 响应与行为 |
 | --- | --- |
@@ -191,7 +207,7 @@ do {
 $record | Select-Object task_id,status,result,failure
 ```
 
-成功受理返回 HTTP 202、`task_id`、`topic`、`workspace` 和 `route`，响应头 `Location` 指向查询地址。无有效令牌返回 401，非 JSON 请求返回 415，正文超过 64 KiB 时返回 413。文本须为非空字符串，正文接受 `text`、可选 `topic`、`history`、`workspace`、`session_id`；格式错误返回 400，任务号不存在返回 404。每次有效提交都创建新任务，等待超时后沿用原任务号查询。样例订单在成功时应得到免运费的回答，执行异常时查看 `status` 和 `failure`。[状态及失败含义](task-execution.md)
+成功受理返回 HTTP 202、`task_id`、`topic`、`workspace` 和 `route`，响应头 `Location` 指向查询地址。不满足[统一鉴权](#deploy-009-本机同源访问与鉴权)返回 401，非 JSON 请求返回 415，正文超过 64 KiB 时返回 413。文本须为非空字符串，正文接受 `text`、可选 `topic`、`history`、`workspace`、`session_id`；格式错误返回 400，任务号不存在返回 404。每次有效提交都创建新任务，等待超时后沿用原任务号查询。样例订单在成功时应得到免运费的回答，执行异常时查看 `status` 和 `failure`。[状态及失败含义](task-execution.md)
 
 多轮入口沿用相同鉴权和 64 KiB 总正文上限：
 
@@ -247,7 +263,7 @@ regex = '订单[0-9]+'
 
 ## DEPLOY-006 任务观测与 SSE
 
-以下接口均使用相同的 Bearer 鉴权。没有有效令牌返回 401；未知任务返回 404。查询参数非法、重复或包含未知字段返回 HTTP 400 `INVALID_PAGE`；读取存储失败返回 503 `STORE_UNAVAILABLE`。参数中的整数使用非负十进制字符串。
+以下接口均使用[统一鉴权](#deploy-009-本机同源访问与鉴权)，不满足条件时返回 401；未知任务返回 404。查询参数非法、重复或包含未知字段返回 HTTP 400 `INVALID_PAGE`；读取存储失败返回 503 `STORE_UNAVAILABLE`。参数中的整数使用非负十进制字符串。
 
 | 接口 | 参数与响应 |
 | --- | --- |
@@ -256,7 +272,7 @@ regex = '订单[0-9]+'
 | `GET /tasks/{id}/stream` | 接受与 events 相同的查询参数，以 `text/event-stream` 推送下表事件。未传 after_seq 时可用 Last-Event-ID 请求头恢复；显式 after_seq 优先 |
 | `GET /tasks/{id}/nodes/{node_run_id}/diagnostics` | 无查询参数。返回该任务中一次节点运行的脱敏诊断，结构见下文。任务不存在返回 404 `TASK_NOT_FOUND`，节点运行号不属于该任务返回 404 `NODE_NOT_FOUND` |
 | `GET /topics/{topic}/graph` | 无查询参数。未知主题返回 404 `UNKNOWN_TOPIC`；非法或多余查询参数返回 400 `INVALID_PAGE`。返回静态拓扑与节点身份摘要 `{topic, revision, requires_workspace, input_fields, nodes, edges}`，含义见下文 |
-| `GET /stream` | 无查询参数，Bearer 鉴权，以 `text/event-stream` 推送服务级全局任务摘要与概览变化（见下文）；不推送完整事件正文、输入文本、提示词或大体积产物 |
+| `GET /stream` | 无查询参数，统一鉴权，以 `text/event-stream` 推送服务级全局任务摘要与概览变化（见下文）；不推送完整事件正文、输入文本、提示词或大体积产物 |
 | `GET /status` | 无查询参数。返回 active_tasks、agent_count、topic_count、revision、reload_at、last_reload、io_limits、resources、topics_summary，以及带 session_id 的最近 100 条任务摘要 tasks 和 next_cursor，含义见下文 |
 
 SSE 使用 UTF-8，每帧以空行分隔，JSON 位于单行 `data:`。它是已提交事件的增量流；需要逐 Token 内容时不能据此假定模型支持该能力。
@@ -302,7 +318,7 @@ SSE 使用 UTF-8，每帧以空行分隔，JSON 位于单行 `data:`。它是已
 
 ### 单节点白盒诊断
 
-`GET /tasks/{id}/nodes/{node_run_id}/diagnostics` 供持有本机 Bearer 令牌的观测者按需读取。响应含任务号、Topic、节点身份与起止时间、状态和 `workflow_healthy`，还包括下列证据。
+`GET /tasks/{id}/nodes/{node_run_id}/diagnostics` 供通过[统一鉴权](#deploy-009-本机同源访问与鉴权)的观测者按需读取。响应含任务号、Topic、节点身份与起止时间、状态和 `workflow_healthy`，还包括下列证据。
 
 | 字段 | 如何使用 |
 | --- | --- |
@@ -319,11 +335,11 @@ SSE 使用 UTF-8，每帧以空行分隔，JSON 位于单行 `data:`。它是已
 
 - **产物发现顺序**：依次检查 `service.toml` 的可选 `ui_dist_dir`（相对配置文件目录解析，仅启动时生效）、环境变量 `TASK_UI_DIST_DIR`，以及发布目录同级的 `ui_dist/`（通过 `deploy/install.py --ui-dist <目录>` 复制，或安装时自动复制源码检出目录中已存在的 `frontend/dist/`）。
 - **纯 API 回退**：未配置且未找到含 `index.html` 的静态目录时，服务正常以纯 API 模式启动，不影响既有部署与接口行为。
-- **鉴权与路由隔离**：仅在静态托管启用时对非保留 API 前缀（`/health`、`/tasks`、`/agents`、`/topics`、`/status`、`/stream`、`/admin`、`/terminal`、`/ws`）的 `GET` / `HEAD` 请求开放静态资源与 SPA 回退；除指定终端 WebSocket 握手通过一次性票据鉴权外，所有 API 路径及非 `GET` / `HEAD` 请求继续强制 Bearer 鉴权与既有错误码，已鉴权的未知 API 子路径返回 404，绝不回退至 `index.html`；静态文件读取校验规范路径归属 `ui_dist` 根目录以阻止路径穿越。[部署回归测试](../../tests/test_deployment.py)覆盖静态托管、SPA 回退、路径穿越防护、API 鉴权隔离及缺失产物纯 API 回退。
+- **鉴权与路由隔离**：仅在静态托管启用时对非保留 API 前缀（`/health`、`/tasks`、`/agents`、`/topics`、`/status`、`/stream`、`/admin`、`/terminal`、`/ws`）的 `GET` / `HEAD` 请求开放静态资源与 SPA 回退；`/health` 保持公开，指定终端 WebSocket 握手使用一次性票据，其余 API 路径及非 `GET` / `HEAD` 请求使用[统一鉴权](#deploy-009-本机同源访问与鉴权)与既有错误码，已鉴权的未知 API 子路径返回 404，绝不回退至 `index.html`；静态文件读取校验规范路径归属 `ui_dist` 根目录以阻止路径穿越。[部署回归测试](../../tests/test_deployment.py)覆盖静态托管、SPA 回退、路径穿越防护、API 鉴权隔离及缺失产物纯 API 回退。
 
 ## DEPLOY-007 取消任务与执行保护
 
-调用 `POST /tasks/{id}/cancel` 时使用与提交任务相同的 Bearer 请求头，无需请求体。成功返回 HTTP 200 及当前 TaskRecord，未知任务返回 404 TASK_NOT_FOUND，鉴权失败返回 401。取消已受理或运行中的任务会产生 cancelled 终态。已结束的任务保留原终态，重复请求可以安全重试。可用 `GET /tasks?status=cancelled` 筛选，或通过任务 SSE 读取 terminal 帧。
+调用 `POST /tasks/{id}/cancel` 时使用与提交任务相同的[统一鉴权](#deploy-009-本机同源访问与鉴权)，无需请求体。成功返回 HTTP 200 及当前 TaskRecord，未知任务返回 404 TASK_NOT_FOUND，鉴权失败返回 401。取消已受理或运行中的任务会产生 cancelled 终态。已结束的任务保留原终态，重复请求可以安全重试。可用 `GET /tasks?status=cancelled` 筛选，或通过任务 SSE 读取 terminal 帧。
 
 在 service.toml 中设置的保护参数应用于随后启动的宿主。例如 `max_tokens = 8000` 在任务累计上报用量超过 8000 后触发 TOKEN_BUDGET_EXCEEDED。每次及累计用量可从 `GET /tasks/{id}/events` 的 model.usage 事件读取。完整参数语义、失败码及协作式取消边界见[任务规范](task-execution.md#task-004-执行状态)。
 
