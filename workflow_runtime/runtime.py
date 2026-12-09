@@ -1,5 +1,6 @@
 """Durable submission, background execution and a draining async host lifetime."""
 import asyncio
+import json
 from collections.abc import AsyncIterator, Iterable
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import replace
@@ -89,7 +90,8 @@ class WorkflowRuntime(WorkflowReader):
             'cpu': self.cpu.snapshot() if self.cpu is not None else None,
         }
 
-    async def submit(self, topic: str, inputs: dict, *, workspace_root: Path | str | None = None) -> TaskHandle:
+    async def submit(self, topic: str, inputs: dict, *, workspace_root: Path | str | None = None,
+                     admission_metadata: dict | None = None) -> TaskHandle:
         with self._topics_lock:
             if self._closed:
                 raise WorkflowError('RUNTIME_CLOSED')
@@ -97,6 +99,15 @@ class WorkflowRuntime(WorkflowReader):
                 raise WorkflowError('UNKNOWN_TOPIC')
             definition, graph, policies = self._topics[topic]
         inputs = prepare_inputs(definition, inputs)
+        # Copy and redact caller metadata before the first await. It is evidence,
+        # never a workflow input, and commits atomically with task acceptance.
+        try:
+            if admission_metadata is not None and type(admission_metadata) is not dict:
+                raise ValueError
+            metadata = json.loads(encode_json(admission_metadata if admission_metadata is not None else {}))
+            metadata = EvidenceRedactor(policies.sensitive_values).value(metadata)
+        except (ValueError, TypeError, RecursionError) as exc:
+            raise WorkflowError('INVALID_ADMISSION_METADATA') from exc
         agents = load_node_definitions(definition, policies)
         required = definition.requires_workspace or any(needs_workspace(agent) for agent in agents.values())
         workspace = None
@@ -115,7 +126,7 @@ class WorkflowRuntime(WorkflowReader):
             guard = ExecutionGuard(policies.max_tokens)
             self._controls[ctx.task_id] = guard, definition
             try:
-                await self.lifecycle.accept(ctx, topic, evaluate=definition.evaluator is not None)
+                await self.lifecycle.accept(ctx, topic, evaluate=definition.evaluator is not None, metadata=metadata)
             except BaseException:
                 self._controls.pop(ctx.task_id, None)
                 raise

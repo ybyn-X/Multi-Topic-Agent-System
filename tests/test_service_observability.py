@@ -182,7 +182,10 @@ def test_http_lists_events_and_status_preserve_reader_results(service):
             await runtime.lifecycle.end_task(c, 'failed', failure={'code': 'TEST_FAILURE'})
             await runtime.journal.emit(a, Event('sample', {'answer': 'safe'}, model=True))
             listing = await (await client.get('/tasks?limit=2', headers=AUTH)).json()
-            assert listing == json.loads(json.dumps(asdict(await runtime.list_tasks(limit=2))))
+            expected_listing = json.loads(json.dumps(asdict(await runtime.list_tasks(limit=2))))
+            for item in expected_listing['tasks']:
+                item['session_id'] = None
+            assert listing == expected_listing
             assert listing['next_cursor']
             second = await (await client.get('/tasks', params={'limit': '2', 'cursor': listing['next_cursor']}, headers=AUTH)).json()
             assert [t['task_id'] for t in listing['tasks'] + second['tasks']] == ['c', 'b', 'a']
@@ -520,7 +523,8 @@ def test_global_stream_snapshot_multi_topic_updates_and_no_payload_leak(service,
                 assert (await client.post('/admin/reload', headers=AUTH)).status == 200
 
                 expected_keys = {'task_id', 'topic', 'status', 'active_node_keys',
-                                 'failure_code', 'failure_category', 'updated_at', 'workflow_healthy', 'nodes'}
+                                 'failure_code', 'failure_category', 'updated_at', 'workflow_healthy', 'nodes',
+                                 'session_id', 'accepted_at', 'started_at', 'ended_at'}
                 seen_updates: dict[str, list[dict]] = {}
                 status_updates = []
                 heartbeat_seen = False

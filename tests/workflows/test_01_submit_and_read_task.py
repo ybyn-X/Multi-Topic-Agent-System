@@ -1,5 +1,6 @@
 """A real blocked model separates durable acceptance from execution completion."""
 import asyncio
+import json
 from contextlib import closing
 from dataclasses import replace
 import sqlite3
@@ -137,13 +138,14 @@ def test_refused_acceptance_commit_has_no_handle_or_rows(tmp_path, single_topic,
     def deny_commit(self, db):
         proposed.append(db.execute('SELECT task_id FROM tasks').fetchone()[0])
         assert db.execute('SELECT kind FROM events').fetchone() == ('task.accepted',)
+        assert json.loads(db.execute('SELECT payload FROM events').fetchone()[0]) == {'session_id': 'atomic'}
         refuse_sqlite_commit(db)
 
     async def scenario():
         async with open_runtime([definition], tmp_path, policies=policies) as runtime:
             monkeypatch.setattr(SQLiteStore, '_commit', deny_commit)
             with pytest.raises(WorkflowError, match='STORE_UNAVAILABLE'):
-                await runtime.submit('echo', {'text': 'not accepted'})
+                await runtime.submit('echo', {'text': 'not accepted'}, admission_metadata={'session_id': 'atomic'})
             assert len(proposed) == 1 and not gate.entered.is_set()
             async with open_reader(tmp_path) as reader:
                 with pytest.raises(WorkflowError, match='TASK_NOT_FOUND'):
@@ -151,6 +153,36 @@ def test_refused_acceptance_commit_has_no_handle_or_rows(tmp_path, single_topic,
             with closing(sqlite3.connect(tmp_path / DATABASE)) as db:
                 assert db.execute('SELECT COUNT(*) FROM events').fetchone() == (0,)
 
+    asyncio.run(scenario())
+
+
+def test_admission_metadata_is_copied_redacted_and_isolated_from_inputs(tmp_path, single_topic, monkeypatch):
+    definition, policies, gate = single_topic
+    policies = replace(policies, sensitive_values=('private-key',))
+
+    async def scenario():
+        async with open_runtime([definition], tmp_path, policies=policies) as runtime:
+            gate.release.set()
+            for invalid in ([], 'text', {'bad': object()}, {'bad': float('nan')}, {1: 'bad'}):
+                with pytest.raises(WorkflowError, match='INVALID_ADMISSION_METADATA'):
+                    await runtime.submit('echo', {'text': 'ok'}, admission_metadata=invalid)
+            assert not (await runtime.list_tasks()).tasks
+            metadata = {'session_id': 'one', 'nested': {'value': ['private-key']}}
+            accept = runtime.lifecycle.accept
+
+            async def mutate_after_copy(*args, **kwargs):
+                metadata['nested']['value'].append('late mutation')
+                await accept(*args, **kwargs)
+
+            monkeypatch.setattr(runtime.lifecycle, 'accept', mutate_after_copy)
+            a = await runtime.submit('echo', {'text': 'first'}, admission_metadata=metadata)
+            b = await runtime.submit('echo', {'text': 'second'}, admission_metadata={'session_id': 'two'})
+            c = await runtime.submit('echo', {'text': 'third'})
+            for handle, expected, text in ((a, {'session_id': 'one', 'nested': {'value': ['[REDACTED]']}}, 'first'),
+                                           (b, {'session_id': 'two'}, 'second'), (c, {}, 'third')):
+                event, = (await runtime.events(handle.task_id, view='program', limit=1)).events
+                assert event.kind == 'task.accepted' and event.payload == expected
+                assert (await runtime.wait(handle.task_id)).result == {'answer': text}
     asyncio.run(scenario())
 
 

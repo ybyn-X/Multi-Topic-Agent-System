@@ -20,6 +20,7 @@ const failedNode: ProgressNode = {
 };
 const update: GlobalTaskUpdate = {
   task_id: 'private/task', topic: 'review', status: 'failed', active_node_keys: [],
+  session_id: 'shared-session', accepted_at: '2026-12-08T10:00:00Z',
   failure_code: 'NODE_FAILED', failure_category: 'agent_runtime', updated_at: '2026-12-08T10:00:01Z',
   workflow_healthy: true, nodes: [{ ...failedNode, node_key: 'prepare', node_run_id: 'r1', status: 'succeeded', failure: undefined }, failedNode],
 };
@@ -56,17 +57,48 @@ function elements(value: ReactNode): ReactElement<Record<string, unknown>>[] {
 }
 
 describe('V1-03 four-level drilldown', () => {
+  it('renders one chain per Session and binds every turn button to its own task', () => {
+    const summaries = [
+      { ...task({ task_id: 'first', accepted_at: '2026-12-09T10:00:00Z' }), session_id: 's1' },
+      { ...task({ task_id: 'second', accepted_at: '2026-12-09T10:01:00Z' }), session_id: 's1' },
+    ];
+    const selected: string[] = [];
+    const render = (tasks: typeof summaries) => Panorama({ lanes: groupByTopic(tasks), now: 0, live: true,
+      onSelect: id => selected.push(id) });
+    const tree = render(summaries);
+    const html = renderToStaticMarkup(tree);
+    expect(html.match(/<article/g)).toHaveLength(1);
+    expect(html).toContain('第 1 轮'); expect(html).toContain('第 2 轮');
+    const buttons = elements(tree).filter(el => el.type === 'button');
+    for (const button of buttons) (button.props.onClick as () => void)();
+    expect(selected).toEqual(['second', 'first', 'second']);
+    const separate = render([summaries[0], { ...summaries[1], session_id: 's2' }]);
+    expect(renderToStaticMarkup(separate).match(/<article/g)).toHaveLength(2);
+  });
+
+  it('keeps Session identity and acceptance ordering across stream updates and list polls', () => {
+    const first = { ...update, status: 'running', updated_at: '2026-12-09T10:00:00Z' };
+    const later = { ...first, updated_at: '2026-12-09T10:01:00Z' };
+    expect(mergeTaskSummaries([], { t: first })[0].accepted_at).toBe(update.accepted_at);
+    expect(mergeTaskSummaries([], { t: later })[0].accepted_at).toBe(update.accepted_at);
+    const summary = { ...task({ task_id: update.task_id, status: 'failed' }), session_id: update.session_id };
+    expect(mergeTaskSummaries([summary], { [update.task_id]: first })[0]).toEqual(summary);
+    expect(mergeTaskSummaries([summary], { [update.task_id]: update })[0].session_id).toBe(update.session_id);
+  });
+
   it('connects concurrent panorama → hover → chain DAG → node diagnostics and white-box steps', async () => {
-    const peer = { ...update, task_id: 'peer', status: 'running', nodes: [{ ...failedNode, status: 'running', failure: undefined }] };
+    const peer = { ...update, task_id: 'peer', session_id: 'peer-session', status: 'running', nodes: [{ ...failedNode, status: 'running', failure: undefined }] };
     let global = reduceGlobal(initialGlobalState, { event: 'task_update', data: peer });
     global = reduceGlobal(global, { event: 'task_update', data: { ...peer, task_id: 'other', topic: 'shipping' } });
     global = reduceGlobal(global, { event: 'task_update', data: update });
+    global = reduceGlobal(global, { event: 'task_update', data: { ...update, task_id: 'later-turn', status: 'succeeded', accepted_at: '2026-12-08T10:01:00Z', nodes: [] } });
     const lanes = groupByTopic(mergeTaskSummaries([], global.updates));
     let selection: { id: string; key?: string } | undefined;
     const panorama = Panorama({ lanes, now: Date.parse(update.updated_at), live: true, onSelect: (id, key) => { selection = { id, key }; } });
     const html = renderToStaticMarkup(panorama);
     expect(html).toContain('review 主题链路'); expect(html).toContain('shipping 主题链路');
     expect(html).toContain('已完成 1 / 已启动 2 个节点');
+    expect(html).toContain('已加载 2 轮'); expect(html).toContain('含异常轮次');
     expect(html).toContain('role="tooltip"'); expect(html).toContain('aria-describedby=');
     expect(html).toContain('模型额度耗尽'); expect(html).toContain('同主题 1 条同伴任务正常推进');
     expect(html).not.toContain('task-card'); expect(html).not.toContain('system prompt');

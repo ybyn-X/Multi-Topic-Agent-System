@@ -63,11 +63,24 @@ async def _activity_summary(runtime, activity):
         nodes.append(item)
     summary = {
         'task_id': task.task_id, 'topic': task.topic, 'status': task.status,
+        'session_id': await _session_id(runtime, task.task_id),
+        'accepted_at': task.accepted_at, 'started_at': task.started_at, 'ended_at': task.ended_at,
         'active_node_keys': sorted(n['node_key'] for n in nodes if n['status'] == 'running'),
         'failure_code': (task.failure or {}).get('code'), 'failure_category': task.failure_category,
         'updated_at': updated, 'workflow_healthy': workflow_healthy(task), 'nodes': nodes,
     }
     return EvidenceRedactor(runtime.policies.sensitive_values).value(summary)
+
+
+async def _session_id(runtime, task_id):
+    # Acceptance is the first program event and is immutable. Old tasks have no ID.
+    page = await runtime.events(task_id, view='program', limit=1)
+    value = page.events[0].payload.get('session_id') if page.events and page.events[0].kind == 'task.accepted' else None
+    return EvidenceRedactor(runtime.policies.sensitive_values).value(value) if isinstance(value, str) else None
+
+
+async def _task_summary(runtime, task):
+    return {**asdict(task), 'session_id': await _session_id(runtime, task.task_id)}
 
 
 def install_observability(app, runtime_key, status_details, snapshot_provider):
@@ -98,7 +111,9 @@ def install_observability(app, runtime_key, status_details, snapshot_provider):
         page = await request.app[runtime_key].list_tasks(
             status=query.get('status'), topic=query.get('topic'),
             limit=_integer(query.get('limit', '50')), cursor=query.get('cursor'))
-        return web.json_response(asdict(page))
+        runtime = request.app[runtime_key]
+        return web.json_response({'tasks': [await _task_summary(runtime, task) for task in page.tasks],
+                                  'next_cursor': page.next_cursor})
 
     async def events(request):
         view, after_seq, limit = _event_parameters(request)
@@ -128,7 +143,10 @@ def install_observability(app, runtime_key, status_details, snapshot_provider):
 
     async def status(request):
         _parameters(request, set())
-        return web.json_response(await build_status(request.app[runtime_key]))
+        runtime = request.app[runtime_key]
+        page = await runtime.list_tasks(limit=100)
+        return web.json_response({**await build_status(runtime),
+            'tasks': [await _task_summary(runtime, task) for task in page.tasks], 'next_cursor': page.next_cursor})
 
     async def diagnostics(request):
         _parameters(request, set())

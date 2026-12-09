@@ -137,6 +137,8 @@ pi -e $extension
 
 每轮经 `POST /tasks` 受理后，扩展消费带鉴权的 `GET /tasks/{id}/stream`，显示节点开始/完成/异常；终态从 `result.answer`、`result.final` 或完整 JSON 取得回复。后台任务号仅在内存中用于查询和取消，既不显示也不存入 pi 会话。进展不是模型逐 Token 输出，故障详情在全景观测台查看。
 
+扩展自动将 `ctx.sessionManager.getSessionId()` 作为 `session_id` 随每轮提交：重开同一会话和会话内 `/tree` 导航沿用宿主 ID，新建或 fork 到新会话使用宿主的新 ID。无需额外配置。全景台按 Topic → Session → 已加载轮次展示进度，每轮仍生成独立 task_id，点击某轮节点下钻到该轮的 DAG 与诊断。Session 关联不代替显式 history，也不启用中途 Steering 或自动压缩。
+
 TUI 中按 Esc / Ctrl+C，或执行 `/workflow-cancel`，会停止本地读取并调用服务取消接口。提交回执尚未返回时先等待回执再取消，避免丢失已受理任务。会话退出、切换和跳转会话树前也会取消在途任务。断流最多连接三次，按事件游标续接且不重复显示已有进展；持续失败会尝试取消。若受理响应丢失或取消未得到确认，按提示在全景观测台检查状态，不自动重发任务。
 
 历史使用 pi 当前 `getBranch()` 中成功回合的用户文本和最终回复重建，因此重启/恢复可续接，切换分支不会带入被放弃分支。失败或中断回合保留在 pi 对话中供查看，但不作为成功历史；它们可能已修改工作区文件，取消和分支切换不回滚文件。扩展不创建或复制工作区，同一目录的多个 pi 会话会共享文件。单会话同时只运行一轮。V1 只支持文本，附件明确拒绝；请求超过 64 KiB 时需开启新会话，不静默截断历史。此扩展的成功历史独立于 pi 模型上下文压缩，不把工具内部消息或其他 pi 原生模型回合混入工作流历史。树跳转使用不生成摘要的方式；`/compact` 等需要额外模型调用的操作不会提交新任务。每轮自动选择工作流适配器并禁用 pi 本地工具，模型及工具由选中的服务 Topic 决定。pi 中的 Token/费用为零占位，实际执行信息在观测台查看。
@@ -145,6 +147,6 @@ TUI 中按 Esc / Ctrl+C，或执行 `/workflow-cancel`，会停止本地读取�
 
 修改实现后运行 `python -m pytest -q`。端到端门禁为 `python -m pytest -q tests/workflows/test_11_verify_workflows_end_to_end.py`，跨平台 CI 要求它被实际收集且未跳过。
 
-pi 扩展运行 `npm --prefix integrations/pi run typecheck` 与 `npm --prefix integrations/pi test`。测试包含真实 pi 加载器和完整 AgentSession 的消息落盘、重开、分支及原生取消，以及本机 HTTP SSE 的分块 UTF-8、重连去重、提交中取消与终态处理；后端两轮文件及历史验证见 [test_service_conversation.py](../../tests/test_service_conversation.py)。`integrations/pi/` 不含 Python 文件，桥接不反向修改 `workflow_runtime/`。
+pi 扩展运行 `npm --prefix integrations/pi run typecheck` 与 `npm --prefix integrations/pi test`。测试包含真实 pi 加载器和完整 AgentSession 的消息落盘、重开后的稳定 Session ID、新会话隔离、分支及原生取消，以及本机 HTTP SSE 的分块 UTF-8、重连去重、提交中取消与终态处理；后端两轮文件、历史和服务重启后的 Session 关联验证见 [test_service_conversation.py](../../tests/test_service_conversation.py)。`integrations/pi/` 不含 Python 文件，只调用服务协议；运行器的通用受理元数据契约见[任务受理](task-execution.md#task-002-提交与受理)。
 
 本指南的普通 Python、TOML 和命令行代码块用于使用说明，不由文档检查器自动执行。直接执行的文档断言目前见[知识检查 CLI](knowledge-cli.md)，运行库行为由各规范关联的测试验证。

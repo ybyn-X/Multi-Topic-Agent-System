@@ -36,33 +36,41 @@ export function Panorama({ lanes, onSelect, now, live, configuredTopics }: Props
         {Object.entries(lane.totals ?? lane.counts).map(([status, count]) => <span key={status} className={`pill s-${status}`}>{STATUS_TEXT[status] ?? status} {count}</span>)}
       </div></header>
       {!lane.tasks.length && <p className="muted">该主题暂无任务</p>}
-      {lane.tasks.map((task, index) => {
-        const nodes = task.nodes ?? [];
-        const completed = nodes.filter((n) => n.status === 'succeeded').length;
-        return <article key={task.task_id} className={`chain s-${task.status}`}>
-          <div className="chain-head">
-            <button className="chain-open" onClick={() => onSelect(task.task_id)} aria-label={`展开 ${lane.topic} 链路 ${index + 1}`}>
-              链路 {index + 1} <span className={`pill s-${task.status}`}>{STATUS_TEXT[task.status] ?? task.status}</span> <span aria-hidden="true">↗</span>
-            </button>
-            <span className="muted">{new Date(task.accepted_at).toLocaleTimeString()} · 耗时 {formatDuration(durationMs(task.started_at ?? task.accepted_at, task.ended_at, now))}</span>
-            <span className="muted">{nodes.length ? `已完成 ${completed} / 已启动 ${nodes.length} 个节点` : '尚无节点摘要，展开查看链路'}</span>
-          </div>
-          <ol className="node-progress" aria-label={`${lane.topic} 节点进度`}>
-            {nodes.map((node) => {
-              const tooltipId = `hover-${encodeURIComponent(task.task_id)}-${encodeURIComponent(node.node_run_id)}`;
-              return <li key={node.node_run_id} className={`progress-stage n-${node.status}`}>
-                <button onClick={() => onSelect(task.task_id, node.node_key)} aria-describedby={node.status === 'failed' ? tooltipId : undefined}>
-                  <span>{node.status === 'failed' ? '!' : node.status === 'succeeded' ? '✓' : '●'}</span>
-                  <strong>{node.node_key}</strong><small>{STATUS_TEXT[node.status] ?? node.status}</small>
-                </button>
-                {node.status === 'failed' && <div className="failure-hover" id={tooltipId} role="tooltip">
-                  <FailureHover task={task} node={node} peers={lane.tasks} live={live} />
-                </div>}
-              </li>;
-            })}
-          </ol>
-        </article>;
-      })}
+      {lane.sessions.map((session, index) => <article key={session.key} className={`chain s-${session.latest.status} ${session.alarm ? 'alarm' : ''}`} aria-label={`${lane.topic} 会话链路 ${index + 1}`}>
+        <div className="chain-head">
+          <button className="chain-open" onClick={() => onSelect(session.latest.task_id)} aria-label={`展开 ${lane.topic} 链路 ${index + 1}`}>
+            会话链路 {index + 1} · 已加载 {session.turns.length} 轮 <span className={`pill s-${session.latest.status}`}>最新轮：{STATUS_TEXT[session.latest.status] ?? session.latest.status}</span> <span aria-hidden="true">↗</span>
+          </button>
+          {session.alarm && <span className="pill s-failed">含异常轮次</span>}
+        </div>
+        {session.turns.map((task, turnIndex) => {
+          const nodes = task.nodes ?? [];
+          const completed = nodes.filter((n) => n.status === 'succeeded').length;
+          return <section key={task.task_id} aria-label={`第 ${turnIndex + 1} 轮`}>
+            <div className="chain-head">
+              <button className="chain-open" onClick={() => onSelect(task.task_id)} aria-label={`展开 ${lane.topic} 链路 ${index + 1} 第 ${turnIndex + 1} 轮`}>
+                第 {turnIndex + 1} 轮 <span className={`pill s-${task.status}`}>{STATUS_TEXT[task.status] ?? task.status}</span> <span aria-hidden="true">↗</span>
+              </button>
+              <span className="muted">{new Date(task.accepted_at).toLocaleTimeString()} · 耗时 {formatDuration(durationMs(task.started_at ?? task.accepted_at, task.ended_at, now))}</span>
+              <span className="muted">{nodes.length ? `已完成 ${completed} / 已启动 ${nodes.length} 个节点` : '尚无节点摘要，展开查看链路'}</span>
+            </div>
+            <ol className="node-progress" aria-label={`${lane.topic} 第 ${turnIndex + 1} 轮节点进度`}>
+              {nodes.map((node) => {
+                const tooltipId = `hover-${encodeURIComponent(task.task_id)}-${encodeURIComponent(node.node_run_id)}`;
+                return <li key={node.node_run_id} className={`progress-stage n-${node.status}`}>
+                  <button onClick={() => onSelect(task.task_id, node.node_key)} aria-describedby={node.status === 'failed' ? tooltipId : undefined}>
+                    <span>{node.status === 'failed' ? '!' : node.status === 'succeeded' ? '✓' : '●'}</span>
+                    <strong>{node.node_key}</strong><small>{STATUS_TEXT[node.status] ?? node.status}</small>
+                  </button>
+                  {node.status === 'failed' && <div className="failure-hover" id={tooltipId} role="tooltip">
+                    <FailureHover task={task} node={node} peers={lane.tasks} live={live} />
+                  </div>}
+                </li>;
+              })}
+            </ol>
+          </section>;
+        })}
+      </article>)}
     </section>)}
   </div>;
 }

@@ -25,7 +25,7 @@
 
 ## TASK-002 提交与受理
 
-`await runtime.submit(topic, inputs, *, workspace_root=None)` 返回 TaskHandle。
+`await runtime.submit(topic, inputs, *, workspace_root=None, admission_metadata=None)` 返回 TaskHandle。
 
 | 输入 | 约束 |
 | --- | --- |
@@ -33,8 +33,11 @@
 | inputs | dict，键集合必须与主题 input_fields 完全相同，不能缺项或多项 |
 | 字段值 | Python 类型必须与声明完全一致，例如 bool 不按 int 接受；值须可编码为 JSON，不接受 NaN、Infinity 等非有限数字 |
 | workspace_root | 使用内置文件／shell 工具或主题声明 requires_workspace 时必填；提供时必须指向已存在目录，不能是空字符串或文件 |
+| admission_metadata | 可选 JSON 字典，在首个 await 前复制并按 sensitive_values 脱敏，写入 task.accepted 负载；不参与主题输入、模型上下文或调度。非法类型、非字符串键、非有限数等返回 INVALID_ADMISSION_METADATA，受理前拒绝 |
 
 受理成功先持久化任务与对应事件，再返回句柄，不等待模型完成。TaskHandle 只有 task_id 和 topic 两个字符串字段；调用方不能据此判断任务已经成功。
+
+受理元数据与任务行在同一事务提交；提交失败时两者一起回滚，不出现任务已受理但关联标识尚未补写的窗口。省略时 task.accepted 负载仍为 `{}`。HTTP Session 标识的校验与投影由[服务层](deployment.md#deploy-003-提交查询和重启验收)负责，运行库只保存 JSON 证据；SQLite schema 和 user_version 保持为 1。
 
 相同主题和输入提交两次会创建不同 task_id，不提供按输入自动去重。未知主题、输入非法或工作区非法时，在受理前拒绝，不创建该任务及其事件。受理事务不能提交时，不返回表示成功受理的句柄。
 
@@ -124,7 +127,7 @@ accepted | running → interrupted（宿主接管时）
 | 观察位置 | code 或异常 | 含义 |
 | --- | --- | --- |
 | submit 抛错 | RUNTIME_CLOSED | 宿主已关闭受理 |
-| submit 抛错 | UNKNOWN_TOPIC / INVALID_INPUT / INVALID_WORKSPACE | 受理前校验失败，不创建该任务 |
+| submit 抛错 | UNKNOWN_TOPIC / INVALID_INPUT / INVALID_WORKSPACE / INVALID_ADMISSION_METADATA | 受理前校验失败，不创建该任务 |
 | get、wait、events 抛错 | TASK_NOT_FOUND | 查询不到该任务；events 的分页参数还须先合法 |
 | events、list_tasks 抛错 | INVALID_PAGE | 视图、筛选、游标或页长非法 |
 | 打开写宿主时抛错 | STORE_IN_USE | 同目录已有写宿主 |

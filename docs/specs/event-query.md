@@ -21,6 +21,8 @@ HTTP 服务通过 `GET /tasks/{id}/events` 原样返回 EventPage，并通过 `G
 
 ## EVENT-002 返回字段与关联
 
+`task.accepted` 是每个任务的首个 program 事件，其负载可包含调用方提交的脱敏 `admission_metadata`，与任务行原子持久化。服务层用其中的 `session_id` 关联多轮任务；旧任务或未传标识的任务不含该键。字段不进入模型输入，也不增加数据库表，提交契约见[任务受理](task-execution.md#task-002-提交与受理)。
+
 | EventRecord 字段 | 类型与用途 |
 | --- | --- |
 | task_id、seq | 字符串任务号、整数序号，定位同一任务中的事件 |

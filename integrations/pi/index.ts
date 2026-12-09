@@ -148,7 +148,7 @@ export default function workflowBridge(pi: ExtensionAPI) {
       if (!model || !await pi.setModel(model)) throw new BridgeError("工作流适配器不可用，请重载扩展。");
       if (preparing !== reservation) throw new BridgeError("本轮已中断。");
       pi.setActiveTools([]);
-      pending = { ...binding, history, text: event.text };
+      pending = { ...binding, session_id: ctx.sessionManager.getSessionId(), history, text: event.text };
       return { action: "transform", text: service.redact(event.text) };
     } catch (error) {
       ctx.ui.notify(error instanceof BridgeError ? error.message : "无法准备工作流请求，请检查服务配置。", "error");

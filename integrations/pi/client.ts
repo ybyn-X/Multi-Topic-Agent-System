@@ -1,6 +1,6 @@
 export class BridgeError extends Error {}
 export type Message = { role: "user" | "assistant"; content: string };
-export type Turn = { topic: string; workspace: string; text: string; history: Message[] };
+export type Turn = { topic: string; session_id: string; workspace: string; text: string; history: Message[] };
 type Frame = { event: string; data: unknown; id?: string };
 type Task = { status: string; result?: unknown };
 
