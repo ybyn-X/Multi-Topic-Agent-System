@@ -8,6 +8,7 @@ interface Props {
   onSelect: (taskId: string, nodeKey?: string) => void;
   now: number;
   live: boolean;
+  configuredTopics?: string[];
 }
 
 export function FailureHover({ task, node, peers, live }: {
@@ -26,7 +27,8 @@ export function FailureHover({ task, node, peers, live }: {
 }
 
 /** The default view is the concurrent chain panorama; no task needs selecting. */
-export function Panorama({ lanes, onSelect, now, live }: Props) {
+export function Panorama({ lanes, onSelect, now, live, configuredTopics }: Props) {
+  if (configuredTopics?.length === 0) return <><div className="empty" role="status">当前尚未配置 Topic 主题。请配置 config/topics/ 下的主题或 workflow_modules 后重载服务。</div>{lanes.length > 0 && <Panorama lanes={lanes} onSelect={onSelect} now={now} live={live} />}</>;
   if (!lanes.length) return <div className="empty">暂无任务或匹配的主题。</div>;
   return <div className="panorama">
     {lanes.map((lane) => <section key={lane.topic} className={`topic-lane ${lane.alarm ? 'alarm' : ''}`} aria-label={`${lane.topic} 主题链路`}>

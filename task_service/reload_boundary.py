@@ -1,14 +1,13 @@
 """Explicit reload boundaries for deployment settings and derived host resources."""
 from dataclasses import dataclass
 from pathlib import Path
-import re
 import tomllib
 
 from workflow_runtime import RuntimeLimits, RuntimePolicies
 
 
 SETTING_BOUNDARIES = {
-    "agent": "reloadable", "default_agent": "reloadable", "routes_file": "reloadable",
+    "default_topic": "reloadable", "routes_file": "reloadable",
     "workflow_modules": "reloadable",
     "port": "startup", "state_dir": "startup", "config_dir": "startup", "ui_dist_dir": "startup",
     "io_active_limit": "startup", "io_queue_limit": "startup",
@@ -19,7 +18,7 @@ STARTUP_ONLY_SETTINGS = frozenset(key for key, value in SETTING_BOUNDARIES.items
 STARTUP_ONLY_RESOURCES = frozenset({"writer_lock", "sqlite_path"})
 RELOADABLE_SOURCES = (
     "agents/*/config.toml", "agents/*/SOUL.md", "referenced SKILL.md", "defaults.toml",
-    "routes.toml or routes_file", "workflow_modules",
+    "routes.toml or routes_file", "topics/*.toml", "workflow_modules",
 )
 
 
@@ -29,8 +28,7 @@ class ServiceSettings:
     config_dir: Path | None = None
     routes_file: Path | None = None
     ui_dist_dir: Path | None = None
-    agent: str | None = None
-    default_agent: str | None = None
+    default_topic: str | None = None
     workflow_modules: tuple[str, ...] = ()
     port: int = 8765
     io_active_limit: int = 4
@@ -39,10 +37,6 @@ class ServiceSettings:
     node_timeout_seconds: float | None = None
     recursion_limit: int | None = None
     max_tokens: int | None = None
-
-    @property
-    def selected_agent(self):
-        return self.default_agent if self.default_agent is not None else self.agent
 
 
 def parse_workflow_module_ref(reference: str) -> tuple[str, str]:
@@ -77,11 +71,8 @@ def read_settings(path: Path) -> ServiceSettings:
             parse_workflow_module_ref(ref)
         values["workflow_modules"] = tuple(raw_modules)
     settings = ServiceSettings(**values)
-    for name in (settings.agent, settings.default_agent):
-        if name is not None and (not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", name)):
-            raise ValueError("Invalid default agent")
-    if settings.selected_agent is None:
-        raise ValueError("agent or default_agent is required")
+    if settings.default_topic is not None and (not isinstance(settings.default_topic, str) or not settings.default_topic.strip()):
+        raise ValueError("Invalid default topic")
     if type(settings.port) is not int or not 1 <= settings.port <= 65535:
         raise ValueError("port must be between 1 and 65535")
     RuntimeLimits(settings.io_active_limit, settings.io_queue_limit)

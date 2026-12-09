@@ -57,7 +57,7 @@ function Observatory({ config, onApply, topologyOverride }: {
           <label>筛选 Topic <input value={topicFilter} onChange={(e) => setTopicFilter(e.target.value)} placeholder="全部主题" /></label>
         </div>
         {client && global.connection.state !== 'open' && <p className="feed-notice" role="status">全景流{global.connection.state === 'failed' ? '不可用' : '连接中'}，任务状态继续轮询；节点摘要可能滞后。</p>}
-        {client ? <Panorama lanes={lanes} now={now} live={global.connection.state === 'open'} onSelect={(taskId, nodeKey) => setSelection({ taskId, nodeKey })} />
+        {client ? <Panorama lanes={lanes} configuredTopics={topics.error ? undefined : topics.data?.topics} now={now} live={global.connection.state === 'open'} onSelect={(taskId, nodeKey) => setSelection({ taskId, nodeKey })} />
           : <div className="empty">输入服务令牌后点击「连接」，即可查看各主题的并发链路。令牌仅保存在页面内存。</div>}
       </>}
     </main>

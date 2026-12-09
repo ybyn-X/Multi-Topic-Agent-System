@@ -17,7 +17,7 @@
 
 ## 一次任务的执行流程
 
-[单机部署入口](../specs/deployment.md)位于 `task_service`，作为库的调用方运行一个长期存活的宿主。它发现全部 Agent 并注册同名的单节点主题，将 HTTP 提交和查询交给现有运行器。`task_service/registry.py` 负责私有配置副本与完整组装校验，`reload_boundary.py` 明确热重载和启动配置边界；运行器的 `sync_topics` 只负责校验并原子替换主题集合。服务在同一事件循环内切换默认主题和查询摘要，已进入受理的任务持有旧版本。工厂与运行库均可继续独立使用。`task_service/observability.py` 将只读列表、事件和概览暴露给 HTTP，并以持久事件轮询实现 SSE；终态后排空事件尾页，客户端断开和宿主关闭时清理流请求。
+[单机部署入口](../specs/deployment.md)位于 `task_service`，作为库的调用方运行一个长期存活的宿主。它发现并验证 Agent 组件，仅注册 `config_dir/topics/*.toml` 与 `workflow_modules` 显式声明的 Topic，将 HTTP 提交和查询交给现有运行器。`task_service/registry.py` 负责私有配置副本与完整组装校验，`reload_boundary.py` 明确热重载和启动配置边界；运行器的 `sync_topics` 只负责校验并原子替换主题集合。服务在同一事件循环内切换默认主题和查询摘要，已进入受理的任务持有旧版本。工厂与运行库均可继续独立使用。`task_service/observability.py` 将只读列表、事件和概览暴露给 HTTP，并以持久事件轮询实现 SSE；终态后排空事件尾页，客户端断开和宿主关闭时清理流请求。
 
 [常驻服务启动器](../../deploy/start.py)属于部署层（`installer`）。它可以导入服务层来启动应用；服务层保持独立，不可反向导入部署层。
 

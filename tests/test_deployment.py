@@ -22,11 +22,11 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 
-from task_service.__main__ import RUNTIME, agent_topic, application
+from task_service.__main__ import RUNTIME, application
 from task_service.reload_boundary import (
     ServiceSettings, SETTING_BOUNDARIES, STARTUP_ONLY_SETTINGS, STARTUP_ONLY_RESOURCES, read_settings,
 )
-from workflow_runtime import RuntimePolicies, WorkflowError, open_runtime
+from workflow_runtime import InputBinding, NodeSpec, RuntimePolicies, WorkflowDefinition, WorkflowError, open_runtime
 
 
 class SnapshotModel(BaseChatModel):
@@ -55,18 +55,56 @@ def write_agent(config, name, version="v1"):
     return directory
 
 
+def reply_workflow(name):
+    node = NodeSpec("reply", name,
+        input_adapter=lambda inputs: {"messages": [*inputs["history"], ("user", inputs["text"])]},
+        output_adapter=lambda state: {"answer": state["messages"][-1].content},
+        input_bindings=(InputBinding("text", "text"), InputBinding("history", "history")),
+        output_fields=("answer",))
+    return WorkflowDefinition(name, {"text": str, "history": list}, (node,), lambda outputs: outputs["reply"])
+
+
+def write_reply_topic(config, name):
+    directory = config / "topics"
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / f"{name}.toml"
+    path.write_text(f'''topic = "{name}"
+result_node = "reply"
+edges = []
+[input_fields]
+text = "str"
+history = "list"
+[[nodes]]
+key = "reply"
+agent = "{name}"
+input_bindings = [{{name="text", field="text"}}, {{name="history", field="history"}}]
+output_fields = ["answer"]
+prompt_template = "{{text}}"
+history_binding = "history"
+''', encoding="utf-8")
+    return path
+
+
+def write_agent_and_topic(config, name, version="v1"):
+    directory = write_agent(config, name, version)
+    write_reply_topic(config, name)
+    return directory
+
+
 def test_reload_boundaries_cover_every_setting(tmp_path):
     assert {field.name for field in fields(ServiceSettings)} == SETTING_BOUNDARIES.keys()
     assert STARTUP_ONLY_SETTINGS == {"port", "state_dir", "config_dir", "ui_dist_dir", "io_active_limit", "io_queue_limit",
                                      "task_timeout_seconds", "node_timeout_seconds", "recursion_limit", "max_tokens"}
     assert STARTUP_ONLY_RESOURCES == {"writer_lock", "sqlite_path"}
     settings = tmp_path / "service.toml"
-    settings.write_text('agent="shipping"\nstate_dir="state"', encoding="utf-8")
-    assert read_settings(settings).selected_agent == "shipping"
-    settings.write_text('agent="shipping"\ndefault_agent="general"\nstate_dir="state"', encoding="utf-8")
-    assert read_settings(settings).selected_agent == "general"
-    settings.write_text('default_agent="general"\nstate_dir="state"', encoding="utf-8")
-    assert read_settings(settings).selected_agent == "general"
+    settings.write_text('state_dir="state"', encoding="utf-8")
+    assert read_settings(settings).default_topic is None
+    settings.write_text('default_topic="general"\nstate_dir="state"', encoding="utf-8")
+    assert read_settings(settings).default_topic == "general"
+    for old_key in ("agent", "default_agent"):
+        settings.write_text(f'{old_key}="shipping"\nstate_dir="state"', encoding="utf-8")
+        with pytest.raises(ValueError, match="Unknown deployment settings"):
+            read_settings(settings)
 
 
 def test_prepare_snapshot_handles_unresolved_temp_root(tmp_path, monkeypatch):
@@ -74,7 +112,7 @@ def test_prepare_snapshot_handles_unresolved_temp_root(tmp_path, monkeypatch):
     from task_service import registry
 
     config = tmp_path / "config"
-    write_agent(config, "shipping")
+    write_agent_and_topic(config, "shipping")
     real_temp = tmp_path / "temp-target"
     real_temp.mkdir()
 
@@ -101,10 +139,10 @@ def test_prepare_snapshot_handles_unresolved_temp_root(tmp_path, monkeypatch):
 
 def test_service_reload_preserves_inflight_and_last_good_snapshot(tmp_path, monkeypatch):
     config = tmp_path / "config"
-    shipping = write_agent(config, "shipping")
-    general = write_agent(config, "general")
+    shipping = write_agent_and_topic(config, "shipping")
+    general = write_agent_and_topic(config, "general")
     settings = tmp_path / "service.toml"
-    base = 'agent="shipping"\nstate_dir="state"\nconfig_dir="config"\n'
+    base = 'default_topic="shipping"\nstate_dir="state"\nconfig_dir="config"\n'
     settings.write_text(base, encoding="utf-8")
     monkeypatch.setenv("TASK_API_TOKEN", "private-token")
     auth = {"Authorization": "Bearer private-token"}
@@ -133,9 +171,9 @@ def test_service_reload_preserves_inflight_and_last_good_snapshot(tmp_path, monk
             pending = asyncio.create_task(client.post("/tasks", json={"text": "old"}, headers=auth))
             try:
                 await asyncio.wait_for(accepted.wait(), 5)
-                newcomer = write_agent(config, "newcomer", "v2")
-                write_agent(config, "shipping", "v2")
-                settings.write_text(base + 'default_agent="newcomer"\n', encoding="utf-8")
+                newcomer = write_agent_and_topic(config, "newcomer", "v2")
+                write_agent_and_topic(config, "shipping", "v2")
+                settings.write_text(base.replace('default_topic="shipping"', 'default_topic="newcomer"'), encoding="utf-8")
                 response = await client.post("/admin/reload", headers=auth)
                 reload = await response.json()
                 assert response.status == 200 and reload["reloaded"]
@@ -143,7 +181,8 @@ def test_service_reload_preserves_inflight_and_last_good_snapshot(tmp_path, monk
                 assert reload["agents"] == ["general", "newcomer", "shipping"]
                 # Remove the old Agent before its accepted task has assembled any component.
                 shutil.rmtree(shipping)
-                settings.write_text(base + 'default_agent="newcomer"\nport=9999\nio_active_limit=1\n'
+                (config / "topics/shipping.toml").unlink()
+                settings.write_text(base.replace('default_topic="shipping"', 'default_topic="newcomer"') + 'port=9999\nio_active_limit=1\n'
                                     'io_queue_limit=0\n', encoding="utf-8")
                 reload = await (await client.post("/admin/reload", headers=auth)).json()
                 assert reload["revision"] == 3
@@ -184,9 +223,9 @@ def test_service_reload_preserves_inflight_and_last_good_snapshot(tmp_path, monk
             await submit_new()
             assert await (await client.get("/topics", headers=auth)).json() == topics
             # All startup-only settings remain tied to the original host.
-            write_agent(config, "general")
-            write_agent(config, "newcomer", "v2")
-            settings.write_text('default_agent="newcomer"\nstate_dir="elsewhere"\nconfig_dir="missing"\n',
+            write_agent_and_topic(config, "general")
+            write_agent_and_topic(config, "newcomer", "v2")
+            settings.write_text('default_topic="newcomer"\nstate_dir="elsewhere"\nconfig_dir="missing"\n',
                                 encoding="utf-8")
             reload = await (await client.post("/admin/reload", headers=auth)).json()
             assert reload["restart_required"] == ["config_dir", "state_dir"]
@@ -199,14 +238,14 @@ def test_service_reload_preserves_inflight_and_last_good_snapshot(tmp_path, monk
 
 def test_runtime_topic_refresh_is_atomic_across_threads(tmp_path):
     config = tmp_path / "config"
-    write_agent(config, "shipping")
-    write_agent(config, "general")
+    write_agent_and_topic(config, "shipping")
+    write_agent_and_topic(config, "general")
 
     async def scenario():
-        async with open_runtime([agent_topic("shipping")], tmp_path / "data",
+        async with open_runtime([reply_workflow("shipping")], tmp_path / "data",
                                 policies=RuntimePolicies(config_dir=config)) as runtime:
-            shipping = agent_topic("shipping")
-            general = agent_topic("general")
+            shipping = reply_workflow("shipping")
+            general = reply_workflow("general")
             ready, release = asyncio.Event(), asyncio.Event()
             accept = runtime.lifecycle.accept
 
@@ -222,7 +261,7 @@ def test_runtime_topic_refresh_is_atomic_across_threads(tmp_path):
                 await asyncio.to_thread(runtime.sync_topics, [general])
                 assert runtime.topics == ("general",)
                 for invalid in ([general, general], [shipping, replace(general, nodes=())],
-                                [shipping, agent_topic("missing")]):
+                                [shipping, reply_workflow("missing")]):
                     with pytest.raises(ValueError):
                         await asyncio.to_thread(runtime.sync_topics, invalid)
                     assert runtime.topics == ("general",)
@@ -245,9 +284,9 @@ def test_invalid_reload_keeps_executable_config(tmp_path, monkeypatch, broken):
     from agent_factory import AgentFactory
 
     config = tmp_path / "config"
-    directory = write_agent(config, "shipping")
+    directory = write_agent_and_topic(config, "shipping")
     settings = tmp_path / "service.toml"
-    settings.write_text('agent="shipping"\nstate_dir="state"\nconfig_dir="config"\n', encoding="utf-8")
+    settings.write_text('default_topic="shipping"\nstate_dir="state"\nconfig_dir="config"\n', encoding="utf-8")
     monkeypatch.setenv("TASK_API_TOKEN", "local-token")
     auth = {"Authorization": "Bearer local-token"}
 
@@ -433,7 +472,8 @@ def test_installed_task_service_survives_restart(tmp_path):
                     assert record["status"] == "succeeded" and record["result"] == {"answer": "0 元"}, record
                 with service(env, client):
                     assert client.get(location, headers=auth).json() == record
-                assert [call["role"] for call in calls] == ["user", "tool"]
+                assert [call["role"] for call in calls] == ["user", "tool", "user", "tool"]
+                assert [node["node_key"] for node in record["nodes"]] == ["quote", "explain"]
                 print(f"Restart verified: task_id={handle['task_id']} result={record['result']}")
         finally:
             model.shutdown()
@@ -442,7 +482,7 @@ def test_installed_task_service_survives_restart(tmp_path):
 
 def test_static_ui_hosting_and_api_auth_isolation(tmp_path, monkeypatch):
     config = tmp_path / "config"
-    write_agent(config, "shipping")
+    write_agent_and_topic(config, "shipping")
     ui_dist = tmp_path / "ui_dist"
     (ui_dist / "assets").mkdir(parents=True)
     (ui_dist / "index.html").write_text("<!doctype html><div id='root'>observatory</div>", encoding="utf-8")
@@ -450,7 +490,7 @@ def test_static_ui_hosting_and_api_auth_isolation(tmp_path, monkeypatch):
     (tmp_path / "secret.txt").write_text("outside-ui-root", encoding="utf-8")
     settings = tmp_path / "service.toml"
     settings.write_text(
-        'agent="shipping"\nstate_dir="state"\nconfig_dir="config"\nui_dist_dir="ui_dist"\n',
+        'default_topic="shipping"\nstate_dir="state"\nconfig_dir="config"\nui_dist_dir="ui_dist"\n',
         encoding="utf-8",
     )
     monkeypatch.setenv("TASK_API_TOKEN", "ui-test-token")
@@ -507,7 +547,7 @@ def test_static_ui_hosting_and_api_auth_isolation(tmp_path, monkeypatch):
 
             # Modifying startup-only ui_dist_dir is reported in restart_required on reload
             settings.write_text(
-                'agent="shipping"\nstate_dir="state"\nconfig_dir="config"\nui_dist_dir="ui_dist_v2"\n',
+                'default_topic="shipping"\nstate_dir="state"\nconfig_dir="config"\nui_dist_dir="ui_dist_v2"\n',
                 encoding="utf-8",
             )
             reloaded = await (await client.post("/admin/reload", headers=auth)).json()
@@ -519,10 +559,10 @@ def test_static_ui_hosting_and_api_auth_isolation(tmp_path, monkeypatch):
 
 def test_missing_static_ui_falls_back_to_api_only_mode(tmp_path, monkeypatch):
     config = tmp_path / "config"
-    write_agent(config, "shipping")
+    write_agent_and_topic(config, "shipping")
     settings = tmp_path / "service.toml"
     settings.write_text(
-        'agent="shipping"\nstate_dir="state"\nconfig_dir="config"\nui_dist_dir="missing_dist"\n',
+        'default_topic="shipping"\nstate_dir="state"\nconfig_dir="config"\nui_dist_dir="missing_dist"\n',
         encoding="utf-8",
     )
     monkeypatch.setenv("TASK_API_TOKEN", "api-only-token")

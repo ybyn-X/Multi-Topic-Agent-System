@@ -10,7 +10,7 @@ import pytest
 
 from task_service.__main__ import RUNTIME, application
 from task_service import observability
-from tests.test_deployment import write_agent
+from tests.test_deployment import write_agent_and_topic
 from workflow_runtime.contracts import StoreUnavailable
 from workflow_runtime.journal import Event, RunContext
 
@@ -21,10 +21,10 @@ AUTH = {'Authorization': 'Bearer local-observe-token'}
 @pytest.fixture
 def service(tmp_path, monkeypatch):
     config = tmp_path / 'config'
-    write_agent(config, 'shipping')
-    write_agent(config, 'general')
+    write_agent_and_topic(config, 'shipping')
+    write_agent_and_topic(config, 'general')
     settings = tmp_path / 'service.toml'
-    settings.write_text('agent="shipping"\nconfig_dir="config"\nstate_dir="state"\n', encoding='utf-8')
+    settings.write_text('default_topic="shipping"\nconfig_dir="config"\nstate_dir="state"\n', encoding='utf-8')
     monkeypatch.setenv('TASK_API_TOKEN', 'local-observe-token')
     monkeypatch.setattr(observability, 'POLL_SECONDS', 0.01)
     monkeypatch.setattr(observability, 'HEARTBEAT_SECONDS', 0.03)

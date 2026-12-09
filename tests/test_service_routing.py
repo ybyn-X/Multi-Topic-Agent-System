@@ -1,4 +1,4 @@
-"""HTTP routing compatibility, deterministic rules and transactional reload."""
+"""Explicit HTTP Topic routing, deterministic rules and transactional reload."""
 import asyncio
 from contextlib import ExitStack
 import json
@@ -12,16 +12,16 @@ from agent_factory import AgentFactory
 from task_service.__main__ import RUNTIME, application
 from task_service.registry import prepare_snapshot
 from task_service.routing import parse_rules
-from tests.test_deployment import write_agent
+from tests.test_deployment import write_agent_and_topic
 
 
 @pytest.fixture
 def service_files(tmp_path, monkeypatch):
     config = tmp_path / "config"
-    write_agent(config, "shipping")
-    write_agent(config, "general")
+    write_agent_and_topic(config, "shipping")
+    write_agent_and_topic(config, "general")
     settings = tmp_path / "service.toml"
-    settings.write_text('agent="shipping"\nstate_dir="state"\nconfig_dir="config"\n', encoding="utf-8")
+    settings.write_text('default_topic="shipping"\nstate_dir="state"\nconfig_dir="config"\n', encoding="utf-8")
     monkeypatch.setenv("TASK_API_TOKEN", "private-token")
     return config, settings, {"Authorization": "Bearer private-token"}
 
@@ -38,27 +38,25 @@ async def submit(client, auth, body, expected):
     return handle
 
 
-def test_explicit_routing_and_legacy_submission(service_files):
+def test_explicit_routing_and_default_submission(service_files):
     config, settings, auth = service_files
 
     async def scenario():
         app, _ = application(settings)
         async with TestClient(TestServer(app)) as client:
             await submit(client, auth, {"text": "hello"}, {"mode": "default", "topic": "shipping"})
-            for fields in ({"agent": "general"}, {"topic": "general"}, {"agent": "general", "topic": "general"}):
-                await submit(client, auth, {"text": "hello", **fields}, {"mode": "explicit", "topic": "general"})
+            await submit(client, auth, {"text": "hello", "topic": "general"}, {"mode": "explicit", "topic": "general"})
             workspace = settings.parent / "state/workspaces"
             before = set(workspace.iterdir())
-            cases = [({"agent": "missing"}, "UNKNOWN_TOPIC"), ({"topic": "missing"}, "UNKNOWN_TOPIC"),
-                     ({"agent": "general", "topic": "shipping"}, "CONFLICTING_ROUTE"),
-                     ({"agent": None}, "INVALID_ROUTE"), ({"topic": []}, "INVALID_ROUTE"),
-                     ({"agent": ""}, "INVALID_ROUTE"), ({"extra": "value"}, "EXPECTED_TEXT")]
+            cases = [({"agent": "general"}, "EXPECTED_TEXT"), ({"topic": "missing"}, "UNKNOWN_TOPIC"),
+                     ({"topic": None}, "INVALID_ROUTE"), ({"topic": []}, "INVALID_ROUTE"),
+                     ({"topic": ""}, "INVALID_ROUTE"), ({"extra": "value"}, "EXPECTED_TEXT")]
             for fields, code in cases:
                 response = await client.post("/tasks", json={"text": "hello", **fields}, headers=auth)
                 assert response.status == 400
                 assert await response.json() == {"error": code}
             assert set(workspace.iterdir()) == before
-            assert (await client.post("/tasks", json={"text": "hello", "agent": "general"})).status == 401
+            assert (await client.post("/tasks", json={"text": "hello", "topic": "general"})).status == 401
 
     asyncio.run(scenario())
 
@@ -69,7 +67,7 @@ def test_rule_reload_priority_matching_and_safe_logs(service_files, caplog):
     rules = '''[[rules]]
 id="prefix-first"
 priority=10
-agent="general"
+topic="general"
 prefix="ship"
 [[rules]]
 id="prefix-second"
@@ -83,7 +81,7 @@ topic="shipping"
 keywords=["urgent", "priority"]
 [[rules]]
 id="private-token"
-agent="general"
+topic="general"
 regex='order-[0-9]+'
 '''
 
@@ -100,7 +98,7 @@ regex='order-[0-9]+'
                                          ("my order-123 private-input", "private-token", "general")):
                 await submit(client, auth, {"text": text}, {"mode": "rule", "rule_id": rule_id, "topic": topic})
             await submit(client, auth, {"text": "SHIPPING"}, {"mode": "default", "topic": "shipping"})
-            await submit(client, auth, {"text": "urgent", "agent": "general"}, {"mode": "explicit", "topic": "general"})
+            await submit(client, auth, {"text": "urgent", "topic": "general"}, {"mode": "explicit", "topic": "general"})
             (config / "routes.toml").unlink()
             assert (await client.post("/admin/reload", headers=auth)).status == 200
             await submit(client, auth, {"text": "shipping"}, {"mode": "default", "topic": "shipping"})
@@ -112,29 +110,29 @@ regex='order-[0-9]+'
 
 
 @pytest.mark.parametrize("invalid", [
-    '[[rules]]\nid="bad"\nagent="missing"\nprefix="x"',
-    '[[rules]]\nid="bad"\nagent="general"\nregex="["',
-    '[[rules]]\nid="bad"\nagent="general"\nprefix=""',
-    '[[rules]]\nid="bad"\nagent="general"\nkeywords=[]',
-    '[[rules]]\nid="bad"\nagent="general"\nkeywords=[1]',
-    '[[rules]]\nid="bad"\nagent="general"\nprefix="x"\nregex="x"',
-    '[[rules]]\nid="bad"\nagent="general"\nprefix="x"\npriority=true',
-    '[[rules]]\nid="bad"\nagent="general"\ntopic="shipping"\nprefix="x"',
-    '[[rules]]\nid="bad"\nagent="general"\nprefix="x"\nunknown=1',
-    '[[rules]]\nid="bad"\nagent="general"',
+    '[[rules]]\nid="bad"\ntopic="missing"\nprefix="x"',
+    '[[rules]]\nid="bad"\ntopic="general"\nregex="["',
+    '[[rules]]\nid="bad"\ntopic="general"\nprefix=""',
+    '[[rules]]\nid="bad"\ntopic="general"\nkeywords=[]',
+    '[[rules]]\nid="bad"\ntopic="general"\nkeywords=[1]',
+    '[[rules]]\nid="bad"\ntopic="general"\nprefix="x"\nregex="x"',
+    '[[rules]]\nid="bad"\ntopic="general"\nprefix="x"\npriority=true',
+    '[[rules]]\nid="bad"\ntopic="general"\ntopic="shipping"\nprefix="x"',
+    '[[rules]]\nid="bad"\ntopic="general"\nprefix="x"\nunknown=1',
+    '[[rules]]\nid="bad"\ntopic="general"',
     '[[rules]]\nid="bad"\nprefix="x"',
-    '[[rules]]\nid="bad"\nagent="general"\nprefix="x"\n[[rules]]\nid="bad"\nagent="general"\nprefix="y"',
+    '[[rules]]\nid="bad"\ntopic="general"\nprefix="x"\n[[rules]]\nid="bad"\ntopic="general"\nprefix="y"',
     'rules="bad"', 'unknown="private-secret"', '[private-secret',
 ])
 def test_invalid_rules_reject_reload_and_keep_agent_and_route_snapshot(service_files, invalid):
     config, settings, auth = service_files
-    (config / "routes.toml").write_text('[[rules]]\nid="original"\nagent="general"\nprefix="x"', encoding="utf-8")
+    (config / "routes.toml").write_text('[[rules]]\nid="original"\ntopic="general"\nprefix="x"', encoding="utf-8")
 
     async def scenario():
         app, _ = application(settings)
         async with TestClient(TestServer(app)) as client:
             (config / "routes.toml").write_text(invalid, encoding="utf-8")
-            write_agent(config, "general", "v2")
+            write_agent_and_topic(config, "general", "v2")
             response = await client.post("/admin/reload", headers=auth)
             body = await response.json()
             assert response.status == 400 and body["revision"] == 1 and not body["reloaded"]
@@ -147,7 +145,7 @@ def test_invalid_rules_reject_reload_and_keep_agent_and_route_snapshot(service_f
 def test_explicit_route_file_and_startup_config_dir_boundary(service_files):
     config, settings, auth = service_files
     custom = settings.parent / "custom.toml"
-    custom.write_text('[[rules]]\nid="custom"\nagent="general"\nprefix="x"', encoding="utf-8")
+    custom.write_text('[[rules]]\nid="custom"\ntopic="general"\nprefix="x"', encoding="utf-8")
     original = settings.read_text(encoding="utf-8")
 
     async def scenario():
@@ -160,7 +158,7 @@ def test_explicit_route_file_and_startup_config_dir_boundary(service_files):
             custom.unlink()
             assert (await client.post("/admin/reload", headers=auth)).status == 400
             await submit(client, auth, {"text": "x"}, {"mode": "rule", "rule_id": "custom", "topic": "general"})
-            (config / "routes.toml").write_text('[[rules]]\nid="original-dir"\nagent="general"\nprefix="y"', encoding="utf-8")
+            (config / "routes.toml").write_text('[[rules]]\nid="original-dir"\ntopic="general"\nprefix="y"', encoding="utf-8")
             settings.write_text(original.replace('config_dir="config"', 'config_dir="missing"'), encoding="utf-8")
             response = await client.post("/admin/reload", headers=auth)
             assert response.status == 200 and (await response.json())["restart_required"] == ["config_dir"]
@@ -181,7 +179,7 @@ def test_route_edits_during_snapshot_validation_are_rejected(service_files, monk
 
     def edit_during_validation(self, *args, **kwargs):
         result = original(self, *args, **kwargs)
-        path.write_text('[[rules]]\nid="changed"\nagent="general"\nprefix="x"', encoding="utf-8")
+        path.write_text('[[rules]]\nid="changed"\ntopic="general"\nprefix="x"', encoding="utf-8")
         return result
 
     monkeypatch.setattr(AgentFactory, "create", edit_during_validation)
@@ -192,7 +190,7 @@ def test_route_edits_during_snapshot_validation_are_rejected(service_files, monk
 def test_inflight_route_survives_target_removal_and_rule_replacement(service_files, monkeypatch):
     config, settings, auth = service_files
     path = config / "routes.toml"
-    path.write_text('[[rules]]\nid="old"\nagent="general"\nprefix="x"', encoding="utf-8")
+    path.write_text('[[rules]]\nid="old"\ntopic="general"\nprefix="x"', encoding="utf-8")
 
     async def scenario():
         app, _ = application(settings)
@@ -213,7 +211,8 @@ def test_inflight_route_survives_target_removal_and_rule_replacement(service_fil
                 shutil.rmtree(config / "agents/general")
                 # Removing a referenced Agent cannot publish a partial registry.
                 assert (await client.post("/admin/reload", headers=auth)).status == 400
-                path.write_text('[[rules]]\nid="new"\nagent="shipping"\nprefix="x"', encoding="utf-8")
+                (config / "topics/general.toml").unlink()
+                path.write_text('[[rules]]\nid="new"\ntopic="shipping"\nprefix="x"', encoding="utf-8")
                 response = await client.post("/admin/reload", headers=auth)
                 assert response.status == 200 and (await response.json())["revision"] == 2
             finally:

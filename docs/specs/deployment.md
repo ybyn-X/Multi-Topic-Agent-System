@@ -1,6 +1,6 @@
 # 从只读仓库部署单机任务服务
 
-适合一台机器、一个可信调用方和由部署者配置的一个或多个 Agent。进程监听 `127.0.0.1`，受理任务后立即返回任务号。自带样例使用 `shipping` 运费助手。部署需要 Git 读取权限、Python 3.12（含 venv 和 pip）、安装依赖的网络或内部包索引，以及模型服务凭据。程序以普通服务账号运行。
+适合一台机器、一个可信调用方和由部署者配置的一个或多个 Agent。进程监听 `127.0.0.1`，受理任务后立即返回任务号。自带 `shipping` Topic 通过 `quote → explain` 两个节点复用 `shipping` 运费助手。部署需要 Git 读取权限、Python 3.12（含 venv 和 pip）、安装依赖的网络或内部包索引，以及模型服务凭据。程序以普通服务账号运行。
 
 ## DEPLOY-001 安装指定提交
 
@@ -37,7 +37,48 @@ POSIX 系统使用 `python3.12 -B deploy/install.py --revision "$(git rev-parse 
 
 服务安装使用该提交的依赖集合：Agent 由 StepEngine 执行，LangGraph 仅用于工作流 DAG。现有自定义配置若引用旧 `langchain.agents.middleware`，需迁移为项目的显式步进中间件；内置 Todo 配置引用 `middleware.todo:TodoListMiddleware`。
 
-服务启动时通过 `AgentFactory.list_agents()` 发现配置目录中所有含 `config.toml` 的 Agent 子目录，逐一验证组件组装并注册同名的单节点主题。`default_agent` 选择默认 Agent；省略时沿用旧配置的 `agent`。默认 Agent 必须存在。省略 `config_dir` 时使用安装包内的配置。使用自定义 Agent 时，将其 `agents/<名称>/config.toml`、`SOUL.md`、引用的技能文件和受信组件准备好，再把 `config_dir` 指向包含 `agents/` 的目录。相对路径从服务 TOML 所在目录解析。只有部署者能修改配置；例如启用带 shell 工具的 Agent 会赋予任务执行服务账号命令的能力。
+服务启动时通过 `AgentFactory.list_agents()` 发现并逐一验证 Agent 组件。Agent 不自动成为 Topic；可受理主题只来自 `config_dir/topics/*.toml` 和显式 `workflow_modules`。`service.toml` 的可选 `default_topic` 必须指向已注册主题；省略时不猜默认值。旧 `agent`、`default_agent` 服务设置已移除，遇到时拒绝配置。没有 Topic 且未指定默认主题仍可正常启动，`GET /topics` 返回 `{"topics":[],"default_topic":null,"revision":1}`；提交返回 HTTP 400 `NO_TOPICS_CONFIGURED`。
+
+省略 `config_dir` 时使用安装包内的配置（包含多节点 `shipping` Topic）。使用自定义配置时，将 `agents/<名称>/config.toml`、`SOUL.md`、技能与受信组件，以及显式 `topics/<主题>.toml` 准备好，再把 `config_dir` 指向该目录。相对路径从服务 TOML 所在目录解析。只有部署者能修改配置；例如启用带 shell 工具的 Agent 会赋予任务执行服务账号命令的能力。
+
+### 声明式 Topic 文件
+
+完整可运行样例见 [config/topics/shipping.toml](../../config/topics/shipping.toml)。每个文件显式声明 `input_fields`、`result_node`、`nodes`、`edges`；`topic` 可省略并取文件名，显式值必须为非空字符串。单节点也须写 `edges = []`。Topic 与 Agent 属于独立名称空间，可以同名。
+
+```toml
+topic = "shipping-review"
+result_node = "review"
+[input_fields]
+text = "str"
+history = "list"
+
+[[nodes]]
+key = "quote"
+agent = "shipping"
+input_bindings = [{name="text", field="text"}, {name="history", field="history"}]
+output_fields = ["quote"]
+prompt_template = "{text}"
+history_binding = "history"
+
+[[nodes]]
+key = "review"
+agent = "shipping"
+input_bindings = [{name="quote", field="quote", source_node="quote"}]
+output_fields = ["answer"]
+prompt_template = "请解释这份运费结果：{quote}"
+
+[[edges]]
+source = "quote"
+target = "review"
+```
+
+`input_fields` 支持 `str`、`list`、`dict`、`int`、`float`、`bool`；HTTP 提交目前提供 `text` 和主题声明了的 `history`。节点的 `key`、`agent`、`input_bindings`、`output_fields`、`prompt_template` 均必填，不允许未知字段。绑定 `{name, field}` 读取任务输入，增加 `source_node` 则读取指定祖先节点的已声明输出。每个绑定名唯一且为标识符，必须用于模板或 `history_binding`。模板仅支持 `{绑定名}`，字面花括号写 `{{` / `}}`；缺失绑定、属性/索引访问、格式修饰与转换均拒绝。
+
+可选 `history_binding` 显式指定一个来自任务 `list` 字段的绑定，按原 user/assistant 角色组成历史消息，再追加模板格式化后的 user 消息。未指定时节点仅接收该模板消息，系统提示词仍来自 Agent。`output_fields` 必须是非空、无重复的字段名数组：单字段保存最后一条模型消息正文；多字段要求正文是 JSON 对象且键集合恰好匹配，解析或键不符按既有节点输出适配失败处理。`result_node` 必须引用已声明节点，最终结果是该节点的输出字典。
+
+边只接受显式 `source`、`target`，不补边；未知 Agent、重复节点/主题、坏绑定、断开的图或环均由加载器和现有 DAG 编译器拒绝。条件分支、合并规则、评估器等复杂声明继续通过受信 `workflow_modules` 提供，不增加另一套 DAG 内核。TOML 与模块之间的同名 Topic 也会拒绝。
+
+保存新增/修改的 Topic 后调用 `POST /admin/reload`，成功后通过 `GET /topics` 与 `GET /topics/{topic}/graph` 查看注册和图结构。删除被引用的 Agent 时须同时更新相关 Topic；删除默认 Topic 时须同步更改或移除 `default_topic` 和相关路由。采集期间 Topic 文件新增、删除或内容变化均拒绝候选版本，旧任务和旧配置继续工作。[声明式契约测试](../../tests/test_service_topics.py)验证两节点实际输出、热重载、拒绝坏配置、空态与文件集合竞态。
 
 | 位置 | 内容与写入者 |
 | --- | --- |
@@ -58,6 +99,19 @@ Set-Location $instance
 
 启动时检查所有已发现的 Agent 是否能组装、是否取得写宿主锁；任一配置失败则不开放服务。访问 `GET /health` 返回 `{"status":"ready"}` 表示本机服务已就绪。组装检查不会调用远端模型，首个实际任务用于验证远端模型凭据、访问权限和可用性。
 
+### 配置模型网络代理
+
+OpenAI 模型默认直连，不继承启动终端或系统服务中的代理变量。需要代理时，在对应 Agent 的 `config.toml` 中显式配置：
+
+```toml
+[model]
+ref = "langchain_openai:ChatOpenAI"
+model = "gpt-4.1-mini"
+openai_proxy = "http://127.0.0.1:11081"
+```
+
+删除 `openai_proxy` 即恢复直连；修改后按 Agent 配置热重载规则应用。同步和异步模型请求使用同一配置，环境中的 `HTTP_PROXY`、`HTTPS_PROXY`、`ALL_PROXY`、`NO_PROXY`（含小写形式）及 `OPENAI_PROXY` 均不改变此选择。无效代理会使组装失败，不会尝试环境代理或其他本机端口。凭据和模型服务地址仍按原有配置读取。自定义模型及显式客户端的适用范围见[组装规范 AGENT-001](agent-contract.md#agent-001-配置输入)。
+
 ## DEPLOY-004 Agent 查询与热重载
 
 以下接口与任务接口使用相同的 Bearer 鉴权，无有效令牌返回 401。
@@ -68,12 +122,12 @@ Set-Location $instance
 | `GET /topics` | 返回 `topics` 名称数组、`default_topic` 及 `revision` |
 | `POST /admin/reload` | 无需正文；重读 service.toml 并扫描启动时的 config_dir。成功返回 `reloaded: true`、Agent 名称数组 `agents`、UTC 时间 `reload_at`、`revision` 和需重启的字段名数组 `restart_required` |
 
-`revision` 是当前进程内从 1 开始的递增版本号，每次成功重载加一；失败保持不变，进程重启后重新计数。校验所有 Agent 的配置、提示词、技能、组件组装、主题图及路由规则之后，才一次切换主题、默认 Agent、路由表和查询摘要。解析、组件或配置校验失败返回 HTTP 400、`reloaded: false`、`error: RELOAD_REJECTED`、固定的安全摘要及旧版本号，不返回底层异常文本。配置在采集或校验过程中继续变化也会拒绝本次重载；应完成文件编辑后再调用。
+`revision` 是当前进程内从 1 开始的递增版本号，每次成功重载加一；失败保持不变，进程重启后重新计数。校验所有 Agent 的配置、提示词、技能、组件组装、主题图及路由规则之后，才一次切换主题、默认 Topic、路由表和查询摘要。解析、组件或配置校验失败返回 HTTP 400、`reloaded: false`、`error: RELOAD_REJECTED`、固定的安全摘要及旧版本号，不返回底层异常文本。配置在采集或校验过程中继续变化也会拒绝本次重载；应完成文件编辑后再调用。
 
 | 配置边界 | 生效方式 |
 | --- | --- |
-| Agent config.toml、SOUL.md、引用的 SKILL.md、defaults.toml；新增或移除 Agent 目录 | 成功重载后供新任务使用；删除默认 Agent 时须同时指定仍存在的默认 Agent，否则拒绝重载 |
-| service.toml 的 default_agent、agent | 成功重载后更换默认主题，default_agent 优先 |
+| Agent config.toml、SOUL.md、引用的 SKILL.md、defaults.toml；新增或移除 Agent 目录 | 成功重载后供新任务使用；删除被 Topic 引用的 Agent 时须同步更新该 Topic，否则拒绝重载 |
+| service.toml 的 default_topic；config_dir/topics/*.toml | 成功重载后更换默认主题和声明式 DAG；坏 Topic 或未知默认主题拒绝整次重载 |
 | port、state_dir、config_dir、ui_dist_dir、io_active_limit、io_queue_limit | 仅启动时生效；合法修改会在成功重载响应的 restart_required 中列出，当前监听、路径、静态目录与限额保持原值，config_dir 仍扫描启动时的目录 |
 | task_timeout_seconds、node_timeout_seconds、recursion_limit、max_tokens | 可选，仅启动时生效。两项超时填写有限正秒数，步数和 Token 上限填写正整数。省略时使用框架默认步数，关闭自定义时限和预算。成功重载会在 restart_required 中列出发生变化的字段 |
 | 写宿主锁与 SQLite 路径 | 由启动时的 state_dir 派生，不在重载中迁移或重开 |
@@ -84,7 +138,7 @@ Set-Location $instance
 
 服务把配置及所引用的提示词、技能复制到进程私有临时目录，查询和执行都使用已校验快照。快照根目录在解析规范路径后按公共前缀映射并校验技能引用不越界，兼容 Windows 短路径及符号链接临时目录。原文件损坏或移除后，旧快照仍能接受和执行任务。在途任务保留受理时的版本，组件依旧按节点独立组装。为保证尚未执行的节点可读取原文件，成功版本的副本保留至宿主排空退出后清理；频繁重载会增加进程存活期间的临时磁盘用量，强制终止可能留下临时目录。副本可能含部署凭据，应使用服务账号的私有临时目录。只复制配置和引用文件，不复制配置父目录中的其他内容。
 
-添加一个 Agent 并将其设为默认后，可验证无需重启即可执行。沿用下文定义的 `$base` 和 `$headers`：
+添加 Agent 组件及引用它的显式 Topic，并将该 Topic 设为默认后，可验证无需重启即可执行。沿用下文定义的 `$base` 和 `$headers`：
 
 ```powershell
 Invoke-RestMethod "$base/agents" -Headers $headers
@@ -114,11 +168,11 @@ do {
 $record | Select-Object task_id,status,result,failure
 ```
 
-成功受理返回 HTTP 202、`task_id`、`topic`、`workspace` 和 `route`，响应头 `Location` 指向查询地址。无有效令牌返回 401，非 JSON 请求返回 415，正文超过 64 KiB 时返回 413。文本须为非空字符串，正文接受 `text`、可选 `agent` / `topic`、`history`、`workspace`；格式错误返回 400，任务号不存在返回 404。每次有效提交都创建新任务，等待超时后沿用原任务号查询。样例订单在成功时应得到免运费的回答，执行异常时查看 `status` 和 `failure`。[状态及失败含义](task-execution.md)
+成功受理返回 HTTP 202、`task_id`、`topic`、`workspace` 和 `route`，响应头 `Location` 指向查询地址。无有效令牌返回 401，非 JSON 请求返回 415，正文超过 64 KiB 时返回 413。文本须为非空字符串，正文接受 `text`、可选 `topic`、`history`、`workspace`；格式错误返回 400，任务号不存在返回 404。每次有效提交都创建新任务，等待超时后沿用原任务号查询。样例订单在成功时应得到免运费的回答，执行异常时查看 `status` 和 `failure`。[状态及失败含义](task-execution.md)
 
 多轮入口沿用相同鉴权和 64 KiB 总正文上限：
 
-- `history` 省略时为 `[]`，仅接受由 `{"role":"user"|"assistant","content":"非空文本"}` 组成的数组；不接受 system/tool 角色、额外键或附件，非法值返回 `INVALID_HISTORY`。服务为自动注册的单 Agent 主题按原角色拼接历史，再追加本轮 `text`，不覆盖部署的系统提示词。
+- `history` 省略时为 `[]`，仅接受由 `{"role":"user"|"assistant","content":"非空文本"}` 组成的数组；不接受 system/tool 角色、额外键或附件，非法值返回 `INVALID_HISTORY`。声明式 Topic 通过 `history_binding` 显式传入历史；模块工作流使用自己的输入适配器，不覆盖部署的系统提示词。
 - 自定义工作流通过 `input_fields={"text": str, "history": list}` 与节点的 `InputBinding("history", "history")` 显式接入上下文；服务为此类主题补齐省略的空历史。未声明 `history: list` 的旧主题继续接受原请求和空历史；非空历史返回 `HISTORY_UNSUPPORTED`，不受理任务。服务不隐式改写工作流节点的输入适配器。
 - `workspace` 必须是本机已存在目录的绝对路径。服务在鉴权之后解析 `..` 和符号链接、校验目录存在，再绑定规范路径；无效值返回 `INVALID_WORKSPACE`。省略时仍分配独立目录。回执 `workspace` 保持仅返回目录名，绑定路径由调用方持有。失败受理只清理服务新建的空目录，不删除调用方目录。
 - 目录绑定表示允许任务在服务账号权限下使用该目录，范围由调用方安排；不会创建沙箱、复制文件或隔离两个指向同一路径的会话。pi 应在预先准备的独立工作区启动。文件工具继续校验目录内路径，shell 能力仍以受信 Agent 配置为准。
@@ -131,9 +185,9 @@ $record | Select-Object task_id,status,result,failure
 
 每次 `POST /tasks` 按以下顺序选路，目标始终是 `GET /topics` 列出的已注册主题：
 
-1. 正文含 `agent` 或 `topic` 时，直接使用该目标，例如 `{"text":"你好","agent":"general"}`。两字段同时存在时必须为相同的非空字符串；类型或空值错误返回 HTTP 400 `INVALID_ROUTE`，不同值返回 `CONFLICTING_ROUTE`，未知目标返回 `UNKNOWN_TOPIC`。无效选路不受理任务，也不创建任务工作目录。
+1. 正文含 `topic` 时直接使用该目标，例如 `{"text":"你好","topic":"shipping"}`。类型或空值错误返回 HTTP 400 `INVALID_ROUTE`，未知目标返回 `UNKNOWN_TOPIC`。旧 `agent` 请求字段已移除，作为未知字段返回 `EXPECTED_TEXT`。
 2. 未显式指定时，依次匹配已生效的规则，首次匹配即确定目标。
-3. 没有规则命中时使用默认 Agent。旧客户端只传 `text` 且无规则时行为不变。
+3. 没有规则命中时使用 `default_topic`；没有默认值时返回 HTTP 400 `NO_DEFAULT_TOPIC`。完全没有 Topic 时统一返回 `NO_TOPICS_CONFIGURED`。上述无效选路均不受理任务、不创建工作目录。
 
 受理响应的 `route` 为 `{"mode":"explicit","topic":"general"}`、`{"mode":"default","topic":"shipping"}` 或 `{"mode":"rule","rule_id":"shipping-prefix","topic":"shipping"}`。路由依据绑定受理时的快照，受理期间重载或移除旧 Agent 不改变回执和在途执行版本。服务 INFO 日志记录任务号、mode、rule_id、target 和 revision，忽略输入文本、规则内容及底层异常；已知服务令牌和模型密钥在标识符中出现时也会遮蔽。
 
@@ -143,7 +197,7 @@ $record | Select-Object task_id,status,result,failure
 [[rules]]
 id = "urgent"
 priority = 20
-agent = "general"
+topic = "shipping"
 keywords = ["加急", "优先处理"]
 
 [[rules]]
@@ -155,15 +209,15 @@ prefix = "运费"
 [[rules]]
 id = "order-number"
 priority = 0
-agent = "general"
+topic = "shipping"
 regex = '订单[0-9]+'
 ```
 
-每条规则要求唯一 `id`（1..128 位 ASCII 字母、数字、下划线或连字符），目标 `agent` / `topic` 至少一项且同时出现时值须相同。`priority` 为整数、缺省 0，数值越大越先匹配，同值按文件声明顺序匹配。`prefix`、`keywords`、`regex` 恰选一种：前缀与关键词区分大小写，关键词列表中任一非空字符串包含于文本即命中；regex 使用预编译的 Python `re.search`，可用 Python 内联标志控制匹配，表达式必须为非空字符串。文件只接受 `rules` 数组，规则不接受未知字段。
+每条规则要求唯一 `id`（1..128 位 ASCII 字母、数字、下划线或连字符），目标 `topic` 必填且必须已注册（不接受 `agent`）。`priority` 为整数、缺省 0，数值越大越先匹配，同值按文件声明顺序匹配。`prefix`、`keywords`、`regex` 恰选一种：前缀与关键词区分大小写，关键词列表中任一非空字符串包含于文本即命中；regex 使用预编译的 Python `re.search`，可用 Python 内联标志控制匹配，表达式必须为非空字符串。文件只接受 `rules` 数组，规则不接受未知字段。
 
 路由文件由可信部署者维护。当前正则匹配没有执行超时保障，部署者应避免对长文本产生大量回溯的表达式。服务正文仍受 64 KiB 限制。
 
-未知目标、重复 ID、无效表达式、非法字段或文件在采集校验期间继续变化会拒绝整次启动或重载。重载返回统一的安全错误摘要，保留旧路由表、Agent 配置和 revision；删除被规则引用的 Agent 时必须同步修改相关规则。默认 routes.toml 删除后成功重载会恢复无规则状态；显式 routes_file 缺失会拒绝重载。[路由回归测试](../../tests/test_service_routing.py)覆盖匹配顺序、显式优先、错误回退、规则文件变化与在途版本隔离。
+未知目标、重复 ID、无效表达式、非法字段或文件在采集校验期间继续变化会拒绝整次启动或重载。重载返回统一的安全错误摘要，保留旧路由表、Agent 配置和 revision；删除被规则引用的 Topic 时必须同步修改相关规则。默认 routes.toml 删除后成功重载会恢复无规则状态；显式 routes_file 缺失会拒绝重载。[路由回归测试](../../tests/test_service_routing.py)覆盖匹配顺序、显式优先、错误回退、规则文件变化与在途版本隔离。
 
 ## DEPLOY-006 任务观测与 SSE
 
@@ -205,7 +259,7 @@ SSE 使用 UTF-8，每帧以空行分隔，JSON 位于单行 `data:`。它是已
 - 失败节点另带 `failure`，其中 `unit` 指向故障组装单元，缺少该证据时为 null。`human_reason` 只给出固定类别摘要，例如「模型额度耗尽」。`impact=task` 表示故障限于该任务，`workflow` 表示观察到宿主或编排异常。其他任务的进度由它们各自的摘要给出。
 - `workflow_healthy` 表示这条链路是否未观察到宿主、编排或节点输入输出适配故障。单个模型报 429 时该值为 true，链路仍可有失败节点。该字段不代替服务存活探针。
 
-服务每 0.25 秒检查新状态和事件，空闲 15 秒发送 `: heartbeat` 注释保活。客户端断开会结束该连接的轮询；服务关闭会取消所有活动流（含单任务流与全局摘要流），包括等慢客户端写出的请求，无悬挂协程泄漏。每个流直接读取持久事件或轻量任务活动快照，没有另建事件缓存或常驻订阅任务。单任务流客户端重连须保留任务、视图和最后收到的 workflow id；终态连接可以直接恢复读到 terminal。执行终态之后的可选评估不属于本流等待范围；服务当前注册的单节点主题未配置评估器。
+服务每 0.25 秒检查新状态和事件，空闲 15 秒发送 `: heartbeat` 注释保活。客户端断开会结束该连接的轮询；服务关闭会取消所有活动流（含单任务流与全局摘要流），包括等慢客户端写出的请求，无悬挂协程泄漏。每个流直接读取持久事件或轻量任务活动快照，没有另建事件缓存或常驻订阅任务。单任务流客户端重连须保留任务、视图和最后收到的 workflow id；终态连接可以直接恢复读到 terminal。执行终态之后的可选评估不属于本流等待范围；声明式 TOML Topic 未配置评估器。
 
 `active_tasks` 是某次只读快照中 accepted/running 的任务总数；不计终态后的评估。`agent_count`、`topic_count`、`revision` 来自当前生效配置；`reload_at` 为最近成功快照的 UTC 时间（含启动快照）。`last_reload` 为 `{at, status}`：启动时是 `{at: null, status: "not_requested"}`，每次管理重载后记录尝试时间和 succeeded/failed；失败不改变 revision、reload_at 或注册表。`io_limits` 为 `{active, queued}`，报告启动时实际采用的 I/O 配置，重载中修改这两项仍需重启。`resources` 为 `{io, cpu}` 只读瞬时容量水位，每项含 `active`、`queued`、`active_limit`、`queue_limit`，读取不抢调度锁、不阻塞任务推进。`topics_summary` 在同一次 SQLite 只读快照中按 `topic` 聚合当前状态计数（含 `accepted`、`running`、`succeeded`、`failed`、`interrupted`、`cancelled`，已注册但尚无任务的主题计为全 0）。概览不返回配置路径、提示词、输入正文或凭据。
 

@@ -2,6 +2,9 @@
 
 适用于 `frontend/` 的 V1-03 四级观测界面。后端 HTTP 与 SSE 契约见[单机生产部署](deployment.md#deploy-006-任务观测与-sse)，任务状态与失败码见[任务执行规范](task-execution.md)，事件与调度计时见[事件查询规范](event-query.md)与[资源限制规范](resource-limits.md)。
 
+
+服务未注册任何 Topic 时，L1 明确显示“当前尚未配置 Topic 主题”，提示配置 `config/topics/` 或 `workflow_modules` 后重载。此状态依据已成功读取的 `GET /topics`，与尚未加载、筛选无匹配以及已配置主题暂无任务分别展示。移除全部 Topic 不删除历史任务，既有历史链路仍可查看。新增 Agent 本身不生成主题链路。
+
 ## UI-001 通信与安全边界
 
 - 服务地址与 Bearer 令牌仅保存在页面内存，不写入 `localStorage`、`sessionStorage`、Cookie 或 URL Query，不输出至控制台日志。重新连接时清空上次连接的任务选择、诊断正文与缓存，并中止旧请求，避免迟到响应混入新连接。

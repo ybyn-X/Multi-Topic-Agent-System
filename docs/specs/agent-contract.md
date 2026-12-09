@@ -16,6 +16,10 @@
 
 不接受其他顶层配置字段。SOUL 提供系统提示词，所选技能正文在组装时附加；是否能读取文件、导入组件和完成构造在创建时验证。默认配置及合并规则见 AGENT-003。
 
+对于声明 `http_client` / `http_async_client` 构造参数的 BaseChatModel，工厂为未提供的客户端分别创建 `httpx.Client(trust_env=False)` / `httpx.AsyncClient(trust_env=False)`。`[model].openai_proxy` 仅用于设置这些客户端的代理；省略时直连，忽略 `HTTP_PROXY`、`HTTPS_PROXY`、`ALL_PROXY`、`NO_PROXY` 及其小写形式，也不从 `OPENAI_PROXY` 读取代理。配置代理由工厂消费，不再交给模型重复创建客户端；非法代理直接报组装错误，不探测或回退。
+
+通过 Python `AgentDefinition` 显式提供的客户端对象按原对象保留，其网络行为由调用方负责；只提供同步或异步一侧时，另一侧仍按上述配置创建。直接传入 `model_name` 模型实例不经过配置构造；没有 HTTP 客户端参数的模型和中间件按原声明组装。
+
 ## AGENT-002 发现、创建与调用
 
 | 接口 | 返回与行为 |
@@ -64,6 +68,7 @@ StepEngine 为每次模型与工具调用生成 WorkSpec。它是可直接 `json
 
 | 条款与场景 | 可观察结果 | 测试入口 |
 | --- | --- | --- |
+| AGENT-001 模型网络 | 环境代理不影响工厂客户端，显式代理供同步与异步实际请求使用，自定义客户端保持不变 | [模型代理契约与本机 HTTP 验收](../../tests/test_component_loading.py) |
 | AGENT-001 非法声明 | 创建阶段失败，不静默忽略字段 | [test_invalid_agent_config_fails_early](../../tests/test_agent_config.py) |
 | AGENT-002 仅读取声明 | describe 不导入组件 | [test_describe_does_not_import_components](../../tests/test_factory_composition.py) |
 | AGENT-002 创建后调用 | 创建完成后，invoke 执行模型—工具—模型 | [test_create_assembles_and_invoke_runs_model_tool_model](../../tests/test_agent_factory.py) |

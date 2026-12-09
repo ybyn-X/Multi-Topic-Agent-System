@@ -35,7 +35,7 @@ def parse_rules(content: bytes, names: tuple[str, ...]) -> tuple[RouteRule, ...]
     rules = []
     ids = set()
     for raw in document.get("rules", []):
-        if not isinstance(raw, dict) or raw.keys() - {"id", "priority", "agent", "topic", "prefix", "keywords", "regex"}:
+        if not isinstance(raw, dict) or raw.keys() - {"id", "priority", "topic", "prefix", "keywords", "regex"}:
             raise ValueError("Invalid route rule")
         rule_id = raw.get("id")
         if not isinstance(rule_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", rule_id) or rule_id in ids:
@@ -68,22 +68,23 @@ def parse_rules(content: bytes, names: tuple[str, ...]) -> tuple[RouteRule, ...]
 
 
 def explicit_target(body, names):
-    for key in ("agent", "topic"):
-        if key in body and (not isinstance(body[key], str) or not body[key]):
-            raise RouteError("INVALID_ROUTE")
-    if "agent" in body and "topic" in body and body["agent"] != body["topic"]:
-        raise RouteError("CONFLICTING_ROUTE")
-    target = body.get("agent", body.get("topic"))
+    if "topic" in body and (not isinstance(body["topic"], str) or not body["topic"]):
+        raise RouteError("INVALID_ROUTE")
+    target = body.get("topic")
     if target is not None and target not in names:
         raise RouteError("UNKNOWN_TOPIC")
     return target
 
 
 def select_route(body, snapshot):
-    target = explicit_target(body, getattr(snapshot, "topics", snapshot.names))
+    if not snapshot.topics:
+        raise RouteError("NO_TOPICS_CONFIGURED")
+    target = explicit_target(body, snapshot.topics)
     if target is not None:
         return {"mode": "explicit", "topic": target}
     for rule in snapshot.routes:
         if rule.matches(body["text"]):
             return {"mode": "rule", "rule_id": rule.id, "topic": rule.topic}
-    return {"mode": "default", "topic": snapshot.default_agent}
+    if snapshot.default_topic is None:
+        raise RouteError("NO_DEFAULT_TOPIC")
+    return {"mode": "default", "topic": snapshot.default_topic}

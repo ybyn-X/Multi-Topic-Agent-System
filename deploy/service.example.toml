@@ -1,11 +1,11 @@
 # Copy to the instance directory. Relative paths start at this file.
-agent = "shipping"
+default_topic = "shipping"
 state_dir = "state"
 port = 8765
 io_active_limit = 4
 io_queue_limit = 8
 
-# Optional trusted Agent configuration root containing agents/<name>/.
+# Optional trusted Agent configuration root containing agents/<name>/ and explicit topics/<topic>.toml.
 # config_dir = "config"
 
 # Optional prebuilt observatory UI directory containing index.html.

@@ -9,7 +9,7 @@ from langchain_core.outputs import ChatGeneration, ChatResult
 import pytest
 
 from task_service.__main__ import RUNTIME, application
-from tests.test_deployment import write_agent
+from tests.test_deployment import write_agent_and_topic
 from workflow_runtime import InputBinding, NodeSpec, WorkflowDefinition, WorkflowError
 
 
@@ -61,14 +61,14 @@ class ConversationModel(BaseChatModel):
 
 def setup_service(tmp_path, monkeypatch):
     config = tmp_path / "config"
-    directory = write_agent(config, "conversation")
+    directory = write_agent_and_topic(config, "conversation")
     (directory / "config.toml").write_text(
         f'[model]\nref="{__name__}:ConversationModel"\n'
         '[tools]\nwrite_file="tools.filesystem:write_file"\nread_file="tools.filesystem:read_file"\n',
         encoding="utf-8",
     )
     settings = tmp_path / "service.toml"
-    settings.write_text('agent="conversation"\nstate_dir="state"\nconfig_dir="config"\n', encoding="utf-8")
+    settings.write_text('default_topic="conversation"\nstate_dir="state"\nconfig_dir="config"\n', encoding="utf-8")
     monkeypatch.setenv("TASK_API_TOKEN", "conversation-token")
     return settings
 

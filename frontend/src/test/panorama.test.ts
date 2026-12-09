@@ -153,3 +153,22 @@ describe('V1-03 four-level drilldown', () => {
     expect(calls).toBe(1);
   });
 });
+
+
+describe('V1-06 explicit Topic empty state', () => {
+  it('distinguishes no configured Topics from loading, empty tasks and filtering', () => {
+    const props = { lanes: [], now: 0, live: true, onSelect: () => {} };
+    expect(renderToStaticMarkup(createElement(Panorama, { ...props, configuredTopics: [] }))).toContain('当前尚未配置 Topic 主题');
+    expect(renderToStaticMarkup(createElement(Panorama, props))).not.toContain('尚未配置');
+    expect(renderToStaticMarkup(createElement(Panorama, { ...props, configuredTopics: ['shipping'] }))).toContain('暂无任务或匹配的主题');
+    const lanes = groupByTopic([], ['shipping']);
+    expect(renderToStaticMarkup(createElement(Panorama, { ...props, lanes, configuredTopics: ['shipping'] }))).toContain('该主题暂无任务');
+  });
+
+  it('preserves historical chains when the last configured Topic is removed', () => {
+    const lanes = groupByTopic([task({ topic: 'retired', status: 'succeeded' })]);
+    const markup = renderToStaticMarkup(createElement(Panorama, { lanes, configuredTopics: [], now: 0, live: true, onSelect: () => {} }));
+    expect(markup).toContain('当前尚未配置 Topic 主题');
+    expect(markup).toContain('retired 主题链路');
+  });
+});

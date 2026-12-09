@@ -6,24 +6,24 @@ import shutil
 from aiohttp.test_utils import TestClient, TestServer
 
 from task_service.__main__ import RUNTIME, application
-from tests.test_deployment import write_agent
+from tests.test_deployment import write_agent_and_topic
 
 
 def test_routed_admission_remains_observable_after_target_is_removed(tmp_path, monkeypatch):
     config = tmp_path / "config"
-    write_agent(config, "shipping")
-    general = write_agent(config, "general")
+    write_agent_and_topic(config, "shipping")
+    general = write_agent_and_topic(config, "general")
     rules = config / "routes.toml"
 
     def route(target):
         rules.write_text(
-            f'[[rules]]\nid="{target}-prefix"\nagent="{target}"\nprefix="route:"\n',
+            f'[[rules]]\nid="{target}-prefix"\ntopic="{target}"\nprefix="route:"\n',
             encoding="utf-8",
         )
 
     route("general")
     settings = tmp_path / "service.toml"
-    settings.write_text('agent="shipping"\nstate_dir="state"\nconfig_dir="config"\n', encoding="utf-8")
+    settings.write_text('default_topic="shipping"\nstate_dir="state"\nconfig_dir="config"\n', encoding="utf-8")
     monkeypatch.setenv("TASK_API_TOKEN", "integration-token")
     auth = {"Authorization": "Bearer integration-token"}
 
@@ -61,6 +61,7 @@ def test_routed_admission_remains_observable_after_target_is_removed(tmp_path, m
 
                 route("shipping")
                 shutil.rmtree(general)
+                (config / "topics/general.toml").unlink()
                 reloaded = await (await client.post("/admin/reload", headers=auth)).json()
                 assert reloaded["reloaded"] and reloaded["revision"] == 2
                 assert reloaded["agents"] == ["shipping"]

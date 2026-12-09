@@ -3,14 +3,16 @@ from collections.abc import Iterable, Mapping
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from importlib import import_module
+import json
 import os
+from string import Formatter
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import tomllib
 
 from agent_factory import AgentFactory
 from agent_factory.factory import DEFAULT_CONFIG_DIR
-from workflow_runtime import WorkflowDefinition
+from workflow_runtime import EdgeSpec, InputBinding, NodeSpec, WorkflowDefinition
 from workflow_runtime.compiler import compile_workflow
 from .reload_boundary import parse_workflow_module_ref
 from .routing import RouteRule, parse_rules
@@ -20,7 +22,7 @@ from .routing import RouteRule, parse_rules
 class AgentSnapshot:
     config_dir: Path
     agents: tuple[dict, ...]
-    default_agent: str
+    default_topic: str | None
     revision: int
     reload_at: str
     routes: tuple[RouteRule, ...] = ()
@@ -32,13 +34,116 @@ class AgentSnapshot:
 
     @property
     def topics(self):
-        return self.names + tuple(workflow.topic for workflow in self.workflows)
+        return tuple(workflow.topic for workflow in self.workflows)
+
+
+def _required_text(value, label):
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"{label} must be a non-empty string")
+    return value
+
+
+def _node_adapters(template, history_binding, fields):
+    def inputs(bound):
+        history = bound[history_binding] if history_binding is not None else []
+        if not isinstance(history, list) or any(
+            not isinstance(message, dict) or message.keys() != {"role", "content"}
+            or message["role"] not in ("user", "assistant") or not isinstance(message["content"], str)
+            for message in history
+        ):
+            raise ValueError("History binding must contain user/assistant messages")
+        return {"messages": [*history, ("user", template.format_map(bound))]}
+
+    def outputs(state):
+        content = state["messages"][-1].content
+        if len(fields) == 1:
+            return {fields[0]: content}
+        value = json.loads(content)
+        if not isinstance(value, dict) or value.keys() != set(fields):
+            raise ValueError("Model JSON output must contain exactly the declared output_fields")
+        return value
+
+    return inputs, outputs
+
+
+def _load_topic(path):
+    """Translate an explicit TOML graph into the existing runtime declarations."""
+    raw = tomllib.loads(path.read_text(encoding="utf-8-sig"))
+    required = {"input_fields", "result_node", "nodes", "edges"}
+    if not required <= raw.keys() or raw.keys() - required - {"topic"}:
+        raise ValueError("Topic requires input_fields, result_node, nodes and edges")
+    topic = _required_text(raw.get("topic", path.stem), "topic")
+    type_names = {"str": str, "list": list, "dict": dict, "int": int, "float": float, "bool": bool}
+    declared_inputs = raw["input_fields"]
+    if not isinstance(declared_inputs, dict) or any(
+        not key.isidentifier() or not isinstance(value, str) or value not in type_names
+        for key, value in declared_inputs.items()
+    ):
+        raise ValueError("Invalid Topic input_fields")
+    input_fields = {key: type_names[value] for key, value in declared_inputs.items()}
+    nodes = []
+    if not isinstance(raw["nodes"], list) or not raw["nodes"]:
+        raise ValueError("Topic nodes must be a non-empty list")
+    for node in raw["nodes"]:
+        required_node = {"key", "agent", "input_bindings", "output_fields", "prompt_template"}
+        if not isinstance(node, dict) or not required_node <= node.keys() or node.keys() - required_node - {"history_binding"}:
+            raise ValueError("Node requires key, agent, input_bindings, output_fields and prompt_template")
+        key = _required_text(node["key"], "node key")
+        agent = _required_text(node["agent"], "Agent")
+        if not isinstance(node["input_bindings"], list):
+            raise ValueError("Node input_bindings must be an array")
+        bindings = []
+        for binding in node["input_bindings"]:
+            if not isinstance(binding, dict) or not {"name", "field"} <= binding.keys() or binding.keys() - {"name", "field", "source_node"}:
+                raise ValueError("Binding requires name and field with optional source_node")
+            name = _required_text(binding["name"], "binding name")
+            if not name.isidentifier():
+                raise ValueError("Binding name must be an identifier")
+            field = _required_text(binding["field"], "binding field")
+            source = _required_text(binding["source_node"], "source_node") if "source_node" in binding else None
+            bindings.append(InputBinding(name, field, source))
+        binding_names = {binding.name for binding in bindings}
+        if len(binding_names) != len(bindings):
+            raise ValueError("Duplicate binding names are not supported in declarative Topics")
+        fields = node["output_fields"]
+        if not isinstance(fields, list) or not fields or any(not isinstance(field, str) or not field.strip() for field in fields) or len(set(fields)) != len(fields):
+            raise ValueError("output_fields must contain unique non-empty strings")
+        template = _required_text(node["prompt_template"], "prompt_template")
+        used = set()
+        for _, field, format_spec, conversion in Formatter().parse(template):
+            if field is not None:
+                if field not in binding_names or format_spec or conversion:
+                    raise ValueError("Template placeholders must name declared bindings without formatting or attribute access")
+                used.add(field)
+        history_binding = node.get("history_binding")
+        if "history_binding" in node:
+            if not isinstance(history_binding, str) or history_binding not in binding_names:
+                raise ValueError("history_binding must name a declared binding")
+            history = next(binding for binding in bindings if binding.name == history_binding)
+            if history.source_node is not None or input_fields.get(history.field) is not list:
+                raise ValueError("history_binding must bind a list task input")
+            used.add(history_binding)
+        if used != binding_names:
+            raise ValueError("Every input binding must be used by prompt_template or history_binding")
+        input_adapter, output_adapter = _node_adapters(template, history_binding, tuple(fields))
+        nodes.append(NodeSpec(key, agent, input_adapter, output_adapter, tuple(bindings), tuple(fields)))
+    result = _required_text(raw["result_node"], "result_node")
+    if result not in {node.node_key for node in nodes}:
+        raise ValueError("Unknown result_node")
+    if not isinstance(raw["edges"], list):
+        raise ValueError("Topic edges must be an array (use edges=[] for a single node)")
+    edges = []
+    for edge in raw["edges"]:
+        if not isinstance(edge, dict) or edge.keys() != {"source", "target"}:
+            raise ValueError("Each edge must explicitly contain source and target")
+        edges.append(EdgeSpec(_required_text(edge["source"], "edge source"), _required_text(edge["target"], "edge target")))
+    return WorkflowDefinition(topic, input_fields, tuple(nodes), lambda outputs: outputs[result], edges=tuple(edges))
 
 
 def _load_workflow_definitions(references: Iterable[str], agent_names: Iterable[str]) -> tuple[WorkflowDefinition, ...]:
     """Load and validate trusted workflow modules against registered agent names."""
     known_agents = set(agent_names)
-    seen_topics = set(known_agents)
+    seen_topics = set()
     loaded: list[WorkflowDefinition] = []
     for reference in references:
         module_name, export_name = parse_workflow_module_ref(reference)
@@ -75,7 +180,7 @@ def _load_workflow_definitions(references: Iterable[str], agent_names: Iterable[
     return tuple(loaded)
 
 
-def prepare_snapshot(config_dir, default_agent, revision, lifetime, *, routes_file=None, workflow_modules=()):
+def prepare_snapshot(config_dir, default_topic, revision, lifetime, *, routes_file=None, workflow_modules=()):
     """Copy only runtime configuration, preserving relative skill references.
 
     lifetime owns successful copies through host drain. Failed candidates are removed.
@@ -84,8 +189,6 @@ def prepare_snapshot(config_dir, default_agent, revision, lifetime, *, routes_fi
     config_dir = Path(config_dir or DEFAULT_CONFIG_DIR).resolve()
     factory = AgentFactory(config_dir=config_dir)
     names = factory.list_agents()
-    if default_agent not in names:
-        raise ValueError("Default agent is not registered")
     files = {}
     route_path = Path(routes_file) if routes_file is not None else config_dir / "routes.toml"
     route_present = route_path.exists()
@@ -97,6 +200,10 @@ def prepare_snapshot(config_dir, default_agent, revision, lifetime, *, routes_fi
         path = Path(os.path.abspath(path))
         files[path] = path.read_bytes()
         return files[path]
+
+    topic_paths = tuple(sorted((config_dir / "topics").glob("*.toml")))
+    for path in topic_paths:
+        capture(path)
 
     defaults = config_dir / "defaults.toml"
     defaults_present = defaults.is_file()
@@ -129,6 +236,7 @@ def prepare_snapshot(config_dir, default_agent, revision, lifetime, *, routes_fi
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(content)
         copied_config = destination(config_dir)
+        copied_config.mkdir(parents=True, exist_ok=True)
         copied = AgentFactory(config_dir=copied_config)
         agents = []
         for name in names:
@@ -142,16 +250,26 @@ def prepare_snapshot(config_dir, default_agent, revision, lifetime, *, routes_fi
             # Arbitrary metadata and component kwargs can contain credentials.
             description.pop("metadata")
             agents.append(description)
-        workflows = _load_workflow_definitions(workflow_modules, names)
-        all_topics = (*names, *(workflow.topic for workflow in workflows))
+        workflows = tuple(_load_topic(path) for path in sorted((copied_config / "topics").glob("*.toml")))
+        workflows += _load_workflow_definitions(workflow_modules, names)
+        all_topics = tuple(workflow.topic for workflow in workflows)
+        if len(set(all_topics)) != len(all_topics):
+            raise ValueError("Duplicate topic name")
+        for workflow in workflows:
+            if any(node.agent_name not in names for node in workflow.nodes):
+                raise ValueError("Topic references unknown Agent")
+            compile_workflow(workflow)
+        if default_topic is not None and default_topic not in all_topics:
+            raise ValueError("Default topic is not registered")
         routes = parse_rules(route_content, all_topics) if route_content is not None else ()
         # Reject edits during collection/validation instead of publishing mixed files.
-        if (names != factory.list_agents() or defaults_present != defaults.is_file()
+        if (names != factory.list_agents() or topic_paths != tuple(sorted((config_dir / "topics").glob("*.toml")))
+                or defaults_present != defaults.is_file()
                 or route_present != route_path.exists()
                 or (route_content is not None and route_path.read_bytes() != route_content)
                 or any(path.read_bytes() != content for path, content in files.items())):
             raise ValueError("Configuration changed during reload")
-        snapshot = AgentSnapshot(copied_config, tuple(agents), default_agent, revision,
+        snapshot = AgentSnapshot(copied_config, tuple(agents), default_topic, revision,
                                  datetime.now(timezone.utc).isoformat(), routes, workflows)
     except BaseException:
         temporary.cleanup()
