@@ -23,6 +23,7 @@ TOKEN = "terminal-contract-secret"
 AUTH = {"Authorization": f"Bearer {TOKEN}"}
 ECHO = '''import os, sys, subprocess
 print("READY", flush=True)
+print("CONTINUE:" + str("--continue" in sys.argv), flush=True)
 for line in sys.stdin:
     value = line.strip()
     if value == "details":
@@ -54,8 +55,8 @@ def service(tmp_path, monkeypatch):
     return app
 
 
-async def create(client):
-    response = await client.post("/terminal/sessions", headers=AUTH, json={})
+async def create(client, **options):
+    response = await client.post("/terminal/sessions", headers=AUTH, json=options)
     assert response.status == 201, await response.text()
     assert response.headers["Cache-Control"] == "no-store"
     receipt = await response.json()
@@ -111,9 +112,9 @@ def test_ticket_boundary_rejects_replay_command_injection_and_foreign_origin(ser
             with pytest.raises(WSServerHandshakeError) as failure:
                 await attach(client, receipt)
             assert failure.value.status == 401
-            assert (await client.post(f'/terminal/sessions/{receipt["id"]}/ticket', headers=AUTH)).status == 409
+            assert (await client.post(f'/terminal/sessions/{receipt["id"]}/ticket', headers=AUTH)).status == 200
             await socket.close()
-        assert not service[terminal.TERMINALS].sessions
+        assert all(session.process is None for session in service[terminal.TERMINALS].sessions.values())
     asyncio.run(scenario())
     assert TOKEN not in caplog.text
 
@@ -123,10 +124,11 @@ def test_real_pty_echo_resize_isolated_workspaces_reconnect_and_shutdown(service
         # Two idle readers would otherwise starve writes and cleanup on this pool.
         asyncio.get_running_loop().set_default_executor(ThreadPoolExecutor(max_workers=2))
         async with TestClient(TestServer(service)) as client:
-            receipts = [await create(client), await create(client)]
+            receipts = [await create(client, mode="isolated"), await create(client, mode="isolated")]
             assert receipts[0]["workspace"] != receipts[1]["workspace"]
             manager = service[terminal.TERMINALS]
             sessions = [manager.sessions[receipt["id"]] for receipt in receipts]
+            processes = [session.process for session in sessions]
             sockets = [await attach(client, receipt) for receipt in receipts]
             for socket, session in zip(sockets, sessions):
                 await until(socket, "READY")
@@ -148,10 +150,10 @@ def test_real_pty_echo_resize_isolated_workspaces_reconnect_and_shutdown(service
             await again.send_json({"type": "input", "data": "reconnected\r"})
             await until(again, "REPLY:reconnected")
             assert (await client.delete(f'/terminal/sessions/{receipts[1]["id"]}', headers=AUTH)).status == 204
-            assert sessions[1].process.closed
+            assert processes[1].closed and sessions[1].process is None
             assert sessions[1].workspace.is_dir()
-        assert all(session.process.closed for session in sessions)
-        assert not manager.sessions
+        assert all(process.closed for process in processes)
+        assert all(session.process is None for session in manager.sessions.values())
     asyncio.run(scenario())
 
 
@@ -165,6 +167,11 @@ def test_same_origin_browser_can_create_reconnect_and_delete_without_bearer(serv
             assert response.headers["Cache-Control"] == "no-store"
             receipt = await response.json()
             assert TOKEN not in json.dumps(receipt)
+            session_route = f'/terminal/sessions/{receipt["id"]}'
+            listed = await client.get("/terminal/sessions", headers={"Sec-Fetch-Site": "same-origin"})
+            assert listed.status == 200 and (await listed.json())["sessions"][0]["id"] == receipt["id"]
+            renamed = await client.patch(session_route, headers=headers, json={"title": "同源恢复"})
+            assert renamed.status == 200 and (await renamed.json())["title"] == "同源恢复"
             route = f'/ws/terminal/{receipt["id"]}'
             with pytest.raises(WSServerHandshakeError) as failure:
                 await client.ws_connect(route, origin=origin, protocols=["terminal", "wrong"])
@@ -185,8 +192,15 @@ def test_same_origin_browser_can_create_reconnect_and_delete_without_bearer(serv
             socket = await client.ws_connect(route, origin=origin, protocols=["terminal", fresh["ticket"]])
             await socket.send_json({"type": "input", "data": "reconnected\r"})
             await until(socket, "REPLY:reconnected")
+            stopped = await client.post(session_route + "/stop", headers=headers)
+            assert stopped.status == 200 and (await stopped.json())["status"] == "stopped"
+            resumed = await client.post(session_route + "/resume", headers=headers)
+            assert resumed.status == 200
+            fresh = await resumed.json()
+            socket = await client.ws_connect(route, origin=origin, protocols=["terminal", fresh["ticket"]])
+            await until(socket, "CONTINUE:True")
             assert (await client.delete(f'/terminal/sessions/{receipt["id"]}', headers=headers)).status == 204
-            assert session.process.closed and session.workspace.is_dir()
+            assert session.process is None and session.workspace.is_dir()
             await socket.close()
     asyncio.run(scenario())
     assert TOKEN not in caplog.text
@@ -207,7 +221,7 @@ def test_bearer_and_ticket_keep_loopback_development_proxy_compatibility(service
     asyncio.run(scenario())
 
 
-def test_expired_rotated_tickets_invalid_frames_and_reaping(service, monkeypatch):
+def test_expired_rotated_tickets_invalid_frames_and_idle_reaping(service, monkeypatch):
     async def scenario():
         async with TestClient(TestServer(service)) as client:
             manager = service[terminal.TERMINALS]
@@ -228,11 +242,11 @@ def test_expired_rotated_tickets_invalid_frames_and_reaping(service, monkeypatch
             await socket.receive()
             assert socket.closed and socket.close_code == 1008
             await asyncio.sleep(0.05)
-            session.detached_at = time.monotonic() - terminal.DISCONNECT_SECONDS - 1
+            session.activity = time.monotonic() - terminal.IDLE_SECONDS - 1
             async with asyncio.timeout(5):
-                while manager.sessions or manager.removing:
+                while session.process is not None:
                     await asyncio.sleep(0.05)
-            assert session.process.closed
+            assert session.summary()["status"] == "stopped"
             assert (await client.post(ticket_path, headers=AUTH)).status == 404
             receipt = await create(client)
             session = manager.sessions[receipt["id"]]
@@ -240,9 +254,9 @@ def test_expired_rotated_tickets_invalid_frames_and_reaping(service, monkeypatch
             await until(socket, "READY")
             monkeypatch.setattr(terminal, "IDLE_SECONDS", 0)
             async with asyncio.timeout(5):
-                while manager.sessions or manager.removing:
+                while session.process is not None:
                     await asyncio.sleep(0.05)
-            assert session.process.closed
+            assert session.summary()["status"] == "stopped"
     asyncio.run(scenario())
 
 
@@ -250,11 +264,11 @@ def test_missing_pi_and_capacity_fail_explicitly(service, monkeypatch):
     async def scenario():
         async with TestClient(TestServer(service)) as client:
             monkeypatch.setattr(terminal, "MAX_SESSIONS", 1)
-            await create(client)
+            receipt = await create(client)
+            socket = await attach(client, receipt)
+            await until(socket, "READY")
             response = await client.post("/terminal/sessions", json={}, headers=AUTH)
             assert response.status == 503 and (await response.json())["error"] == "TERMINAL_LIMIT"
-            await service[terminal.TERMINALS].close()
-            service[terminal.TERMINALS].closing = False
             def unavailable():
                 raise FileNotFoundError(TOKEN)
             monkeypatch.setattr(terminal, "pi_command", unavailable)
@@ -293,7 +307,8 @@ def test_shutdown_drains_cancelled_inflight_creation(tmp_path, monkeypatch):
         assert not closing.done()
         release.set()
         await asyncio.wait_for(closing, 10)
-        assert not manager.sessions and not manager.creating and not manager.removing
+        assert all(session.process is None for session in manager.sessions.values())
+        assert not manager.pending
         assert spawned[0].closed and not spawned[0].alive()
     asyncio.run(scenario())
 
@@ -304,6 +319,7 @@ def test_process_exit_reaps_descendants(service):
             receipt = await create(client)
             manager = service[terminal.TERMINALS]
             session = manager.sessions[receipt["id"]]
+            process = session.process
             socket = await attach(client, receipt)
             await until(socket, "READY")
             await socket.send_json({"type": "input", "data": "child\r"})
@@ -322,7 +338,7 @@ def test_process_exit_reaps_descendants(service):
             try:
                 await socket.send_json({"type": "input", "data": "exit\r"})
                 async with asyncio.timeout(10):
-                    while not session.process.closed:
+                    while not process.closed:
                         await asyncio.sleep(0.05)
                 if os.name == "nt":
                     assert await asyncio.to_thread(kernel.WaitForSingleObject, handle, 5000) == 0
@@ -338,3 +354,308 @@ def test_process_exit_reaps_descendants(service):
                 if os.name == "nt":
                     kernel.CloseHandle(handle)
     asyncio.run(scenario())
+
+
+def test_default_workspace_metadata_stop_resume_and_delete(service):
+    async def scenario():
+        async with TestClient(TestServer(service)) as client:
+            manager = service[terminal.TERMINALS]
+            first = await create(client, title="日常开发")
+            second = await create(client)
+            isolated = await create(client, mode="isolated", title="隔离")
+            assert first["workspace"] == second["workspace"] == "default"
+            assert isolated["workspace"] == isolated["id"]
+            assert first["mode"] == "default" and isolated["mode"] == "isolated"
+            assert first["status"] == "running" and first["title"] == "日常开发"
+            route = f'/terminal/sessions/{first["id"]}'
+            session = manager.sessions[first["id"]]
+            original = session.process
+            artifact = session.workspace / "keep.txt"
+            artifact.write_text("preserved history", encoding="utf-8")
+            socket = await attach(client, first)
+            await until(socket, "CONTINUE:False")
+            hot = await (await client.post(route + "/resume", headers=AUTH)).json()
+            assert hot["ticket"] != first["ticket"] and session.process is original
+            renamed = await client.patch(route, headers=AUTH, json={"title": "新标题"})
+            assert renamed.status == 200 and (await renamed.json())["title"] == "新标题"
+            stopped = await client.post(route + "/stop", headers=AUTH)
+            assert stopped.status == 200 and (await stopped.json())["status"] == "stopped"
+            assert original.closed and session.process is None
+            assert (await (await client.post(route + "/stop", headers=AUTH)).json())["status"] == "stopped"
+            with pytest.raises(WSServerHandshakeError):
+                await attach(client, hot)
+            response = await client.get("/terminal/sessions", headers=AUTH)
+            assert response.headers["Cache-Control"] == "no-store"
+            listed = (await response.json())["sessions"]
+            assert [item["status"] for item in listed] == ["running", "running", "stopped"]
+            assert listed[0]["last_active_at"] >= listed[1]["last_active_at"]
+            assert listed[-1]["title"] == "新标题"
+            persisted = json.loads((manager.root / "sessions.json").read_text(encoding="utf-8"))
+            assert TOKEN not in json.dumps(persisted)
+            assert "ticket" not in json.dumps(persisted)
+            assert set(persisted["sessions"][0]) == {"id", "title", "workspace", "mode", "status", "created_at", "last_active_at"}
+            cold = await (await client.post(route + "/resume", headers=AUTH)).json()
+            assert cold["status"] == "running" and cold["id"] == first["id"]
+            assert cold["created_at"] == first["created_at"] and session.process is not original
+            socket = await attach(client, cold)
+            await until(socket, "CONTINUE:True")
+            assert artifact.read_text(encoding="utf-8") == "preserved history"
+            assert (await client.delete(route, headers=AUTH)).status == 204
+            assert first["id"] not in manager.sessions and second["id"] in manager.sessions
+            assert artifact.is_file()
+            assert (await client.delete(route, headers=AUTH)).status == 204
+    asyncio.run(scenario())
+
+
+def test_disconnected_terminal_survives_old_timeout_and_replays_output(service):
+    async def scenario():
+        async with TestClient(TestServer(service)) as client:
+            receipt = await create(client)
+            manager = service[terminal.TERMINALS]
+            session = manager.sessions[receipt["id"]]
+            process = session.process
+            socket = await attach(client, receipt)
+            await until(socket, "READY")
+            await socket.send_json({"type": "input", "data": "before-detach\r"})
+            await until(socket, "REPLY:before-detach")
+            await socket.close()
+            async with asyncio.timeout(5):
+                while session.socket is not None:
+                    await asyncio.sleep(0.01)
+            session.activity = time.monotonic() - 61
+            await manager.run(manager.sweep)
+            assert terminal.IDLE_SECONDS == 86400 and process.alive()
+            # Produce output without a browser, then recover both attached and detached output.
+            await asyncio.to_thread(process.write, "after-detach\r")
+            async with asyncio.timeout(5):
+                while "REPLY:after-detach" not in session.buffer:
+                    await asyncio.sleep(0.01)
+            fresh = await (await client.post(f'/terminal/sessions/{receipt["id"]}/resume', headers=AUTH)).json()
+            again = await attach(client, fresh)
+            replay = await until(again, "REPLY:after-detach")
+            assert "REPLY:before-detach" in replay and session.process is process
+            await again.send_json({"type": "input", "data": "live\r"})
+            await until(again, "REPLY:live")
+    asyncio.run(scenario())
+
+
+def test_takeover_closes_old_socket_and_retains_new_owner(service):
+    async def scenario():
+        async with TestClient(TestServer(service)) as client:
+            receipt = await create(client)
+            session = service[terminal.TERMINALS].sessions[receipt["id"]]
+            process = session.process
+            socket = await attach(client, receipt)
+            await until(socket, "READY")
+            await socket.send_json({"type": "input", "data": "takeover-history\r"})
+            await until(socket, "REPLY:takeover-history")
+            for endpoint in ("ticket", "resume", "ticket"):
+                response = await client.post(f'/terminal/sessions/{receipt["id"]}/{endpoint}', headers=AUTH)
+                assert response.status == 200
+                fresh = await response.json()
+                attempts = await asyncio.gather(attach(client, fresh), attach(client, fresh), return_exceptions=True)
+                replacements = [result for result in attempts if not isinstance(result, Exception)]
+                failures = [result for result in attempts if isinstance(result, WSServerHandshakeError)]
+                assert len(replacements) == len(failures) == 1 and failures[0].status == 401
+                replacement = replacements[0]
+                await until(replacement, "REPLY:takeover-history")
+                async with asyncio.timeout(5):
+                    while not socket.closed:
+                        await socket.receive()
+                assert socket.close_code == 4001
+                assert session.socket is not None and not session.socket.closed
+                await replacement.send_json({"type": "input", "data": f"new-owner-{endpoint}\r"})
+                await until(replacement, f"REPLY:new-owner-{endpoint}")
+                assert session.process is process
+                socket = replacement
+    asyncio.run(scenario())
+
+
+def test_restart_preserves_history_and_normalizes_running_metadata(service):
+    async def scenario():
+        manager = service[terminal.TERMINALS]
+        async with TestClient(TestServer(service)) as client:
+            receipt = await create(client, mode="isolated", title="重启恢复")
+            session = manager.sessions[receipt["id"]]
+            socket = await attach(client, receipt)
+            await until(socket, "READY")
+            (session.workspace / "history.txt").write_text("saved", encoding="utf-8")
+        path = manager.root / "sessions.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        assert data["sessions"][0]["status"] == "stopped"
+        data["sessions"][0]["status"] = "running"  # Simulate an abrupt previous shutdown.
+        path.write_text(json.dumps(data), encoding="utf-8")
+        restarted, _ = application(manager.root.parent.parent / "service.toml")
+        async with TestClient(TestServer(restarted)) as client:
+            listed = (await (await client.get("/terminal/sessions", headers=AUTH)).json())["sessions"]
+            assert len(listed) == 1 and listed[0]["id"] == receipt["id"]
+            assert listed[0]["status"] == "stopped" and listed[0]["title"] == "重启恢复"
+            assert json.loads(path.read_text(encoding="utf-8"))["sessions"][0]["status"] == "stopped"
+            response = await client.post(f'/terminal/sessions/{receipt["id"]}/resume', headers=AUTH)
+            assert response.status == 200
+            fresh = await response.json()
+            socket = await attach(client, fresh)
+            await until(socket, "CONTINUE:True")
+            assert fresh["workspace"] == receipt["workspace"]
+            assert (session.workspace / "history.txt").read_text(encoding="utf-8") == "saved"
+    asyncio.run(scenario())
+
+
+def test_disconnect_cancellation_during_cleanup_detaches_socket(service, monkeypatch):
+    async def scenario():
+        handler = replacement = None
+        cancelled_cleanup = asyncio.Event()
+        original_wait = asyncio.Event.wait
+
+        async def prepared(request, response):
+            nonlocal handler
+            if isinstance(response, terminal.web.WebSocketResponse):
+                handler = asyncio.current_task()
+
+        async def wait(event):
+            try:
+                return await original_wait(event)
+            except asyncio.CancelledError:
+                if event is replacement:
+                    # A disconnect may cancel the request while its finally
+                    # block is draining the cancelled replacement waiter.
+                    handler.cancel()
+                    cancelled_cleanup.set()
+                raise
+
+        service.on_response_prepare.append(prepared)
+        monkeypatch.setattr(asyncio.Event, "wait", wait)
+        async with TestClient(TestServer(service)) as client:
+            receipt = await create(client)
+            session = service[terminal.TERMINALS].sessions[receipt["id"]]
+            process = session.process
+            socket = await attach(client, receipt)
+            await until(socket, "READY")
+            replacement = session.replaced
+            await socket.close()
+            await asyncio.wait_for(cancelled_cleanup.wait(), 5)
+            await asyncio.gather(handler, return_exceptions=True)
+            assert session.socket is None and session.replaced is None
+            assert session.process is process and process.alive()
+    asyncio.run(scenario())
+
+
+def test_capacity_evicts_only_disconnected_lru_and_keeps_history(service, monkeypatch):
+    async def scenario():
+        async with TestClient(TestServer(service)) as client:
+            monkeypatch.setattr(terminal, "MAX_SESSIONS", 2)
+            manager = service[terminal.TERMINALS]
+            first, second = await create(client), await create(client)
+            for receipt in (first, second):
+                socket = await attach(client, receipt)
+                await until(socket, "READY")
+                await socket.close()
+            async with asyncio.timeout(5):
+                while any(session.socket is not None for session in manager.sessions.values()):
+                    await asyncio.sleep(0.01)
+            manager.sessions[first["id"]].activity = time.monotonic() - 120
+            manager.sessions[second["id"]].activity = time.monotonic() - 60
+            third = await create(client)
+            assert manager.sessions[first["id"]].process is None
+            assert manager.sessions[second["id"]].process.alive()
+            for receipt in (second, third):
+                fresh = await (await client.post(f'/terminal/sessions/{receipt["id"]}/ticket', headers=AUTH)).json()
+                socket = await attach(client, fresh)
+                await until(socket, "READY")
+            assert (await client.post("/terminal/sessions", headers=AUTH, json={})).status == 503
+            assert (await client.post(f'/terminal/sessions/{first["id"]}/resume', headers=AUTH)).status == 503
+            assert len(manager.sessions) == 3
+            assert sum(session.process is not None for session in manager.sessions.values()) == 2
+    asyncio.run(scenario())
+
+
+def test_concurrent_cold_resume_spawns_once(service, monkeypatch):
+    async def scenario():
+        async with TestClient(TestServer(service)) as client:
+            receipt = await create(client)
+            route = f'/terminal/sessions/{receipt["id"]}'
+            assert (await client.post(route + "/stop", headers=AUTH)).status == 200
+            spawned = []
+            original = terminal.Pty
+            def spawn(*args):
+                process = original(*args)
+                spawned.append(process)
+                return process
+            monkeypatch.setattr(terminal, "Pty", spawn)
+            responses = await asyncio.gather(*(client.post(route + "/resume", headers=AUTH) for _ in range(4)))
+            assert all(response.status == 200 for response in responses)
+            receipts = [await response.json() for response in responses]
+            assert len(spawned) == 1 and len({item["ticket"] for item in receipts}) == 4
+            session = service[terminal.TERMINALS].sessions[receipt["id"]]
+            fresh = next(item for item in receipts if item["ticket"] == session.ticket)
+            socket = await attach(client, fresh)
+            await until(socket, "CONTINUE:True")
+    asyncio.run(scenario())
+
+
+def test_management_validation_missing_workspace_and_auth(service):
+    async def scenario():
+        async with TestClient(TestServer(service)) as client:
+            for body in ({"mode": "arbitrary"}, {"mode": []}, {"title": ""}, {"title": "  "},
+                         {"title": "x" * 81}, {"title": None}, {"title": True}, {"mode": "default", "cwd": "/"}):
+                response = await client.post("/terminal/sessions", headers=AUTH, json=body)
+                assert response.status == 400 and (await response.json())["error"] == "INVALID_TERMINAL_REQUEST"
+            receipt = await create(client, mode="isolated", title="x" * 80)
+            route = f'/terminal/sessions/{receipt["id"]}'
+            for body in ({}, {"title": ""}, {"title": 1}, {"title": "x" * 81}, {"title": "ok", "mode": "default"}, []):
+                assert (await client.patch(route, headers=AUTH, json=body)).status == 400
+            assert (await client.get("/terminal/sessions")).status == 401
+            assert (await client.patch(route, json={"title": "new"})).status == 401
+            for action in ("resume", "stop"):
+                assert (await client.post(route + "/" + action)).status == 401
+                response = await client.post(f"/terminal/sessions/missing/{action}", headers=AUTH)
+                assert response.status == 404 and (await response.json())["error"] == "TERMINAL_NOT_FOUND"
+            assert (await client.patch("/terminal/sessions/missing", headers=AUTH, json={"title": "new"})).status == 404
+            await client.post(route + "/stop", headers=AUTH)
+            workspace = service[terminal.TERMINALS].sessions[receipt["id"]].workspace
+            workspace.rename(workspace.with_name("moved-workspace"))
+            response = await client.post(route + "/resume", headers=AUTH)
+            assert response.status == 404 and (await response.json())["error"] == "TERMINAL_NOT_FOUND"
+    asyncio.run(scenario())
+
+
+def test_failed_atomic_checkpoint_preserves_previous_metadata_and_closes_spawn(service, monkeypatch, caplog):
+    async def scenario():
+        async with TestClient(TestServer(service)) as client:
+            first = await create(client)
+            manager = service[terminal.TERMINALS]
+            path = manager.root / "sessions.json"
+            original_bytes = path.read_bytes()
+            original = terminal.Pty
+            spawned = []
+            def spawn(*args):
+                process = original(*args)
+                spawned.append(process)
+                return process
+            def fail_replace(*args):
+                raise OSError(TOKEN)
+            with monkeypatch.context() as patch:
+                patch.setattr(terminal, "Pty", spawn)
+                patch.setattr(terminal.os, "replace", fail_replace)
+                response = await client.patch(f'/terminal/sessions/{first["id"]}', headers=AUTH, json={"title": "lost"})
+                assert response.status == 503 and (await response.json())["error"] == "TERMINAL_UNAVAILABLE"
+                response = await client.post("/terminal/sessions", headers=AUTH, json={})
+                assert response.status == 503 and spawned[0].closed
+                assert path.read_bytes() == original_bytes
+                assert list(manager.sessions) == [first["id"]] and manager.sessions[first["id"]].title == "pi"
+                assert not list(manager.root.glob("sessions-*.tmp"))
+    asyncio.run(scenario())
+    assert TOKEN not in caplog.text
+
+
+def test_corrupt_metadata_is_not_overwritten(tmp_path):
+    path = tmp_path / "sessions.json"
+    path.write_text('{"sessions": [{"workspace": "../../outside"}]}', encoding="utf-8")
+    original = path.read_bytes()
+    manager = terminal.TerminalManager(tmp_path, TOKEN)
+    try:
+        with pytest.raises(RuntimeError, match="Invalid terminal session metadata"):
+            manager.load()
+        assert path.read_bytes() == original
+    finally:
+        manager.readers.shutdown(wait=True)
