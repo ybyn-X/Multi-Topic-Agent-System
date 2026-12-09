@@ -7,8 +7,9 @@
 
 ## UI-001 通信与安全边界
 
-- 服务地址与 Bearer 令牌仅保存在页面内存，不写入 `localStorage`、`sessionStorage`、Cookie 或 URL Query，不输出至控制台日志。重新连接时清空上次连接的任务选择、诊断正文与缓存，并中止旧请求，避免迟到响应混入新连接。
-- HTTP 请求和 SSE 均通过 `fetch` 携带 `Authorization: Bearer <token>`。单任务流断线后使用 `Last-Event-ID` 续传并按 `seq` 去重；全局流重连后读取新 `snapshot`。
+- 页面默认请求同源服务。令牌留空时省略 `Authorization`，由服务核验本机浏览器请求。连接成功后用顶栏状态按钮打开连接设置，探测失败自动展开并说明原因。
+- 服务地址与 Bearer 令牌保存在页面内存。手动连接的 HTTP 请求和 SSE 通过 `fetch` 发送 `Authorization: Bearer <token>`。重新应用连接会中止旧请求并重新加载观测数据。单任务流断线后使用 `Last-Event-ID` 续传并按 `seq` 去重。全局流重连后读取新 `snapshot`。
+- 顶栏「重载配置」调用 `POST /admin/reload`，请求完成前禁用按钮。成功时显示新 revision 和需重启生效的设置，失败时显示原因。状态摘要（含 Agent 数量）和 Topic 立即重新读取，拓扑按新 revision 更新。
 - `terminal` 结束单任务订阅；HTTP `400` / `401` / `403` / `404` 停止重试并展示安全错误码；网络、5xx 或服务端 `error` 帧触发退避重连。诊断请求使用 `cache: no-store`，切换节点或返回全景时中止请求。
 - 开发期由 [vite.config.ts](../../frontend/vite.config.ts) 将 API 及终端 WebSocket 代理至本机 `task_service`（默认 `http://127.0.0.1:8765`，可用 `TASK_SERVICE_URL` 覆盖）。生产态继续兼容[可选前端静态托管](deployment.md#可选前端静态托管)；只查看观测台无需 Node.js，内嵌 pi 终端需要服务主机安装 Node 与 pi。
 - `frontend/` 不包含生产 `.py` 文件，不改变 Python 分层清单。
@@ -71,15 +72,16 @@
 
 ## UI-004 内嵌 pi 工作台
 
-顶部提供「全景观测」与「工作台终端」切换，默认打开全景。两个页面保持挂载，切换仅隐藏页面，已建立的 xterm DOM 和 WebSocket 保持存活，全景订阅也继续更新。重新应用服务地址或令牌会关闭旧连接的终端，清除旧观测状态。
+顶栏在「全景观测」和「任务工作台」之间切换。URL hash 保存页面和 L2 任务，支持刷新、前进与后退。`#/panorama` 为默认入口，`#/terminal` 打开工作台，`#/tasks/<task_id>` 打开任务详情。「在全景定位」打开所选轮次的详情，返回时保留 Session 与轮次。
 
-点击「新建终端会话」后使用默认常驻工作区，通过 Bearer 请求 `POST /terminal/sessions` 换取短期票据；以 `Sec-WebSocket-Protocol: terminal, <ticket>` 建连，服务只选择 `terminal` 子协议。API 令牌与一次性票据都不进入 URL。页内直接使用 xterm 操作 pi，输入 `/topic` 选主题，再输入文本；成功提交后的 Session 链路沿用 L1 聚合规则，不增加聊天输入框或消息气泡。
+工作台读 `GET /terminal/sessions`，将原生 Session 与任务摘要按 ID 关联，按 Topic 显示当前、历史和外部会话。同源工作台的选择和显式暂停状态写入 `sessionStorage`，由标签页自身的浏览上下文标记确认归属。新打开或复制的标签页先显示未选中的清单。刷新时只恢复本页仍有效的选择。新终端刚绑定原生 Session 时，使用清单中同一运行中 PTY 的已核实绑定恢复选择。会话标题下显示可选轮次、节点摘要与耗时，终端占据余下高度。没有可定位轮次时显示原因。
 
-可新建、切换和关闭多个终端；关闭会回收对应进程、移除历史记录并保留工作区文件。面板随可见容器尺寸发送 `resize`；隐藏时不把尺寸改为零。断线显示明确状态，由用户点击「重新连接」换取新票据；进程仍运行时可回到原会话。票据、会话上限、空闲期限、默认与隔离工作区以及后端历史恢复接口以[部署契约](deployment.md#deploy-008-内嵌-pi-终端)为准。当前界面尚未接入后端历史列表、冷恢复与 `4001` 接管提示，卸载仍会删除会话；服务重启后当前界面需新建面板，这些交互由 V1.1-03 更新。
+- 「新建」可选择默认或隔离工作区，随后直接通过 xterm 操作 pi。键盘、粘贴、中文输入、菜单和取消交给同一个原生编辑器。终端建连时保留用户已移到配置表单等其他控件的焦点。轮次状态更新期间，终端继续显示与交互。侧栏可收起，终端按可见区域调整行列数。
+- 选中已绑定的 Session 后，按原生 ID 调用 `POST /terminal/native-sessions/{session_id}/resume`，核对回执中的原生身份，使用回执中的终端 ID 建立 WebSocket。未绑定的运行中记录可打开其当前终端并在 pi 中使用 `/topic`，外部 Session 仅提供轮次观测。精确恢复失败显示具体原因。
+- 票据仅通过 `Sec-WebSocket-Protocol: terminal, <ticket>` 发送。轮询清单无需票据。切换、刷新、离开工作台只断开当前 WebSocket，托管进程继续运行。切换后旧连接的输入、迟到票据及回放失效。收到 `4001` 时显示「已在其他标签页接管」，由用户主动点击「切回本页」取票。一般断线可手动重连。
+- 管理菜单提供重命名、停止与移除终端记录。停止保留历史记录，移除终端记录保留工作区文件。票据、会话上限、空闲期限和原生身份的权威来源见[终端 API](deployment.md#deploy-008-内嵌-pi-终端)。
 
-V1.1-03 接入历史对话时，用任务原生 `session_id` 对照终端清单的 `native_session_id` 和 `native_history`，并按该 ID 请求精确恢复票据。建立 WebSocket 时使用恢复回执中的终端 `id`，因为跨工作区恢复可能创建新终端。关联与失败状态见[终端 API](deployment.md#deploy-008-内嵌-pi-终端)。
-
-前端 [terminal.test.ts](../../frontend/src/test/terminal.test.ts)验证请求头、输入输出、重连换票、卸载竞态清理与双页保留；[后端契约测试](../../tests/test_service_terminal.py)验证真实 PTY 回显、工作区隔离、尺寸、票据拒绝和宿主回收。
+前端 [terminal.test.ts](../../frontend/src/test/terminal.test.ts) 验证精确恢复路径、输出与输入、接管、迟到取票和会话归属。[后端契约测试](../../tests/test_service_terminal.py) 验证真实 PTY 回显、工作区隔离、尺寸、票据拒绝和宿主回收。浏览器实拍和真实 pi 双标签页验收按[阶段五执行方案](../plans/proposals/stage5-local-daemon-ux.md)执行。
 
 ## 验收依据
 
