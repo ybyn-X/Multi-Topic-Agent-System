@@ -1,30 +1,4 @@
 {
   "schema_version": 1,
-  "reviews": [
-    {
-      "rule": "embedded-pi-terminal",
-      "base": "8f86cf04678d0a842fb1086cbef5292a253a5007",
-      "sources": {
-        "task_service/terminal.py": "ece32724f4b0c87354a1eadee99c05f1b6ac61df062a8486f3fd476141773790",
-        "tests/test_service_terminal.py": "14b49b3f1431caa48374f8ea783a08d44d17fd5bfd14bc71bac443566827a6e4"
-      },
-      "documents": {
-        "docs/specs/agent-workflow-usage.md": "6fa7d960288531627bca2c02107c9f1b3b094544c2211f30e0d079d708bfc894",
-        "docs/specs/deployment.md": "4d505679ed43f4f4e944a860b63b788073b5bd1e4a0e5dbd6b89df3914340065",
-        "docs/specs/observatory-ui.md": "58c0c28d13cc288fda6132e144a47bf6d3c3bbceda9ebc0ff67f084ce9c99204"
-      },
-      "reason": "V1.1-01 仅新增严格同源的无 Authorization 入口，终端生命周期、隔离工作区、票据协议及前端 Bearer 请求方式未变。已核对 observatory-ui 的 UI-001/终端章节及 agent-workflow-usage 的 pi 入口；真实 PTY 测试覆盖无令牌创建/重连/删除和携带 Bearer、票据的不同端口开发代理兼容。新增服务端规则集中维护于 deployment DEPLOY-009，前端自动免令牌连接留待 V1.1-03。"
-    },
-    {
-      "rule": "pi-harness-bridge",
-      "base": "8f86cf04678d0a842fb1086cbef5292a253a5007",
-      "sources": {
-        "task_service/__main__.py": "ada5367e6982af888e89eb42d1fe2366064ab7cac8b54fae796fc4b5ccd9af49"
-      },
-      "documents": {
-        "docs/specs/agent-workflow-usage.md": "6fa7d960288531627bca2c02107c9f1b3b094544c2211f30e0d079d708bfc894"
-      },
-      "reason": "V1.1-01 保留有效 Bearer 请求；pi 桥接仍从环境读取 TASK_API_TOKEN 并经 Authorization 发送，history、workspace、Session 关联、SSE 与取消协议未改。已核对使用指南第 6 节，新增 Bearer 提交/重载回归通过，pi 类型检查及 8 项真实加载器/HTTP 协议测试通过，故使用步骤仍准确。"
-    }
-  ]
+  "reviews": []
 }
