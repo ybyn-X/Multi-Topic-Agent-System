@@ -511,9 +511,33 @@ def test_capacity_evicts_only_disconnected_lru_and_keeps_history(service, monkey
                 socket = await attach(client, receipt)
                 await until(socket, "READY")
                 await socket.close()
-            async with asyncio.timeout(5):
-                while any(session.socket is not None for session in manager.sessions.values()):
-                    await asyncio.sleep(0.01)
+            try:
+                async with asyncio.timeout(5):
+                    while any(session.socket is not None for session in manager.sessions.values()):
+                        await asyncio.sleep(0.01)
+            except TimeoutError:
+                # Failure-only diagnostics: never dump frames, headers, or tickets.
+                states = []
+                for session in manager.sessions.values():
+                    ws = session.socket
+                    states.append({"attached": ws is not None,
+                                   "closed": ws.closed if ws is not None else None,
+                                   "waiting": getattr(ws, "_waiting", None),
+                                   "closing": getattr(ws, "_closing", None),
+                                   "close_wait_done": (ws._close_wait.done() if ws is not None
+                                                       and ws._close_wait is not None else None)})
+                chains = []
+                for task in asyncio.all_tasks():
+                    chain = []
+                    coroutine = task.get_coro()
+                    while coroutine is not None:
+                        frame = getattr(coroutine, "cr_frame", None)
+                        if frame is not None:
+                            chain.append(f"{Path(frame.f_code.co_filename).name}:"
+                                         f"{frame.f_code.co_name}:{frame.f_lineno}")
+                        coroutine = getattr(coroutine, "cr_await", None)
+                    chains.append(chain)
+                pytest.fail(f"Terminal disconnect stalled: sockets={states}; awaits={chains}")
             manager.sessions[first["id"]].activity = time.monotonic() - 120
             manager.sessions[second["id"]].activity = time.monotonic() - 60
             third = await create(client)
