@@ -3,6 +3,7 @@ import asyncio
 import json
 import os
 from pathlib import Path
+import shutil
 import sys
 import time
 import re
@@ -16,7 +17,7 @@ import pytest
 
 from task_service.__main__ import application
 from task_service import terminal
-from tests.test_deployment import write_agent_and_topic
+from tests.test_deployment import SnapshotModel, write_agent_and_topic
 
 
 TOKEN = "terminal-contract-secret"
@@ -39,6 +40,11 @@ for line in sys.stdin:
     else:
         print("REPLY:" + value, flush=True)
 '''
+
+
+class TerminalEchoModel(SnapshotModel):
+    def _generate(self, messages, **kwargs):
+        return super()._generate(messages[-1:], **kwargs)
 
 
 @pytest.fixture
@@ -239,8 +245,10 @@ def test_expired_rotated_tickets_invalid_frames_and_idle_reaping(service, monkey
             socket = await attach(client, second)
             await until(socket, "READY")
             await socket.send_json({"type": "resize", "cols": True, "rows": 24})
-            await socket.receive()
-            assert socket.closed and socket.close_code == 1008
+            async with asyncio.timeout(5):
+                while not socket.closed:
+                    await socket.receive()
+            assert socket.close_code == 1008
             await asyncio.sleep(0.05)
             session.activity = time.monotonic() - terminal.IDLE_SECONDS - 1
             async with asyncio.timeout(5):
@@ -659,3 +667,258 @@ def test_corrupt_metadata_is_not_overwritten(tmp_path):
         assert path.read_bytes() == original
     finally:
         manager.readers.shutdown(wait=True)
+
+
+def test_native_reports_are_scoped_to_current_process_and_invalidate_exact_tickets(service, tmp_path, monkeypatch):
+    async def scenario():
+        manager = service[terminal.TERMINALS]
+        async with TestClient(TestServer(service)) as client:
+            receipt = await create(client)
+            terminal_id = receipt["id"]
+            session = manager.sessions[terminal_id]
+            route = f"/terminal/sessions/{terminal_id}"
+            process = session.process
+            bridge_token = session.bridge.token
+            headers = {**AUTH, "X-Terminal-Bridge": bridge_token}
+            file = tmp_path / "native.jsonl"
+            file.write_text(json.dumps({"type": "session", "id": "native-a", "cwd": str(session.workspace)}) + "\n",
+                            encoding="utf-8")
+            identity = {"pid": process.pid, "revision": 2, "session_id": "native-a", "topic": "shipping", "file": str(file)}
+            response = await client.post(route + "/bridge", headers=AUTH, json=identity)
+            assert response.status == 403
+            response = await client.post(route + "/bridge", headers=headers, json={**identity, "pid": process.pid + 1})
+            assert response.status == 403
+            response = await client.post(route + "/bridge", headers=headers, json=identity)
+            assert response.status == 204
+            exact_route = "/terminal/native-sessions/native-a/resume"
+            response = await client.post(exact_route, headers=AUTH, json={"file": str(file)})
+            assert response.status == 400
+            exact = await (await client.post(exact_route, headers=AUTH)).json()
+            assert exact["native_session_id"] == "native-a" and exact["id"] == terminal_id
+            assert str(file) not in json.dumps(exact) and bridge_token not in json.dumps(exact)
+            clear = {"pid": process.pid, "revision": 3, "session_id": None, "topic": None, "file": None}
+            assert (await client.post(route + "/bridge", headers=headers, json=clear)).status == 204
+            assert (await client.post(route + "/bridge", headers=headers, json=identity)).status == 409
+            with pytest.raises(WSServerHandshakeError) as refused:
+                await attach(client, exact)
+            assert refused.value.status == 401
+            stopped = await (await client.post(route + "/stop", headers=AUTH)).json()
+            assert stopped["native_session_id"] is None
+            assert stopped["native_history"] == [{"session_id": "native-a", "topic": "shipping"}]
+            fresh = await (await client.post(route + "/resume", headers=AUTH)).json()
+            assert fresh["native_session_id"] is None
+            response = await client.post(route + "/bridge", headers=headers,
+                                         json={**identity, "pid": session.process.pid, "revision": 99})
+            assert response.status == 403
+            assert session.native_id is None
+            await client.post(route + "/stop", headers=AUTH)
+            # The fixture's echo process never attests to a native identity.
+            monkeypatch.setattr(terminal, "NATIVE_START_SECONDS", 0.1)
+            response = await client.post(exact_route, headers=AUTH)
+            assert response.status == 409 and (await response.json())["error"] == "NATIVE_SESSION_UNVERIFIED"
+            assert session.process is None and not session.ticket and session.native_id is None
+            file.write_text(json.dumps({"type": "session", "id": "native-a", "cwd": str(tmp_path)}) + "\n",
+                            encoding="utf-8")
+            response = await client.post(exact_route, headers=AUTH)
+            assert response.status == 404 and (await response.json())["error"] == "NATIVE_SESSION_MISSING"
+            response = await client.post("/terminal/native-sessions/unmanaged/resume", headers=AUTH)
+            assert response.status == 404 and (await response.json())["error"] == "NATIVE_SESSION_NOT_MANAGED"
+    asyncio.run(scenario())
+
+
+@pytest.fixture
+def pi_service(service, tmp_path, monkeypatch):
+    bridge = Path(__file__).resolve().parents[1] / "integrations" / "pi"
+    package = bridge / "node_modules" / "@earendil-works" / "pi-coding-agent"
+    cli = package / "dist" / "bundle" / "cli.js"
+    node = shutil.which("node")
+    if not node or not cli.is_file():
+        pytest.skip("Install the bridge's pinned npm dependencies for the offline native pi PTY proof")
+    version = json.loads((package / "package.json").read_text(encoding="utf-8"))["version"]
+    assert version == "1.7.0"
+    monkeypatch.setenv("PI_CODING_AGENT_DIR", str(tmp_path / "pi-home"))
+    monkeypatch.delenv("PI_CODING_AGENT_SESSION_DIR", raising=False)
+    monkeypatch.setattr(terminal, "pi_command", lambda: [node, str(cli),
+                        "--offline", "--no-extensions", "--no-skills", "--no-context-files", "-e", str(bridge / "index.ts")])
+    config = tmp_path / "config" / "agents" / "shipping" / "config.toml"
+    config.write_text(config.read_text(encoding="utf-8").replace(
+        "tests.test_deployment:SnapshotModel", f"{__name__}:TerminalEchoModel"), encoding="utf-8")
+    return service
+
+
+async def wait_binding(client, terminal_id, predicate):
+    async with asyncio.timeout(20):
+        while True:
+            data = await (await client.get("/terminal/sessions", headers=AUTH)).json()
+            row = next(item for item in data["sessions"] if item["id"] == terminal_id)
+            if predicate(row):
+                return row
+            await asyncio.sleep(0.05)
+
+
+async def send(socket, text):
+    await socket.send_json({"type": "input", "data": text})
+
+
+def test_real_pi_pty_tracks_interleaved_sessions_and_recovers_exact_history(pi_service, tmp_path):
+    async def scenario():
+        manager = pi_service[terminal.TERMINALS]
+        async with TestClient(TestServer(pi_service)) as client:
+            first = await create(client)
+            second = await create(client)
+            a, b = first["id"], second["id"]
+            assert first["workspace"] == second["workspace"] == "default"
+            ws_a, ws_b = await attach(client, first), await attach(client, second)
+            initial = await asyncio.gather(*(wait_binding(client, identifier, lambda row: row["native_session_id"])
+                                             for identifier in (a, b)))
+            native_a, native_b = (row["native_session_id"] for row in initial)
+            assert native_a != native_b and all(row["topic"] is None for row in initial)
+            await asyncio.gather(*(send(socket, "/topic shipping\r") for socket in (ws_a, ws_b)))
+            await asyncio.gather(*(wait_binding(client, identifier, lambda row: row["topic"] == "shipping")
+                                   for identifier in (a, b)))
+            for socket, marker in ((ws_a, "alpha-one"), (ws_b, "bravo-one"), (ws_a, "alpha-two")):
+                await send(socket, marker + "\r")
+                await until(socket, "model-v1:" + marker)
+            stopped = await (await client.post(f"/terminal/sessions/{a}/stop", headers=AUTH)).json()
+            assert stopped["native_session_id"] is None and stopped["native_history"][0]["session_id"] == native_a
+            await send(ws_b, "bravo-two\r")
+            await until(ws_b, "model-v1:bravo-two")
+            await send(ws_b, "/name workbench-bravo\r")
+            await until(ws_b, "Session name set: workbench-bravo")
+            tasks = (await (await client.get("/tasks", headers=AUTH)).json())["tasks"]
+            assert [item["session_id"] for item in reversed(tasks)] == [native_a, native_b, native_a, native_b]
+            assert all(item["topic"] == "shipping" for item in tasks)
+
+            exact = f"/terminal/native-sessions/{native_a}/resume"
+            response = await client.post(exact, headers=AUTH)
+            assert response.status == 200, await response.text()
+            restored = await response.json()
+            assert (restored["id"], restored["native_session_id"], restored["topic"]) == (a, native_a, "shipping")
+            ws_a = await attach(client, restored)
+            previous = await until(ws_a, "alpha-two")
+            assert "bravo-two" not in previous
+            await send(ws_a, "alpha-three\r")
+            await until(ws_a, "model-v1:alpha-three")
+            await send(ws_b, "/clone\r")
+            fork = await wait_binding(client, b, lambda row: row["native_session_id"] not in (None, native_b))
+            assert fork["topic"] == "shipping"
+            fork_id = fork["native_session_id"]
+            assert {item["session_id"] for item in fork["native_history"]} == {native_b, fork_id}
+            await send(ws_b, "bravo-fork\r")
+            await until(ws_b, "model-v1:bravo-fork")
+            latest = (await (await client.get("/tasks", headers=AUTH)).json())["tasks"][0]
+            assert latest["session_id"] == fork_id
+            await send(ws_b, "/name workbench-fork\r")
+            await until(ws_b, "Session name set: workbench-fork")
+            await ws_b.send_json({"type": "resize", "cols": 120, "rows": 28})
+            await send(ws_b, "/resume\r")
+            selector = await until(ws_b, "Resume Session (Current Folder)")
+            if "workbench-bravo" not in selector:
+                await until(ws_b, "workbench-bravo")
+            await send(ws_b, "workbench-bravo\r")
+            resumed = await wait_binding(client, b, lambda row: row["native_session_id"] == native_b)
+            assert resumed["topic"] == "shipping"
+
+            await client.post(f"/terminal/sessions/{a}/stop", headers=AUTH)
+            history = Path(manager.sessions[a].native_history[native_a]["file"])
+            assert history.resolve().is_relative_to(tmp_path.resolve())
+            original = history.read_bytes()
+            history.unlink()
+            response = await client.post(exact, headers=AUTH)
+            assert response.status == 404 and (await response.json())["error"] == "NATIVE_SESSION_MISSING"
+            assert not history.exists() and manager.sessions[a].process is None
+            assert manager.sessions[b].native_id == native_b
+            await send(ws_b, "/quit\r")
+            exited = await wait_binding(client, b, lambda row: row["status"] == "stopped")
+            assert exited["native_session_id"] is None and exited["topic"] is None
+            # A restart must recover by the persisted association, with no active binding carried over.
+            history.write_bytes(original)
+        restarted, _ = application(tmp_path / "service.toml")
+        async with TestClient(TestServer(restarted)) as client:
+            manager = restarted[terminal.TERMINALS]
+            assert manager.sessions[a].native_id is None
+            response = await client.post(exact, headers=AUTH)
+            assert response.status == 200, await response.text()
+            assert (await response.json())["native_session_id"] == native_a
+    asyncio.run(scenario())
+
+
+def test_real_pi_pty_cold_recovers_fork_in_its_actual_isolated_workspace(pi_service):
+    async def scenario():
+        manager = pi_service[terminal.TERMINALS]
+        async with TestClient(TestServer(pi_service)) as client:
+            first = await create(client, mode="isolated")
+            a = first["id"]
+            ws_a = await attach(client, first)
+            initial = await wait_binding(client, a, lambda row: row["native_session_id"])
+            native_a = initial["native_session_id"]
+            await send(ws_a, "/topic shipping\r")
+            await wait_binding(client, a, lambda row: row["topic"] == "shipping")
+            await send(ws_a, "isolated-original\r")
+            await until(ws_a, "model-v1:isolated-original")
+            await send(ws_a, "/name isolated-origin\r")
+            await until(ws_a, "Session name set: isolated-origin")
+            await client.post(f"/terminal/sessions/{a}/stop", headers=AUTH)
+
+            second = await create(client, mode="isolated")
+            b = second["id"]
+            ws_b = await attach(client, second)
+            await wait_binding(client, b, lambda row: row["native_session_id"])
+            await ws_b.send_json({"type": "resize", "cols": 240, "rows": 28})
+            await send(ws_b, "/resume\r")
+            await until(ws_b, "Resume Session (Current Folder)")
+            await send(ws_b, "\t")
+            selector = await until(ws_b, "Resume Session (All)")
+            if "isolated-origin" not in selector:
+                await until(ws_b, "isolated-origin")
+            await send(ws_b, "isolated-origin\r")
+            await wait_binding(client, b, lambda row: row["native_session_id"] == native_a)
+            await send(ws_b, "/clone\r")
+            fork = await wait_binding(client, b, lambda row: row["native_session_id"] not in (None, native_a))
+            fork_id = fork["native_session_id"]
+            await send(ws_b, "isolated-fork\r")
+            await until(ws_b, "model-v1:isolated-fork")
+            source = manager.sessions[b]
+            fork_file = Path(source.native_history[fork_id]["file"])
+            if os.name == "nt":
+                fork_file = Path("\\\\?\\" + str(fork_file))
+            with fork_file.open(encoding="utf-8") as stream:
+                assert Path(json.loads(stream.readline())["cwd"]) == manager.sessions[a].workspace
+            await client.post(f"/terminal/sessions/{b}/stop", headers=AUTH)
+
+            response = await client.post(f"/terminal/native-sessions/{fork_id}/resume", headers=AUTH)
+            assert response.status == 200, await response.text()
+            restored = await response.json()
+            assert (restored["native_session_id"], restored["topic"]) == (fork_id, "shipping")
+            assert restored["mode"] == "isolated" and restored["workspace"] == first["workspace"]
+            assert source.process is None and source.workspace.name == second["workspace"]
+            socket = await attach(client, restored)
+            await until(socket, "isolated-fork")
+    asyncio.run(scenario())
+
+
+def test_real_pi_pty_reports_long_registered_topic(pi_service, tmp_path):
+    topic = "shipping-" + "x" * 120
+    config = tmp_path / "config" / "topics" / "shipping.toml"
+    config.write_text(config.read_text(encoding="utf-8").replace('topic = "shipping"', f'topic = "{topic}"'),
+                      encoding="utf-8")
+    settings = tmp_path / "service.toml"
+    settings.write_text(settings.read_text(encoding="utf-8").replace('default_topic="shipping"', f'default_topic="{topic}"'),
+                        encoding="utf-8")
+    app, _ = application(settings)
+
+    async def scenario():
+        async with TestClient(TestServer(app)) as client:
+            receipt = await create(client)
+            identifier = receipt["id"]
+            socket = await attach(client, receipt)
+            initial = await wait_binding(client, identifier, lambda row: row["native_session_id"])
+            await send(socket, f"/topic {topic}\r")
+            await send(socket, "long-topic-turn\r")
+            await until(socket, "model-v1:long-topic-turn")
+            native_id = initial["native_session_id"]
+            task = (await (await client.get("/tasks", headers=AUTH)).json())["tasks"][0]
+            assert (task["session_id"], task["topic"]) == (native_id, topic)
+            rows = (await (await client.get("/terminal/sessions", headers=AUTH)).json())["sessions"]
+            assert (rows[0]["native_session_id"], rows[0]["topic"]) == (native_id, topic)
+    asyncio.run(scenario())

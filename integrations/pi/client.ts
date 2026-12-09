@@ -62,7 +62,7 @@ export class ServiceClient {
   private async request(path: string, init: RequestInit = {}): Promise<Response> {
     const response = await this.fetcher(this.base + path, {
       ...init, redirect: "error",
-      headers: { Authorization: `Bearer ${this.token}`, "Content-Type": "application/json" },
+      headers: { ...init.headers, Authorization: `Bearer ${this.token}`, "Content-Type": "application/json" },
       signal: init.signal ?? AbortSignal.timeout(15_000),
     });
     if (!response.ok) {
@@ -74,6 +74,14 @@ export class ServiceClient {
       throw new BridgeError(messages[response.status] ?? `服务请求失败（HTTP ${response.status}）。`);
     }
     return response;
+  }
+
+  async reportTerminal(terminalId: string, capability: string, revision: number,
+    sessionId: string | null, topic: string | null, file: string | null): Promise<void> {
+    await this.request(`/terminal/sessions/${encodeURIComponent(terminalId)}/bridge`, {
+      method: "POST", headers: { "X-Terminal-Bridge": capability }, signal: AbortSignal.timeout(3000),
+      body: JSON.stringify({ pid: process.pid, revision, session_id: sessionId, topic, file }),
+    });
   }
 
   async topics(): Promise<string[]> {
