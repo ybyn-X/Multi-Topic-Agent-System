@@ -14,7 +14,7 @@ dependencies = [
 
 [project.optional-dependencies]
 chat = ["langchain-openai>=1,<2"]
-production = ["aiohttp>=3.12,<4", "langchain-openai>=1,<2"]
+production = ["aiohttp>=3.12,<4", "langchain-openai>=1,<2", "pywinpty==3.0.2; sys_platform == 'win32'"]
 
 [dependency-groups]
 dev = ["pytest>=8,<10"]
@@ -28,3 +28,6 @@ include = [
 [tool.setuptools.package-data]
 config = ["agents/*/config.toml", "agents/*/SOUL.md", "topics/*.toml"]
 skills = ["*/SKILL.md"]
+
+[tool.setuptools.data-files]
+"share/session-agent-runtime/integrations/pi" = ["integrations/pi/index.ts", "integrations/pi/client.ts", "integrations/pi/package.json"]

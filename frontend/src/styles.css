@@ -139,6 +139,13 @@ dl { margin: 12px 0 0; } dt { color: var(--muted); font-size: 12px; } dd { margi
 .evidence-event { background: var(--bg); padding: 12px; margin-top: 12px; border-radius: 6px; }
 .evidence-event.failed { border-left: 3px solid var(--bad); } .evidence-event h4 { margin: 0; color: var(--run); }
 @media (max-width: 1000px) { .detail-body.with-diagnostics { grid-template-columns: 1fr; } .diagnostics-panel { border-left: 0; border-top: 1px solid var(--line); max-height: none; } }
+.page-tabs, .terminal-tabs { display: flex; gap: 10px; padding: 12px 24px; flex-wrap: wrap; }
+.page-tabs button[aria-pressed="true"], .terminal-tabs button[aria-pressed="true"] { border-color: var(--run); color: var(--run); }
+.terminal-pane { margin: 0 24px 24px; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.terminal-pane > header { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; padding: 12px; background: var(--panel); }
+.terminal-pane > header .muted { flex: 1; overflow-wrap: anywhere; font-size: 12px; }
+.terminal-screen { height: max(360px, 58vh); padding: 12px; background: #0b1220; }
+[hidden] { display: none !important; }
 @media (max-width: 600px) {
   .topbar, .status-strip, .task-head, .panorama-head { padding: 14px; } .panorama { padding: 10px 14px 80px; }
   .topic-lane { padding: 12px; } .connection input { width: 190px; } .panorama-head input { max-width: 170px; }

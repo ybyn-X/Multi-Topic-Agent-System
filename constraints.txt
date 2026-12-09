@@ -59,3 +59,4 @@ propcache==0.5.4
 regex==2026.12.2
 tiktoken==0.14.0
 yarl==1.25.1
+pywinpty==3.0.2; sys_platform == 'win32'
