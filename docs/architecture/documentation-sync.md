@@ -81,6 +81,8 @@ CI 不生成复核记录，也不刷新快照。即使有人只刷新了全局�
 
 `task_service/*` 中拆出的配置快照、重载边界和路由模块继续归属部署指南，`tests/test_service_*.py` 覆盖服务 HTTP 契约并映射同一规范；`tests/test_deployment.py` 同时验证运行器的动态主题刷新，因此也归属运行层通用规范，防止只修改该回归时漏复核任务契约。
 
+`config/topics/*`、服务 Topic 加载与路由模块以及 `tests/test_service_topics.py` 另由 `declarative-topics` 规则明确归属部署规范和使用指南，避免把声明式 DAG 仅归为 Agent 组件配置。
+
 只读任务列表回归 `tests/workflows/test_12_list_tasks.py` 归属任务执行及运行层通用说明。
 
 前端观测工作台 `frontend/*` 独立归属[任务流观测前端规范](../specs/observatory-ui.md)，不含生产 Python 文件，不改变后端分层清单；同时将 `task_service/observability.py` 与 `task_service/topology.py` 登记为该规则的 `also_review`，确保后端观测接口与静态拓扑变化时同步触发前端规范复核。

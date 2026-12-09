@@ -94,7 +94,7 @@ print(result["messages"][-1].content)
 | 工具纠错、节点失败及同伴任务隔离 | `python -m examples.contain_node_failures` | 任务规范 TASK-006 |
 | 独立的终点评估与接管 | `python -m examples.terminal_evaluation` | 任务规范 TASK-007、008 |
 
-新增主题时，参考[单节点示例](../../examples/single_node_workflow.py)声明 WorkflowDefinition、NodeSpec、输入输出适配器，再通过 open_runtime 注册。执行顺序和模块职责见[任务运行架构](../architecture/task-runtime.md)。自定义启动脚本使用 CPU 进程池时，以 `if __name__ == '__main__':` 保护入口。
+通过 HTTP 服务新增主题时，可先复制并修改 [TOML 多节点样例](../../config/topics/shipping.toml)，再重载服务；字段契约以[部署规范](deployment.md#声明式-topic-文件)为准。直接使用 Python 运行库时，参考[单节点示例](../../examples/single_node_workflow.py)声明 WorkflowDefinition、NodeSpec、输入输出适配器，再通过 open_runtime 注册。执行顺序和模块职责见[任务运行架构](../architecture/task-runtime.md)。自定义启动脚本使用 CPU 进程池时，以 `if __name__ == '__main__':` 保护入口。
 
 接入查询界面时，先用 task_id 调 get 取得当前快照，需要等待完成时用 wait；读取事件时按事件规范 EVENT-001 传入视图和游标。字段、错误以及 pending 评估的含义以规范为准。
 
@@ -133,7 +133,7 @@ pi -e $extension
 
 `TASK_SERVICE_URL` 省略时使用上述默认值，扩展只接受 HTTP `127.0.0.1`，拒绝带凭据、路径、查询串或片段的地址，不跟随 HTTP 重定向。令牌只从进程环境读取、经 Authorization 头发送，不写入会话记录或 URL。源码目录可供 pi 直接加载；需要完整验证环境时执行 `npm ci`。
 
-在 pi 中输入 `/topic` 选择 `GET /topics` 中的主题；无选择 UI 时使用 `/topic general`。随后直接输入每轮文本。选定目录来自 pi 当前 `cwd` 的规范路径，成功对话后锁定主题；改变 Topic 或工作区请新建会话。服务自动注册的 Agent 主题已支持历史；自定义 DAG 须声明并绑定 `history: list`，未声明的主题不能携带非空历史。
+在 pi 中输入 `/topic` 选择 `GET /topics` 中的主题；无选择 UI 时使用 `/topic shipping`。随后直接输入每轮文本。选定目录来自 pi 当前 `cwd` 的规范路径，成功对话后锁定主题；改变 Topic 或工作区请新建会话。服务只注册显式 Topic，Agent 目录本身不会生成主题。内置 `shipping` 两节点样例使用 `history_binding` 传递历史；自定义 DAG 须声明并绑定 `history: list`，未声明的主题不能携带非空历史。创建、默认选路及热重载方式见[声明式 Topic](deployment.md#声明式-topic-文件)。
 
 每轮经 `POST /tasks` 受理后，扩展消费带鉴权的 `GET /tasks/{id}/stream`，显示节点开始/完成/异常；终态从 `result.answer`、`result.final` 或完整 JSON 取得回复。后台任务号仅在内存中用于查询和取消，既不显示也不存入 pi 会话。进展不是模型逐 Token 输出，故障详情在全景观测台查看。
 

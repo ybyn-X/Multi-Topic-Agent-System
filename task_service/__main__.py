@@ -1,4 +1,4 @@
-"""Serve registered Agents through the workflow runtime on loopback."""
+"""Serve explicitly configured Topics through the workflow runtime on loopback."""
 import argparse
 from contextlib import ExitStack
 from dataclasses import asdict
@@ -12,7 +12,7 @@ import tempfile
 from aiohttp import web
 
 from workflow_runtime import (
-    InputBinding, NodeSpec, RuntimeLimits, RuntimePolicies, WorkflowDefinition,
+    RuntimeLimits, RuntimePolicies,
     WorkflowError, WorkflowRuntime, open_runtime,
 )
 from .observability import install_observability
@@ -24,17 +24,6 @@ from .static_ui import install_static_ui, is_api_path, resolve_ui_dist
 
 RUNTIME = web.AppKey("runtime", WorkflowRuntime)
 LOGGER = logging.getLogger(__name__)
-
-
-def agent_topic(name):
-    node = NodeSpec(
-        "reply", name,
-        input_adapter=lambda inputs: {"messages": [*inputs["history"], ("user", inputs["text"])]},
-        output_adapter=lambda state: {"answer": state["messages"][-1].content},
-        input_bindings=(InputBinding("text", "text"), InputBinding("history", "history")),
-        output_fields=("answer",),
-    )
-    return WorkflowDefinition(name, {"text": str, "history": list}, (node,), lambda outputs: outputs["reply"])
 
 
 def application(settings_path, *, default_ui_dist=None):
@@ -64,12 +53,12 @@ def application(settings_path, *, default_ui_dist=None):
         # Retain old files until runtime.close drains every accepted task.
         with lifetime:
             snapshot = prepare_snapshot(
-                settings.config_dir, settings.selected_agent, 1, lifetime,
+                settings.config_dir, settings.default_topic, 1, lifetime,
                 routes_file=settings.routes_file, workflow_modules=settings.workflow_modules,
             )
             async with open_runtime([], state_dir / "data", limits, policies) as runtime:
                 runtime.sync_topics(
-                    [agent_topic(name) for name in snapshot.names] + list(snapshot.workflows),
+                    snapshot.workflows,
                     config_dir=snapshot.config_dir,
                 )
                 workspace_dir.mkdir(parents=True, exist_ok=True)
@@ -104,7 +93,7 @@ def application(settings_path, *, default_ui_dist=None):
             body = await request.json()
         except (ValueError, LookupError, RecursionError):
             body = None
-        if (not isinstance(body, dict) or body.keys() - {"text", "agent", "topic", "history", "workspace"}
+        if (not isinstance(body, dict) or body.keys() - {"text", "topic", "history", "workspace"}
                 or not isinstance(body.get("text"), str) or not body["text"].strip()):
             return web.json_response({"error": "EXPECTED_TEXT"}, status=400)
         selected_snapshot = snapshot
@@ -169,7 +158,7 @@ def application(settings_path, *, default_ui_dist=None):
         return web.json_response({"agents": snapshot.agents, "revision": snapshot.revision})
 
     async def get_topics(request):
-        return web.json_response({"topics": snapshot.topics, "default_topic": snapshot.default_agent,
+        return web.json_response({"topics": snapshot.topics, "default_topic": snapshot.default_topic,
                                   "revision": snapshot.revision})
 
     async def reload_agents(request):
@@ -181,13 +170,13 @@ def application(settings_path, *, default_ui_dist=None):
             try:
                 candidate_settings = read_settings(settings_path)
                 candidate = prepare_snapshot(
-                    settings.config_dir, candidate_settings.selected_agent,
+                    settings.config_dir, candidate_settings.default_topic,
                     snapshot.revision + 1, candidate_lifetime,
                     routes_file=candidate_settings.routes_file,
                     workflow_modules=candidate_settings.workflow_modules,
                 )
                 request.app[RUNTIME].sync_topics(
-                    [agent_topic(name) for name in candidate.names] + list(candidate.workflows),
+                    candidate.workflows,
                     config_dir=candidate.config_dir,
                 )
             except Exception:

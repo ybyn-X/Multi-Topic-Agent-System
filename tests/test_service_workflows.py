@@ -7,7 +7,7 @@ import pytest
 
 from task_service.__main__ import application
 from task_service.reload_boundary import SETTING_BOUNDARIES, read_settings
-from tests.test_deployment import write_agent
+from tests.test_deployment import write_agent_and_topic
 from workflow_runtime import EdgeSpec, InputBinding, NodeSpec, RouteDecision, WorkflowDefinition
 
 
@@ -69,7 +69,7 @@ def workflow_factory():
     return [_branch_join_workflow("factory-flow", suffix="factory")]
 
 
-def conflict_with_agent_factory():
+def conflict_with_topic_factory():
     return _branch_join_workflow("shipping")
 
 
@@ -120,7 +120,7 @@ def test_workflow_modules_settings_validation(tmp_path):
     assert SETTING_BOUNDARIES["workflow_modules"] == "reloadable"
     cfg = tmp_path / "service.toml"
     cfg.write_text(
-        'default_agent = "shipping"\n'
+        'default_topic = "shipping"\n'
         'state_dir = "state"\n'
         f'workflow_modules = ["{__name__}:DIRECT_WORKFLOW", "{__name__}:workflow_factory"]\n',
         encoding="utf-8",
@@ -134,7 +134,7 @@ def test_workflow_modules_settings_validation(tmp_path):
         'workflow_modules = ["pkg.mod:not valid"]',
         'workflow_modules = ["123bad:fn"]',
     ):
-        cfg.write_text(f'default_agent = "shipping"\nstate_dir = "state"\n{bad_line}\n', encoding="utf-8")
+        cfg.write_text(f'default_topic = "shipping"\nstate_dir = "state"\n{bad_line}\n', encoding="utf-8")
         with pytest.raises(ValueError):
             read_settings(cfg)
 
@@ -142,15 +142,15 @@ def test_workflow_modules_settings_validation(tmp_path):
 def test_multi_node_workflow_registration_topology_execution_and_reload(tmp_path, monkeypatch):
     monkeypatch.setenv("TASK_API_TOKEN", "obs03-test-token")
     config = tmp_path / "config"
-    write_agent(config, "shipping", version="v1")
-    write_agent(config, "general", version="v1")
+    write_agent_and_topic(config, "shipping", version="v1")
+    write_agent_and_topic(config, "general", version="v1")
     (config / "routes.toml").write_text(
         '[[rules]]\nid = "route-order"\npriority = 10\ntopic = "order-flow"\nprefix = "订单:"\n',
         encoding="utf-8",
     )
     service_toml = tmp_path / "service.toml"
     service_toml.write_text(
-        'default_agent = "shipping"\n'
+        'default_topic = "shipping"\n'
         'config_dir = "config"\n'
         'state_dir = "state"\n'
         f'workflow_modules = ["{__name__}:DIRECT_WORKFLOW"]\n',
@@ -207,14 +207,14 @@ def test_multi_node_workflow_registration_topology_execution_and_reload(tmp_path
             # Invalid reload (secret-raising factory, conflict, cycle, unknown agent) rejects cleanly without leaking.
             for bad_ref in (
                 f"{__name__}:secret_raising_factory",
-                f"{__name__}:conflict_with_agent_factory",
+                f"{__name__}:conflict_with_topic_factory",
                 f"{__name__}:duplicate_topic_factory",
                 f"{__name__}:unknown_agent_factory",
                 f"{__name__}:cyclic_graph_factory",
                 "nonexistent_pkg_xyz:missing",
             ):
                 service_toml.write_text(
-                    'default_agent = "shipping"\n'
+                    'default_topic = "shipping"\n'
                     'config_dir = "config"\n'
                     'state_dir = "state"\n'
                     f'workflow_modules = ["{bad_ref}"]\n',
@@ -240,7 +240,7 @@ def test_multi_node_workflow_registration_topology_execution_and_reload(tmp_path
             # Valid reload adding factory-produced multi-node workflow succeeds.
             (config / "routes.toml").unlink()
             service_toml.write_text(
-                'default_agent = "shipping"\n'
+                'default_topic = "shipping"\n'
                 'config_dir = "config"\n'
                 'state_dir = "state"\n'
                 f'workflow_modules = ["{__name__}:DIRECT_WORKFLOW", "{__name__}:workflow_factory"]\n',
@@ -268,19 +268,20 @@ def test_multi_node_workflow_registration_topology_execution_and_reload(tmp_path
 def test_startup_fails_on_invalid_workflow_module(tmp_path, monkeypatch):
     monkeypatch.setenv("TASK_API_TOKEN", "obs03-test-token")
     config = tmp_path / "config"
-    write_agent(config, "shipping", version="v1")
+    write_agent_and_topic(config, "shipping", version="v1")
+    write_agent_and_topic(config, "general", version="v1")
     service_toml = tmp_path / "service.toml"
     service_toml.write_text(
-        'default_agent = "shipping"\n'
+        'default_topic = "shipping"\n'
         'config_dir = "config"\n'
         'state_dir = "state"\n'
-        f'workflow_modules = ["{__name__}:conflict_with_agent_factory"]\n',
+        f'workflow_modules = ["{__name__}:conflict_with_topic_factory"]\n',
         encoding="utf-8",
     )
 
     async def start_and_fail():
         app, _ = application(service_toml)
-        with pytest.raises(ValueError, match="conflicts"):
+        with pytest.raises(ValueError, match="Duplicate topic"):
             async with TestClient(TestServer(app)):
                 pass
 

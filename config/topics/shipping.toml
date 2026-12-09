@@ -1,0 +1,25 @@
+# Explicit two-node Topic; Agents remain reusable components.
+topic = "shipping"
+result_node = "explain"
+[input_fields]
+text = "str"
+history = "list"
+
+[[nodes]]
+key = "quote"
+agent = "shipping"
+input_bindings = [{name="text", field="text"}, {name="history", field="history"}]
+output_fields = ["quote"]
+prompt_template = "{text}"
+history_binding = "history"
+
+[[nodes]]
+key = "explain"
+agent = "shipping"
+input_bindings = [{name="text", field="text"}, {name="quote", field="quote", source_node="quote"}]
+output_fields = ["answer"]
+prompt_template = "用户问题：{text}\n已核算运费：{quote}\n请结合规则给出简洁答复。"
+
+[[edges]]
+source = "quote"
+target = "explain"

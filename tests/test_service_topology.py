@@ -8,7 +8,7 @@ from aiohttp.test_utils import TestClient, TestServer
 from agent_factory import AgentFactory
 from task_service.__main__ import RUNTIME, application
 from task_service.topology import describe_topic_graph
-from tests.test_deployment import write_agent
+from tests.test_deployment import write_agent_and_topic
 from workflow_runtime import EdgeSpec, InputBinding, NodeSpec, RouteDecision, WorkflowDefinition
 
 
@@ -54,8 +54,8 @@ def _multi_node_definition(topic='order-flow'):
 
 def test_describe_topic_graph_serializes_multi_node_dag_without_secrets_or_callables(tmp_path):
     config = tmp_path / 'config'
-    write_agent(config, 'shipping', version='v1')
-    write_agent(config, 'general', version='v1')
+    write_agent_and_topic(config, 'shipping', version='v1')
+    write_agent_and_topic(config, 'general', version='v1')
     # Add an extra model kwarg that resembles a credential and verify it never leaks.
     shipping_cfg = config / 'agents' / 'shipping' / 'config.toml'
     shipping_cfg.write_text(
@@ -100,10 +100,10 @@ def test_describe_topic_graph_serializes_multi_node_dag_without_secrets_or_calla
 
 def test_http_topic_graph_auth_errors_reload_and_multi_node(tmp_path, monkeypatch):
     config = tmp_path / 'config'
-    write_agent(config, 'shipping', version='v1')
-    write_agent(config, 'general', version='v1')
+    write_agent_and_topic(config, 'shipping', version='v1')
+    write_agent_and_topic(config, 'general', version='v1')
     settings = tmp_path / 'service.toml'
-    settings.write_text('agent="shipping"\nconfig_dir="config"\nstate_dir="state"\n', encoding='utf-8')
+    settings.write_text('default_topic="shipping"\nconfig_dir="config"\nstate_dir="state"\n', encoding='utf-8')
     monkeypatch.setenv('TASK_API_TOKEN', 'local-topology-token')
     monkeypatch.setenv('OPENAI_API_KEY', 'sk-env-secret-value')
 
@@ -154,7 +154,7 @@ def test_http_topic_graph_auth_errors_reload_and_multi_node(tmp_path, monkeypatc
                 assert secret not in encoded
 
             # Reload: add new agent, update shipping skill, remove general
-            write_agent(config, 'billing', version='v2')
+            write_agent_and_topic(config, 'billing', version='v2')
             extra_skill = tmp_path / 'skills' / 'extra' / 'SKILL.md'
             extra_skill.parent.mkdir(parents=True, exist_ok=True)
             extra_skill.write_text('# extra skill', encoding='utf-8')
@@ -167,6 +167,7 @@ def test_http_topic_graph_auth_errors_reload_and_multi_node(tmp_path, monkeypatc
                 encoding='utf-8',
             )
             shutil.rmtree(config / 'agents' / 'general')
+            (config / 'topics/general.toml').unlink()
 
             reload_resp = await client.post('/admin/reload', headers=AUTH)
             assert reload_resp.status == 200
