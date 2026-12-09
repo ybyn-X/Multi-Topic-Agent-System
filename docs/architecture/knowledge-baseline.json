@@ -1,9 +1,9 @@
 {
   "schema_version": 1,
   "review": {
-    "at_utc": "2026-12-09T07:17:53+00:00",
-    "note": "阶段五工作台定稿：核对 Topic/Session/轮次归属与 pi 原生输入，保持 #49/#50 契约；两份视觉参考一致、49 个相对链接和文档映射已验证，40 项知识/文档回归通过。",
-    "git_head_at_review": "76072487a4fe893fb90e6b246e27e0878004af47"
+    "at_utc": "2026-12-09T07:36:32+00:00",
+    "note": "规划 #59：对照定稿与现有接管、身份和观测契约，复核 #51 按选中会话连接、双页隔离及首次桌面实拍，#52 同尺寸叠图与真实链路证据。#49、#50、#57 契约段落逐字一致，参考图未变。",
+    "git_head_at_review": "08520d6ee667bdef408d2def9b46ce35dbb22645"
   },
   "files": {
     ".gitattributes": "d60f352d0db1404c70afb4bb8b2ca3fd1c610572aa40720e8a0b7baa7885418c",
@@ -84,7 +84,7 @@
     "docs/plans/proposals/assets/stage5/execution-wire.gif": "f9ee3ae571a3b17310bc23bb749e1e26891255c355c83930804357cdddc35883",
     "docs/plans/proposals/assets/stage5/session-pi.png": "ab4d87d459b1ee68d943ca2a6e9ffe117dcb2343f879dbe80b8b37a988689f31",
     "docs/plans/proposals/stage4-whitebox-panoramic-v1.md": "2d1902e80a7b1ac18a4f77b2e9d9c13508cb622377fabfa7526652d43067cc80",
-    "docs/plans/proposals/stage5-local-daemon-ux.md": "d69019ef2815c47c523d9139094c38c325dc64258f9c0308c8c23d24bd3e9582",
+    "docs/plans/proposals/stage5-local-daemon-ux.md": "baf3191dd0e194a1ec23113ee62ed69c0cbac934ec0981bd66ca5df6d64196c4",
     "docs/specs/README.md": "f7a7e0d772d7e7ed90344b3662a91d9d492594eea5e15bf979f3834b2308d0c1",
     "docs/specs/agent-contract.md": "5c0ba6986cfb1f3aea7c6432c6cc5865b9a73d085952dc8fc432159e38253857",
     "docs/specs/agent-workflow-usage.md": "6fa7d960288531627bca2c02107c9f1b3b094544c2211f30e0d079d708bfc894",
