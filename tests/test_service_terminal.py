@@ -155,6 +155,58 @@ def test_real_pty_echo_resize_isolated_workspaces_reconnect_and_shutdown(service
     asyncio.run(scenario())
 
 
+def test_same_origin_browser_can_create_reconnect_and_delete_without_bearer(service, caplog):
+    async def scenario():
+        async with TestClient(TestServer(service)) as client:
+            origin = str(client.make_url(""))
+            headers = {"Origin": origin, "Sec-Fetch-Site": "same-origin"}
+            response = await client.post("/terminal/sessions", headers=headers, json={})
+            assert response.status == 201, await response.text()
+            assert response.headers["Cache-Control"] == "no-store"
+            receipt = await response.json()
+            assert TOKEN not in json.dumps(receipt)
+            route = f'/ws/terminal/{receipt["id"]}'
+            with pytest.raises(WSServerHandshakeError) as failure:
+                await client.ws_connect(route, origin=origin, protocols=["terminal", "wrong"])
+            assert failure.value.status == 401
+            socket = await client.ws_connect(route, origin=origin, protocols=["terminal", receipt["ticket"]])
+            await until(socket, "READY")
+            await socket.send_json({"type": "input", "data": "same-origin\r"})
+            await until(socket, "REPLY:same-origin")
+            await socket.close()
+            session = service[terminal.TERMINALS].sessions[receipt["id"]]
+            async with asyncio.timeout(5):
+                while session.socket is not None:
+                    await asyncio.sleep(0.01)
+            response = await client.post(f'/terminal/sessions/{receipt["id"]}/ticket', headers=headers)
+            assert response.status == 200
+            fresh = await response.json()
+            assert fresh["ticket"] != receipt["ticket"]
+            socket = await client.ws_connect(route, origin=origin, protocols=["terminal", fresh["ticket"]])
+            await socket.send_json({"type": "input", "data": "reconnected\r"})
+            await until(socket, "REPLY:reconnected")
+            assert (await client.delete(f'/terminal/sessions/{receipt["id"]}', headers=headers)).status == 204
+            assert session.process.closed and session.workspace.is_dir()
+            await socket.close()
+    asyncio.run(scenario())
+    assert TOKEN not in caplog.text
+
+
+def test_bearer_and_ticket_keep_loopback_development_proxy_compatibility(service):
+    async def scenario():
+        async with TestClient(TestServer(service)) as client:
+            proxy = {"Host": "127.0.0.1:5173", "Origin": "http://127.0.0.1:5173"}
+            assert (await client.post("/terminal/sessions", headers=proxy, json={})).status == 401
+            response = await client.post("/terminal/sessions", headers={**AUTH, **proxy}, json={})
+            assert response.status == 201
+            receipt = await response.json()
+            socket = await client.ws_connect(f'/ws/terminal/{receipt["id"]}', headers=proxy,
+                                            protocols=["terminal", receipt["ticket"]])
+            await until(socket, "READY")
+            await socket.close()
+    asyncio.run(scenario())
+
+
 def test_expired_rotated_tickets_invalid_frames_and_reaping(service, monkeypatch):
     async def scenario():
         async with TestClient(TestServer(service)) as client:

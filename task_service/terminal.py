@@ -293,7 +293,7 @@ TERMINALS = web.AppKey("terminals", TerminalManager)
 
 
 def require_loopback(request):
-    address = request.transport.get_extra_info("sockname")
+    address = request.transport.get_extra_info("sockname") if request.transport is not None else None
     try:
         host = urlsplit("//" + request.host)
         origin = urlsplit(request.headers["Origin"]) if "Origin" in request.headers else None
@@ -305,6 +305,32 @@ def require_loopback(request):
     if not local:
         raise web.HTTPForbidden(text='{"error":"TERMINAL_LOOPBACK_ONLY"}', content_type="application/json")
     return address[1]
+
+
+def is_same_origin_browser(request):
+    """Authorize tokenless browsers only at the transport's exact local origin.
+
+    The credentialed terminal boundary still allows loopback development proxies;
+    they must not grant the same trust as the service's own browser origin.
+    """
+    try:
+        port = require_loopback(request)
+    except web.HTTPForbidden:
+        return False
+    authority = f"127.0.0.1:{port}"
+    if request.headers.getall("Host", []) != [authority]:
+        return False
+    origins = request.headers.getall("Origin", [])
+    sites = request.headers.getall("Sec-Fetch-Site", [])
+    # Compare serialized origins, not just hostnames. Reject duplicates and
+    # conflicting signals, including cross-site Origin + same-origin Fetch-Site.
+    if origins and origins != [f"{request.scheme}://{authority}"]:
+        return False
+    if sites and sites != ["same-origin"]:
+        return False
+    if request.method in ("GET", "HEAD"):
+        return bool(origins or sites)
+    return bool(origins)  # Writes and terminal ticket issuance require Origin.
 
 
 def error(code, status):

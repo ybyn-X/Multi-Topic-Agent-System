@@ -21,7 +21,7 @@ from .registry import prepare_snapshot
 from .reload_boundary import read_settings, restart_required
 from .routing import RouteError, select_route
 from .static_ui import install_static_ui, is_api_path, resolve_ui_dist
-from .terminal import install_terminal
+from .terminal import install_terminal, is_same_origin_browser
 
 
 RUNTIME = web.AppKey("runtime", WorkflowRuntime)
@@ -75,9 +75,11 @@ def application(settings_path, *, default_ui_dist=None):
             and not is_api_path(request.path)
         )
         ticket_route = request.match_info.route.name == "terminal-websocket"
-        if request.path != "/health" and not is_public_ui and not ticket_route and not hmac.compare_digest(
-            request.headers.get("Authorization", "").encode(), authorization
-        ):
+        credentials = request.headers.getall("Authorization", [])
+        authenticated = (
+            len(credentials) == 1 and hmac.compare_digest(credentials[0].encode(), authorization)
+        ) or (not credentials and is_same_origin_browser(request))
+        if request.path != "/health" and not is_public_ui and not ticket_route and not authenticated:
             return web.json_response({"error": "UNAUTHORIZED"}, status=401,
                                      headers={"WWW-Authenticate": "Bearer"})
         try:
