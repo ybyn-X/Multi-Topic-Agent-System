@@ -1,19 +1,4 @@
 {
   "schema_version": 1,
-  "reviews": [
-    {
-      "rule": "embedded-pi-terminal",
-      "base": "a6b0c1c70a369ce68a43fcfd31b9b27c8a99e21c",
-      "sources": {
-        "task_service/terminal.py": "87b7cdadbc1823b1f9bbc384f07bccabb8182dae9127f8b9cd933886ed95570b",
-        "tests/test_service_terminal.py": "948ebbbc1d068d91c9af8162fce79bbbb9f2fb72bf8ca26aa50d5089add74785"
-      },
-      "documents": {
-        "docs/specs/agent-workflow-usage.md": "2099382733556db251a962af30c62b746ee1d5eb83be0f1cd2fbc93b1615f603",
-        "docs/specs/deployment.md": "4b88e0862de82b8a25cef5af9afd926828b56fb5c6faadb23835f7a5f85f6b47",
-        "docs/specs/observatory-ui.md": "3271b8bfd1a6adb234348fd0ed2dee598dcd627ed4049354b5cebda335ca8fc3"
-      },
-      "reason": "PR #55 已通过真实 PTY 输出与关闭握手交错复现：请求在 finally 等待子任务时被取消，跳过连接归属清理。现将身份校验及清理移到首个 await 前，保留旧连接不得清除新 owner、4001 接管、断线进程保活与原 5 秒严格 LRU 断言。确定性取消回归已在旧实现上失败，修复后 19 项终端测试及 2000 次输出/关闭交错通过。部署规范已补充取消时的归属清理；观测台与使用指南的后端生命周期、目录级恢复和 #51 前端适配边界均未改变，已对照新主分支 #57 精确恢复规划复核。"
-    }
-  ]
+  "reviews": []
 }

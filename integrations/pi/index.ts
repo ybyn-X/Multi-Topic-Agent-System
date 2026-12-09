@@ -8,6 +8,7 @@ import type { Message, Turn } from "./client.ts";
 const CONFIG = "workflow-topic";
 const TURN = "workflow-turn";
 const PROVIDER = "workflow-service";
+const TERMINAL_REVISION = Symbol.for("workflow.pi.terminalRevision");
 type Binding = { topic: string; workspace: string };
 type CompletedTurn = Binding & { text: string; answer: string };
 
@@ -17,7 +18,10 @@ export default function workflowBridge(pi: ExtensionAPI) {
   let pending: Turn | undefined;
   let preparing: object | undefined;
   let active: { controller: AbortController; done: Promise<void> } | undefined;
+  let lifecycle = 0;
   const client = () => new ServiceClient(process.env.TASK_SERVICE_URL ?? "http://127.0.0.1:8765", process.env.TASK_API_TOKEN ?? "");
+  const terminalId = process.env.TASK_TERMINAL_ID;
+  const capability = process.env.TASK_TERMINAL_TOKEN;
 
   function session(ctx: ExtensionContext): { binding?: Binding; history: Message[] } {
     let binding: Binding | undefined;
@@ -31,6 +35,26 @@ export default function workflowBridge(pi: ExtensionAPI) {
       }
     }
     return { binding, history };
+  }
+
+  async function report(ctx?: ExtensionContext, binding?: Binding) {
+    if (!terminalId || !capability) return;
+    // pi reloads the extension when switching sessions. Revisions span the entire PTY process.
+    const host = globalThis as typeof globalThis & { [TERMINAL_REVISION]?: number };
+    const revision = host[TERMINAL_REVISION] = (host[TERMINAL_REVISION] ?? 0) + 1;
+    try {
+      await client().reportTerminal(terminalId, capability, revision, ctx?.sessionManager.getSessionId() ?? null,
+        binding?.topic ?? null, ctx?.sessionManager.getSessionFile() ?? null);
+    } catch {
+      ctx?.ui.notify("托管终端身份未获服务确认。", "warning");
+    }
+  }
+
+  async function showSession(ctx: ExtensionContext) {
+    lifecycle++;
+    const { binding } = session(ctx);
+    ctx.ui.setStatus("workflow", binding ? `Topic: ${binding.topic}` : "使用 /topic 选择工作流");
+    await report(ctx, binding);
   }
 
   async function stop() {
@@ -97,12 +121,13 @@ export default function workflowBridge(pi: ExtensionAPI) {
     },
   });
 
-  pi.on("session_start", (_event, ctx) => {
-    const { binding } = session(ctx);
-    ctx.ui.setStatus("workflow", binding ? `Topic: ${binding.topic}` : "使用 /topic 选择工作流");
+  pi.on("session_start", (_event, ctx) => showSession(ctx));
+  pi.on("session_tree", (_event, ctx) => showSession(ctx));
+  pi.on("session_shutdown", async () => {
+    lifecycle++;
+    await Promise.all([stop(), report()]);
   });
-  pi.on("session_shutdown", stop);
-  pi.on("session_before_tree", stop);
+  pi.on("session_before_tree", async () => { lifecycle++; await stop(); });
   pi.on("session_before_switch", stop);
   pi.on("session_before_fork", stop);
   pi.registerCommand("workflow-cancel", { description: "中断当前工作流", handler: async (_args, ctx) => {
@@ -116,6 +141,7 @@ export default function workflowBridge(pi: ExtensionAPI) {
       if (active || pending || preparing || !ctx.isIdle()) { ctx.ui.notify("请先等待本轮完成或中断。", "warning"); return; }
       const previous = session(ctx);
       if (previous.history.length) { ctx.ui.notify(`本会话已锁定 Topic: ${previous.binding?.topic}，切换主题请新建会话。`, "info"); return; }
+      const selection = lifecycle;
       try {
         const service = client();
         const topics = await service.topics();
@@ -123,10 +149,12 @@ export default function workflowBridge(pi: ExtensionAPI) {
         if (!topic) return;
         if (!topics.includes(topic)) { ctx.ui.notify("请选择服务中已注册的 Topic。", "warning"); return; }
         const binding = { topic, workspace: await realpath(ctx.cwd) };
+        if (selection !== lifecycle) return;
         if (service.redact(JSON.stringify(binding)) !== JSON.stringify(binding))
           throw new BridgeError("Topic 或工作区包含服务凭据，请先更改名称。");
         pi.appendEntry(CONFIG, binding);
         ctx.ui.setStatus("workflow", `Topic: ${topic}`);
+        await report(ctx, binding);
         ctx.ui.notify(`已选择 ${topic}，工作区为当前 pi 目录。`, "info");
       } catch { ctx.ui.notify("无法连接工作流服务，请检查地址、令牌和工作区。", "error"); }
     },

@@ -136,20 +136,25 @@ Origin 存在时必须是精确的 `http(s)://127.0.0.1:<port>`，协议取实�
 
 新建会话默认使用固定托管目录 `state_dir/terminals/default/` 作为子进程 cwd，使 pi 原生 `/resume` 可见该目录的日常对话；指定 `mode="isolated"` 时使用 `state_dir/terminals/<随机终端标识>/`。服务自动注入 `TASK_SERVICE_URL=http://127.0.0.1:<实际监听端口>`、当前 `TASK_API_TOKEN` 和 `TERM=xterm-256color`。令牌不放入命令行、URL 或日志。端点不接受可执行命令、附加参数、环境变量或自选目录；工作区不是任意文件系统访问权限边界。工作区产物在进程退出、停止或删除记录后均保留，由使用者管理。
 
-会话清单在 `state_dir/terminals/sessions.json` 以 `{"sessions": [...]}` 原子替换写入。每项包含 `id`、`title`、相对工作区名 `workspace`、`mode`（`default` / `isolated`）、`status`（`running` / `stopped`）、`created_at` 和 `last_active_at`（UTC Unix 秒数）。清单不保存凭据、输出缓冲或 PID；生命周期与标题变化立即写回，输入输出和连接活动的时间约每秒检查写回。加载发生在取得数据目录的宿主所有权之后；重启将遗留 `running` 项校正为 `stopped`，不自动重启 pi。损坏清单会阻止启动且保留原文件，避免覆盖历史。历史记录数不占 PTY 并发额度。
+会话清单在 `state_dir/terminals/sessions.json` 以 `{"sessions": [...]}` 原子替换写入。每项包含 `id`、`title`、相对工作区名 `workspace`、`mode`（`default` / `isolated`）、`status`（`running` / `stopped`）、`created_at` 和 `last_active_at`（UTC Unix 秒数）。托管终端关联过原生 Session 后另存 `native_sessions`，按原生 ID 记录最后确认的 Topic 和 pi 会话文件位置。pi 负责保存对话内容。清单不保存凭据、输出缓冲、PID 或活动绑定。生命周期与标题变化立即写回，关联和输入输出活动约每秒检查写回。旧清单可直接加载。加载发生在取得数据目录的宿主所有权之后，重启将遗留 `running` 项校正为 `stopped`。损坏清单会阻止启动且保留原文件。历史记录数不占 PTY 并发额度。
 
 | 接口 | 鉴权与行为 |
 | --- | --- |
 | `POST /terminal/sessions` | [统一鉴权](#deploy-009-本机同源访问与鉴权) + JSON `{}` 或可选 `mode`、`title`；模式默认 `default`，仅允许 `default` / `isolated`；标题默认 `pi`，显式标题须为非空白字符串且不超过 80 字符。未知字段、非法类型或值返回 400 `INVALID_TERMINAL_REQUEST`。成功返回 201：会话摘要加 `{ticket, expires_in: 30}` |
 | `GET /terminal/sessions` | 统一鉴权；返回 `{"sessions": [...]}` 全部会话摘要，按运行中优先、`last_active_at` 倒序排列，不包含票据 |
-| `POST /terminal/sessions/{id}/resume` | 统一鉴权；运行中只签发新一次性票据；已停止则在原工作区启动 `pi -e <已安装的 index.ts> --continue`，返回 200：会话摘要加票据。ID 不存在或原工作区缺失返回 404 `TERMINAL_NOT_FOUND`；不重建缺失的历史目录。冷恢复由 pi 根据该工作区选择最近对话，共享工作区中的不同终端记录不绑定独立 pi Session ID |
+| `POST /terminal/sessions/{id}/resume` | 统一鉴权。运行中只签发新一次性票据。已停止则在原工作区以 `--continue` 打开该目录最近的 pi 对话。成功返回 200，会话摘要加票据。终端 ID 不存在或原工作区缺失返回 404 `TERMINAL_NOT_FOUND` |
+| `POST /terminal/native-sessions/{session_id}/resume` | 统一鉴权，路径传完整原生 ID，请求体为空。已由唯一活跃 PTY 承载时直接换票。否则服务核对托管历史和原生文件头，在原工作区以 `--session <完整 ID>` 启动 pi，收到匹配的 ID 与文件回报后返回 200，会话摘要加票据。已有终端在承载另一对话时可在同一原工作区启动另一 PTY |
 | `POST /terminal/sessions/{id}/ticket` | 统一鉴权；保留现有热重连入口，为运行中的会话签发新票据，使旧票据立即失效；连接中也可申请。不存在或已停止返回 404 `TERMINAL_NOT_FOUND` |
 | `PATCH /terminal/sessions/{id}` | 统一鉴权 + `{"title":"非空标题"}`，仅接受 title 且沿用创建时的校验；返回 200 更新后摘要。不存在返回 404 `TERMINAL_NOT_FOUND` |
 | `POST /terminal/sessions/{id}/stop` | 统一鉴权；停止进程树并关闭 WebSocket，置为 `stopped`，保留历史与工作区，返回 200 摘要；已停止时幂等，不存在返回 404 `TERMINAL_NOT_FOUND` |
 | `GET /ws/terminal/{id}` | WebSocket 握手通过 `Sec-WebSocket-Protocol: terminal, <ticket>` 传递票据，服务选择 `terminal`。不需要浏览器设置 Authorization；无票据、过期、重放、串用返回 401 `INVALID_TERMINAL_TICKET`。握手成功后接管已有连接，旧连接关闭码为 `4001`（`replaced`），新连接回放输出缓冲 |
 | `DELETE /terminal/sessions/{id}` | 统一鉴权；停止进程树、关闭 WebSocket 并移除清单记录，返回 204；不存在也返回 204。绝不递归删除工作区文件，即使默认工作区由多条记录共用 |
 
-成功的摘要、列表与票据响应均发送 `Cache-Control: no-store`。票据只绑定一个终端、有效期 30 秒、原子消费一次，放在请求头以免进入默认访问日志。停止进程同时失效尚未消费的票据。浏览器 API 令牌仍只用于 HTTP Authorization。`/terminal` 与 `/ws` 是保留 API 前缀，不会回退为公开 SPA 页面。非回环请求返回 403 `TERMINAL_LOOPBACK_ONLY`。HTTP 请求体上限沿用 64 KiB，WebSocket 帧上限为 32 KiB。
+终端摘要包含活跃的 `native_session_id` 和 `topic`，尚未确认身份或未选 Topic 时对应字段为 `null`。`native_history` 列出该终端报告过的 `{session_id, topic}`，供工作台与任务里的原生 `session_id` 对照。原生文件位置仅由受控桥接回报并留在本机清单。桥接在启动、原生恢复或分叉、会话树切换、选题和关闭时上报。上报需要该次启动专属的凭据、宿主 PID 和递增序号。停止进程清除活动绑定，迟到报告无法覆盖新进程或较新身份。
+
+精确恢复错误包括 404 `NATIVE_SESSION_NOT_MANAGED`（无托管关联）、404 `NATIVE_SESSION_MISSING`（原文件或工作区缺失，或文件头不匹配）、409 `NATIVE_SESSION_UNVERIFIED`（新进程在启动窗口内未确认）和 409 `NATIVE_SESSION_AMBIGUOUS`（多个活跃 PTY 或多个可用原记录同时声称同一 ID）。失败时不会签发输入票据，也不会退回目录级 `--continue`。外部 pi 会话的任务仍可按 `session_id` 查询。
+
+成功的摘要、列表与票据响应均发送 `Cache-Control: no-store`。票据绑定一个终端、有效期 30 秒、原子消费一次，通过请求头传递。精确恢复签发的票据同时绑定当前原生 ID，会话切换时失效。停止进程使尚未消费的票据失效。浏览器 API 令牌仅用于 HTTP Authorization。`/terminal` 与 `/ws` 是保留 API 前缀。非回环请求返回 403 `TERMINAL_LOOPBACK_ONLY`。HTTP 请求体上限沿用 64 KiB，WebSocket 帧上限为 32 KiB。
 
 WebSocket 只接受 JSON `{"type":"input","data":"..."}` 或 `{"type":"resize","cols":80,"rows":24}`，尺寸为 2～500 的整数，不接受额外字段。输出为 `{"type":"output","data":"..."}`，保留终端控制序列；非法帧以 1008 关闭。每宿主最多 8 个运行中 PTY；创建、恢复和回收串行化，超过额度时先停止未连接会话中最久未活跃的一项，保留历史；若所有运行会话均有连接，返回 503 `TERMINAL_LIMIT`。阻塞 PTY 读取使用独立有界线程池，避免占满工作流及终端写入、关闭所用的共享线程池。
 
@@ -157,7 +162,7 @@ WebSocket 断开不终止进程；运行期间始终缓冲最近 256 Ki 字符�
 
 上述列表、恢复和停止均为后端能力；当前前端仍提供原有创建、换票和删除面板入口，卸载仍会发出删除请求。刷新保活、历史管理与接管提示的界面适配由 V1.1-03 交付，不能将单纯断开 WebSocket 与当前页面卸载行为等同。
 
-[终端契约测试](../../tests/test_service_terminal.py)在 Windows/POSIX 使用真实 PTY 加离线回显程序验证鉴权、票据过期与重放、输入输出、尺寸、共享/隔离目录、断线保活、连接接管、停止/冷恢复、重启清单、LRU 与进程树回收，并核验原子写入失败保留原清单且不泄漏进程；完整使用入口见[pi 多轮工作流](agent-workflow-usage.md#6-通过-pi-运行多轮工作流)。
+[终端契约测试](../../tests/test_service_terminal.py)用真实 PTY 验证连接、生命周期和清单，并用锁定版本 pi 1.7.0 与服务内本地模型替身验证同目录双会话交错提交、原生分叉、精确恢复及原文件缺失。安装桥接目录的 npm 依赖后可运行 `python -m pytest -q tests/test_service_terminal.py -k real_pi_pty`。完整使用入口见[pi 多轮工作流](agent-workflow-usage.md#6-通过-pi-运行多轮工作流)。
 
 ## DEPLOY-004 Agent 查询与热重载
 

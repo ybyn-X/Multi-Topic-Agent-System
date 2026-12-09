@@ -27,6 +27,33 @@ TICKET_SECONDS = 30
 IDLE_SECONDS = 24 * 60 * 60
 MAX_SESSIONS = 8
 BUFFER_CHARS = 256 * 1024
+NATIVE_START_SECONDS = 12
+NATIVE_ID = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9._-]{0,126}[A-Za-z0-9])?")
+
+
+def valid_native_id(value):
+    return isinstance(value, str) and NATIVE_ID.fullmatch(value) is not None
+
+
+def valid_native_record(record):
+    return (isinstance(record, dict) and record.keys() == {"topic", "file"}
+            and (record["topic"] is None or isinstance(record["topic"], str) and 0 < len(record["topic"]) <= 128)
+            and (record["file"] is None or isinstance(record["file"], str) and len(record["file"]) <= 32767
+                 and "\0" not in record["file"] and Path(record["file"]).is_absolute()
+                 and Path(record["file"]).suffix == ".jsonl"))
+
+
+def native_file_matches(path, identifier, workspace):
+    """Check only pi's header. The host opens and owns the conversation itself."""
+    try:
+        if not path.is_file():
+            return False
+        with path.open("rb") as stream:
+            header = json.loads(stream.readline(64 * 1024))
+        return (isinstance(header, dict) and header.get("type") == "session" and header.get("id") == identifier
+                and isinstance(header.get("cwd"), str) and Path(header["cwd"]).resolve() == workspace)
+    except (OSError, ValueError, RuntimeError, RecursionError):
+        return False
 
 
 def windows_process_job(pid):
@@ -177,6 +204,15 @@ class Pty:
 
 
 @dataclass
+class Bridge:
+    token: str = field(default_factory=lambda: secrets.token_urlsafe(32))
+    started: asyncio.Event = field(default_factory=asyncio.Event)
+    revision: int = 0
+    expected: tuple[str, Path] | None = None
+    ready: asyncio.Future | None = None
+
+
+@dataclass
 class Session:
     id: str
     workspace: Path
@@ -193,11 +229,22 @@ class Session:
     pump: asyncio.Task | None = None
     buffer: str = ""
     output_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    bridge: Bridge | None = None
+    native_id: str | None = None
+    native_topic: str | None = None
+    native_history: dict = field(default_factory=dict)
+    ticket_native_id: str | None = None
 
-    def summary(self):
+    def metadata(self):
         return {"id": self.id, "title": self.title, "workspace": self.workspace.name,
                 "mode": self.mode, "status": "running" if self.process is not None else "stopped",
                 "created_at": self.created_at, "last_active_at": self.last_active_at}
+
+    def summary(self):
+        return {**self.metadata(), "native_session_id": self.native_id,
+                "topic": self.native_topic,
+                "native_history": [{"session_id": identifier, "topic": record["topic"]}
+                                   for identifier, record in self.native_history.items()]}
 
 
 class TerminalManager:
@@ -222,17 +269,27 @@ class TerminalManager:
             if not isinstance(payload, dict) or set(payload) != {"sessions"} or not isinstance(payload["sessions"], list):
                 raise ValueError
             sessions = {}
+            fields = {"id", "title", "workspace", "mode", "status", "created_at", "last_active_at"}
             for item in payload["sessions"]:
-                if (not isinstance(item, dict) or set(item) != {"id", "title", "workspace", "mode", "status", "created_at", "last_active_at"}
+                if (not isinstance(item, dict) or item.keys() - {"native_sessions"} != fields
                         or not isinstance(item["id"], str) or re.fullmatch(r"[0-9a-f]{32}", item["id"]) is None
                         or item["id"] in sessions or not valid_title(item["title"])
                         or item["mode"] not in ("default", "isolated") or item["status"] not in ("running", "stopped")
                         or any(type(item[key]) not in (int, float) or not math.isfinite(item[key]) or item[key] < 0
                                for key in ("created_at", "last_active_at"))
-                        or item["workspace"] != ("default" if item["mode"] == "default" else item["id"])):
+                        or not isinstance(item["workspace"], str)
+                        or (item["workspace"] != "default" if item["mode"] == "default"
+                            else re.fullmatch(r"[0-9a-f]{32}", item["workspace"]) is None)):
+                    raise ValueError
+                history = item.get("native_sessions", {})
+                if not isinstance(history, dict) or any(
+                    not valid_native_id(identifier) or not valid_native_record(record) or record["file"] is None
+                    for identifier, record in history.items()
+                ):
                     raise ValueError
                 sessions[item["id"]] = Session(item["id"], self.root / item["workspace"], item["title"],
-                                               item["mode"], item["created_at"], item["last_active_at"])
+                                               item["mode"], item["created_at"], item["last_active_at"],
+                                               native_history=history)
         except (ValueError, TypeError, KeyError, RecursionError):
             raise RuntimeError("Invalid terminal session metadata") from None
         self.sessions = sessions
@@ -246,8 +303,9 @@ class TerminalManager:
             with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=self.root,
                                              prefix="sessions-", suffix=".tmp", delete=False) as stream:
                 temporary = Path(stream.name)
-                json.dump({"sessions": [session.summary() for session in self.sessions.values()]}, stream,
-                          allow_nan=False)
+                records = [dict(session.metadata(), native_sessions=session.native_history) if session.native_history
+                           else session.metadata() for session in self.sessions.values()]
+                json.dump({"sessions": records}, stream, allow_nan=False)
                 stream.flush()
                 os.fsync(stream.fileno())
             os.replace(temporary, self.root / "sessions.json")
@@ -286,8 +344,9 @@ class TerminalManager:
             raise web.HTTPServiceUnavailable(text='{"error":"TERMINAL_UNAVAILABLE"}', content_type="application/json")
         return await asyncio.shield(self.schedule(action, *args))
 
-    def issue_ticket(self, session):
+    def issue_ticket(self, session, native_id=None):
         session.ticket = secrets.token_urlsafe(32)
+        session.ticket_native_id = native_id
         session.ticket_until = time.monotonic() + TICKET_SECONDS
         return {**session.summary(), "ticket": session.ticket, "expires_in": TICKET_SECONDS}
 
@@ -312,27 +371,82 @@ class TerminalManager:
         workspace.mkdir(parents=True, exist_ok=True, mode=0o700)
         now = time.time()
         session = Session(identifier, workspace, title or "pi", mode, now, now)
-        await self.spawn(session, port, command)
-        self.sessions[identifier] = session
-        try:
-            self.save()
-        except OSError:
-            await self.stop_session(session, persist=False)
-            self.sessions.pop(identifier)
-            raise
+        await self.start_record(session, port, command)
         return self.issue_ticket(session)
+
+    async def start_record(self, session, port, command, expected=None):
+        existed = session.id in self.sessions
+        history = session.native_history.copy()
+        self.sessions[session.id] = session
+        try:
+            await self.spawn(session, port, command, expected)
+            self.save()
+        except (OSError, RuntimeError, ImportError, web.HTTPException):
+            await self.stop_session(session, persist=False)
+            if existed:
+                session.native_history = history
+            else:
+                self.sessions.pop(session.id)
+            raise
 
     def check_workspace(self, workspace, *, must_exist=False):
         if workspace.resolve().parent != self.root or (must_exist and not workspace.is_dir()):
             raise web.HTTPNotFound(text='{"error":"TERMINAL_NOT_FOUND"}', content_type="application/json")
 
-    async def spawn(self, session, port, command):
+    async def spawn(self, session, port, command, expected):
+        bridge = Bridge(expected=expected, ready=asyncio.get_running_loop().create_future() if expected else None)
+        session.bridge = bridge
         env = {**os.environ, "TASK_SERVICE_URL": f"http://127.0.0.1:{port}",
-               "TASK_API_TOKEN": self.token, "TERM": "xterm-256color"}
-        session.process = await asyncio.to_thread(Pty, command, session.workspace, env)
+               "TASK_API_TOKEN": self.token, "TERM": "xterm-256color",
+               "TASK_TERMINAL_ID": session.id, "TASK_TERMINAL_TOKEN": bridge.token}
+        try:
+            session.process = await asyncio.to_thread(Pty, command, session.workspace, env)
+        finally:
+            bridge.started.set()
         session.buffer = ""
         self.touch(session)
         session.pump = asyncio.create_task(self.pump(session, session.process))
+        if bridge.ready is not None:
+            try:
+                await asyncio.wait_for(bridge.ready, NATIVE_START_SECONDS)
+            except TimeoutError:
+                pass
+            identifier, path = expected
+            if (session.native_id != identifier or not session.process.alive()
+                    or not native_file_matches(path, identifier, session.workspace.resolve())):
+                raise web.HTTPConflict(text='{"error":"NATIVE_SESSION_UNVERIFIED"}', content_type="application/json")
+            bridge.ready = None
+            bridge.expected = None
+
+    async def report(self, identifier, token, pid, revision, native_id, record):
+        session = self.sessions.get(identifier)
+        bridge = session.bridge if session is not None else None
+        if bridge is None or not token.isascii() or not secrets.compare_digest(bridge.token, token):
+            return error("INVALID_TERMINAL_BRIDGE", 403)
+        # Startup proof must arrive while the lifecycle lock is held by resume.
+        await bridge.started.wait()
+        if session.bridge is not bridge or session.process is None or session.process.pid != pid:
+            return error("INVALID_TERMINAL_BRIDGE", 403)
+        if revision <= bridge.revision:
+            return error("STALE_TERMINAL_BRIDGE", 409)
+        bridge.revision = revision
+        if bridge.expected is not None:
+            expected_id, path = bridge.expected
+            if (native_id != expected_id or record["file"] is None or Path(record["file"]).resolve() != path
+                    or not native_file_matches(path, expected_id, session.workspace.resolve())):
+                session.native_id, session.native_topic = None, None
+                if not bridge.ready.done():
+                    bridge.ready.set_result(None)
+                return error("NATIVE_SESSION_UNVERIFIED", 409)
+        if session.ticket_native_id is not None and native_id != session.ticket_native_id:
+            session.ticket = ""
+        session.native_id, session.native_topic = native_id, record["topic"]
+        if native_id is not None and record["file"] is not None:
+            session.native_history[native_id] = record
+            self.dirty = True
+        if bridge.ready is not None and not bridge.ready.done():
+            bridge.ready.set_result(None)
+        return web.Response(status=204)
 
     async def resume(self, identifier, port):
         session = self.get(identifier)
@@ -342,13 +456,45 @@ class TerminalManager:
         if session.process is None:
             command = [*pi_command(), "--continue"]
             await self.make_room()
-            await self.spawn(session, port, command)
-            try:
-                self.save()
-            except OSError:
-                await self.stop_session(session, persist=False)
-                raise
+            await self.start_record(session, port, command)
         return self.issue_ticket(session)
+
+    async def resume_native(self, identifier, port):
+        live = [s for s in self.sessions.values() if s.native_id == identifier
+                and s.process is not None and s.process.alive()]
+        if len(live) > 1:
+            return error("NATIVE_SESSION_AMBIGUOUS", 409)
+        if live:
+            return self.issue_ticket(live[0], identifier)
+        sources = [s for s in self.sessions.values() if identifier in s.native_history]
+        if not sources:
+            return error("NATIVE_SESSION_NOT_MANAGED", 404)
+        paths = {}
+        for source in sources:
+            try:
+                workspace = source.workspace.resolve()
+                path = Path(source.native_history[identifier]["file"]).resolve()
+            except (OSError, RuntimeError):
+                continue
+            if (workspace.parent == self.root and workspace.is_dir()
+                    and native_file_matches(path, identifier, workspace)):
+                paths.setdefault((path, workspace), []).append(source)
+        if not paths:
+            return error("NATIVE_SESSION_MISSING", 404)
+        if len(paths) > 1:
+            return error("NATIVE_SESSION_AMBIGUOUS", 409)
+        (path, _), candidates = next(iter(paths.items()))
+        source = max(candidates, key=lambda s: s.last_active_at)
+        # pi parses a .jsonl suffix as a path even when it is part of an ID.
+        argument = str(path) if identifier.endswith(".jsonl") else identifier
+        command = [*pi_command(), "--session", argument]
+        await self.make_room()
+        session = max((s for s in candidates if s.process is None), key=lambda s: s.last_active_at, default=None)
+        if session is None:
+            now = time.time()
+            session = Session(secrets.token_hex(16), source.workspace, source.title, source.mode, now, now)
+        await self.start_record(session, port, command, (identifier, path))
+        return self.issue_ticket(session, identifier)
 
     async def ticket(self, identifier):
         session = self.get(identifier)
@@ -386,6 +532,9 @@ class TerminalManager:
         except (OSError, EOFError):
             pass
         finally:
+            bridge = session.bridge
+            if session.process is process and bridge and bridge.ready is not None and not bridge.ready.done():
+                bridge.ready.set_result(None)
             # Never await the lifecycle lock here: stop holds it while draining this pump.
             if not self.closing and not process.closed:
                 self.schedule(self.stop_exited, session, process)
@@ -400,6 +549,8 @@ class TerminalManager:
         return session.summary()
 
     async def stop_session(self, session, *, persist=True):
+        session.bridge = None
+        session.native_id, session.native_topic = None, None
         if session.process is None:
             return
         session.ticket = ""
@@ -566,6 +717,38 @@ def install_terminal(app, root, token):
             return error("TERMINAL_UNAVAILABLE", 503)
         return web.json_response(receipt, headers={"Cache-Control": "no-store"})
 
+    async def resume_native(request):
+        port = require_loopback(request)
+        identifier = request.match_info["session_id"]
+        if not valid_native_id(identifier) or await request.read():
+            return error("INVALID_NATIVE_SESSION_REQUEST", 400)
+        try:
+            receipt = await manager.run(manager.resume_native, identifier, port)
+        except (OSError, ImportError, RuntimeError):
+            return error("TERMINAL_UNAVAILABLE", 503)
+        if isinstance(receipt, web.Response):
+            return receipt
+        return web.json_response(receipt, headers={"Cache-Control": "no-store"})
+
+    async def bridge_report(request):
+        require_loopback(request)
+        tokens = request.headers.getall("X-Terminal-Bridge", [])
+        if len(tokens) != 1:
+            return error("INVALID_TERMINAL_BRIDGE", 403)
+        try:
+            body = await request.json()
+        except (ValueError, LookupError, RecursionError):
+            return error("INVALID_TERMINAL_BRIDGE_REPORT", 400)
+        if (not isinstance(body, dict) or body.keys() != {"pid", "revision", "session_id", "topic", "file"}
+                or any(type(body[key]) is not int or not 0 < body[key] < 2**53 for key in ("revision", "pid"))):
+            return error("INVALID_TERMINAL_BRIDGE_REPORT", 400)
+        native_id = body["session_id"]
+        record = {"topic": body["topic"], "file": body["file"]}
+        if (not valid_native_record(record) or (native_id is not None and not valid_native_id(native_id))
+                or (native_id is None and any(value is not None for value in record.values()))):
+            return error("INVALID_TERMINAL_BRIDGE_REPORT", 400)
+        return await manager.report(request.match_info["id"], tokens[0], body["pid"], body["revision"], native_id, record)
+
     async def rename(request):
         require_loopback(request)
         try:
@@ -608,14 +791,21 @@ def install_terminal(app, root, token):
                 session = manager.sessions.get(request.match_info["id"])
                 if (manager.closing or session is None or session.process is None or not session.process.alive()
                         or not session.ticket or time.monotonic() >= session.ticket_until
+                        or (session.ticket_native_id is not None and session.ticket_native_id != session.native_id)
                         or len(protocols) != 2 or protocols[0] != "terminal" or not protocols[1].isascii()
                         or not secrets.compare_digest(protocols[1], session.ticket)):
                     return error("INVALID_TERMINAL_TICKET", 401)
                 if not socket.can_prepare(request).ok:
                     return error("EXPECTED_WEBSOCKET", 400)
+                native_id = session.ticket_native_id
                 session.ticket = ""  # Consumption and takeover share the lifecycle lock.
                 async with session.output_lock:
+                    if native_id is not None and native_id != session.native_id:
+                        return error("INVALID_TERMINAL_TICKET", 401)
                     await socket.prepare(request)
+                    if native_id is not None and native_id != session.native_id:
+                        await socket.close(code=1008, message=b"Native session changed")
+                        return socket
                     previous = session.replaced
                     session.socket = socket
                     session.replaced = replaced
@@ -675,6 +865,8 @@ def install_terminal(app, root, token):
     app.on_shutdown.append(shutdown)
     app.router.add_post("/terminal/sessions", create)
     app.router.add_get("/terminal/sessions", listing)
+    app.router.add_post("/terminal/native-sessions/{session_id}/resume", resume_native)
+    app.router.add_post("/terminal/sessions/{id}/bridge", bridge_report)
     app.router.add_post("/terminal/sessions/{id}/ticket", ticket)
     app.router.add_post("/terminal/sessions/{id}/resume", resume)
     app.router.add_patch("/terminal/sessions/{id}", rename)
