@@ -76,6 +76,19 @@ describe('V1-03 four-level drilldown', () => {
     expect(renderToStaticMarkup(separate).match(/<article/g)).toHaveLength(2);
   });
 
+  it('collapses completed history while preserving interrupted and latest turns during stream loss', () => {
+    const turns = ['succeeded', 'interrupted', 'running'].map((status, i) => ({
+      ...task({ task_id: String(i), accepted_at: new Date(i * 1000).toISOString(),
+        ended_at: i < 2 ? new Date(i * 1000 + 500).toISOString() : null }),
+      status, session_id: 'one-session',
+    }));
+    const html = renderToStaticMarkup(createElement(Panorama, { lanes: groupByTopic(turns), now: 3000,
+      live: false, updatedAt: { '2': new Date(2000).toISOString() }, onSelect: () => {} }));
+    expect(html.match(/<details/g)).toHaveLength(1);
+    expect(html).toContain('历史 · 第 1 轮');
+    expect(html).toContain('含异常轮次');
+    expect(html).toContain('最近更新');
+  });
   it('keeps Session identity and acceptance ordering across stream updates and list polls', () => {
     const first = { ...update, status: 'running', updated_at: '2026-12-09T10:00:00Z' };
     const later = { ...first, updated_at: '2026-12-09T10:01:00Z' };

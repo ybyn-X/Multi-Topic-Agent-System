@@ -1,5 +1,8 @@
+import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import dagre from '@dagrejs/dagre';
+import type { StaticTopology, TopologySource } from '../model/graph';
 import type { ProgressNode, TaskSummary } from '../api/types';
-import type { TopicLane } from '../model/overview';
+import { isAlarm, type TopicLane } from '../model/overview';
 import { durationMs } from '../model/graph';
 import { formatDuration, STATUS_TEXT } from '../model/format';
 
@@ -9,6 +12,8 @@ interface Props {
   now: number;
   live: boolean;
   configuredTopics?: string[];
+  topologySource?: TopologySource;
+  updatedAt?: Record<string, string>;
 }
 
 export function FailureHover({ task, node, peers, live }: {
@@ -27,8 +32,8 @@ export function FailureHover({ task, node, peers, live }: {
 }
 
 /** The default view is the concurrent chain panorama; no task needs selecting. */
-export function Panorama({ lanes, onSelect, now, live, configuredTopics }: Props) {
-  if (configuredTopics?.length === 0) return <><div className="empty" role="status">当前尚未配置 Topic 主题。请配置 config/topics/ 下的主题或 workflow_modules 后重载服务。</div>{lanes.length > 0 && <Panorama lanes={lanes} onSelect={onSelect} now={now} live={live} />}</>;
+export function Panorama({ lanes, onSelect, now, live, configuredTopics, topologySource, updatedAt }: Props) {
+  if (configuredTopics?.length === 0) return <><div className="empty" role="status">当前尚未配置 Topic 主题。请配置 config/topics/ 下的主题或 workflow_modules 后重载服务。</div>{lanes.length > 0 && <Panorama lanes={lanes} onSelect={onSelect} now={now} live={live} topologySource={topologySource} updatedAt={updatedAt} />}</>;
   if (!lanes.length) return <div className="empty">暂无任务或匹配的主题。</div>;
   return <div className="panorama">
     {lanes.map((lane) => <section key={lane.topic} className={`topic-lane ${lane.alarm ? 'alarm' : ''}`} aria-label={`${lane.topic} 主题链路`}>
@@ -36,7 +41,7 @@ export function Panorama({ lanes, onSelect, now, live, configuredTopics }: Props
         {Object.entries(lane.totals ?? lane.counts).map(([status, count]) => <span key={status} className={`pill s-${status}`}>{STATUS_TEXT[status] ?? status} {count}</span>)}
       </div></header>
       {!lane.tasks.length && <p className="muted">该主题暂无任务</p>}
-      {lane.sessions.map((session, index) => <article key={session.key} className={`chain s-${session.latest.status} ${session.alarm ? 'alarm' : ''}`} aria-label={`${lane.topic} 会话链路 ${index + 1}`}>
+      <LaneTopology topic={lane.topic} source={topologySource}>{lane.sessions.map((session, index) => <article key={session.key} className={`chain s-${session.latest.status} ${session.alarm ? 'alarm' : ''}`} aria-label={`${lane.topic} 会话链路 ${index + 1}`}>
         <div className="chain-head">
           <button className="chain-open" onClick={() => onSelect(session.latest.task_id)} aria-label={`展开 ${lane.topic} 链路 ${index + 1}`}>
             会话链路 {index + 1} · 已加载 {session.turns.length} 轮 <span className={`pill s-${session.latest.status}`}>最新轮：{STATUS_TEXT[session.latest.status] ?? session.latest.status}</span> <span aria-hidden="true">↗</span>
@@ -46,7 +51,7 @@ export function Panorama({ lanes, onSelect, now, live, configuredTopics }: Props
         {session.turns.map((task, turnIndex) => {
           const nodes = task.nodes ?? [];
           const completed = nodes.filter((n) => n.status === 'succeeded').length;
-          return <section key={task.task_id} aria-label={`第 ${turnIndex + 1} 轮`}>
+          const turn = <section key={task.task_id} aria-label={`第 ${turnIndex + 1} 轮`}>
             <div className="chain-head">
               <button className="chain-open" onClick={() => onSelect(task.task_id)} aria-label={`展开 ${lane.topic} 链路 ${index + 1} 第 ${turnIndex + 1} 轮`}>
                 第 {turnIndex + 1} 轮 <span className={`pill s-${task.status}`}>{STATUS_TEXT[task.status] ?? task.status}</span> <span aria-hidden="true">↗</span>
@@ -54,13 +59,15 @@ export function Panorama({ lanes, onSelect, now, live, configuredTopics }: Props
               <span className="muted">{new Date(task.accepted_at).toLocaleTimeString()} · 耗时 {formatDuration(durationMs(task.started_at ?? task.accepted_at, task.ended_at, now))}</span>
               <span className="muted">{nodes.length ? `已完成 ${completed} / 已启动 ${nodes.length} 个节点` : '尚无节点摘要，展开查看链路'}</span>
             </div>
+            <TurnDiagram task={task} live={live} now={now} updated={updatedAt?.[task.task_id]} />
+            {!live && updatedAt?.[task.task_id] && <small>最近更新 {new Date(updatedAt[task.task_id]).toLocaleTimeString()}</small>}
             <ol className="node-progress" aria-label={`${lane.topic} 第 ${turnIndex + 1} 轮节点进度`}>
               {nodes.map((node) => {
                 const tooltipId = `hover-${encodeURIComponent(task.task_id)}-${encodeURIComponent(node.node_run_id)}`;
                 return <li key={node.node_run_id} className={`progress-stage n-${node.status}`}>
                   <button onClick={() => onSelect(task.task_id, node.node_key)} aria-describedby={node.status === 'failed' ? tooltipId : undefined}>
-                    <span>{node.status === 'failed' ? '!' : node.status === 'succeeded' ? '✓' : '●'}</span>
-                    <strong>{node.node_key}</strong><small>{STATUS_TEXT[node.status] ?? node.status}</small>
+                    <span>{['failed', 'interrupted'].includes(node.status) ? '×' : node.status === 'succeeded' ? '✓' : '●'}</span>
+                    <strong>{node.node_key}</strong><small>{node.status === 'queued' ? '排队' : STATUS_TEXT[node.status] ?? node.status}</small>
                   </button>
                   {node.status === 'failed' && <div className="failure-hover" id={tooltipId} role="tooltip">
                     <FailureHover task={task} node={node} peers={lane.tasks} live={live} />
@@ -68,9 +75,96 @@ export function Panorama({ lanes, onSelect, now, live, configuredTopics }: Props
                 </li>;
               })}
             </ol>
+            <TurnEvents nodes={nodes} />
           </section>;
+          if (task === session.latest || isAlarm(task.status) || !task.ended_at) return turn;
+          return <details className="past-turn" key={task.task_id}>
+            <summary>历史 · 第 {turnIndex + 1} 轮 · {STATUS_TEXT[task.status] ?? task.status}</summary>
+            {turn}
+          </details>;
         })}
-      </article>)}
+      </article>)}</LaneTopology>
     </section>)}
   </div>;
+}
+
+const TopologyContext = createContext<StaticTopology | null>(null);
+
+function LaneTopology({ topic, source, children }: {
+  topic: string; source?: TopologySource; children: ReactNode;
+}) {
+  const [loaded, setLoaded] = useState<{ source: TopologySource; topology: StaticTopology } | null>(null);
+  useEffect(() => {
+    if (!source) return;
+    const controller = new AbortController();
+    source.load(topic, controller.signal).then(topology => {
+      if (!controller.signal.aborted && topology) setLoaded({ source, topology });
+    });
+    return () => controller.abort();
+  }, [source, topic]);
+  const value = loaded?.source === source && loaded?.topology.topic === topic ? loaded.topology : null;
+  return <TopologyContext.Provider value={value}>{children}</TopologyContext.Provider>;
+}
+
+function TurnDiagram({ task, live, now, updated }: {
+  task: TaskSummary; live: boolean; now: number; updated?: string;
+}) {
+  const topology = useContext(TopologyContext);
+  const graph = useMemo(() => {
+    if (!topology?.nodes.length) return null;
+    const graph = new dagre.graphlib.Graph();
+    graph.setGraph({ rankdir: 'LR', ranksep: 45, nodesep: 16, marginx: 8, marginy: 8 });
+    graph.setDefaultEdgeLabel(() => ({}));
+    for (const node of topology.nodes) graph.setNode(node.node_key, { width: 106, height: 34 });
+    for (const edge of topology.edges) {
+      if (graph.hasNode(edge.source) && graph.hasNode(edge.target)) graph.setEdge(edge.source, edge.target);
+    }
+    dagre.layout(graph);
+    return graph;
+  }, [topology]);
+  if (!graph || !topology) return null;
+  const states = new Map(task.nodes?.map(node => [node.node_key, node]));
+  const age = updated ? now - Date.parse(updated) : NaN;
+  const fresh = live && age >= 0 && age <= 10000 && task.status === 'running';
+  return <div className="turn-diagram">
+    <svg width={graph.graph().width} height={graph.graph().height} role="img" aria-label="本轮工作流依赖图">
+      {topology.edges.map(edge => {
+        const path = graph.edge(edge.source, edge.target);
+        if (!path) return null;
+        const active = fresh && !edge.conditional && states.get(edge.source)?.status === 'succeeded'
+          && states.get(edge.target)?.status === 'running' && graph.predecessors(edge.target)?.length === 1;
+        const points = [graph.node(edge.source), ...path.points, graph.node(edge.target)]
+          .map(point => point.x + ',' + point.y).join(' ');
+        return <g key={JSON.stringify([edge.source, edge.target])}>
+          <polyline points={points} className="dependency" />
+          {active && <polyline points={points} className="flow-pulse" />}
+        </g>;
+      })}
+      {graph.nodes().map(key => {
+        const { x, y } = graph.node(key);
+        const node = states.get(key);
+        const unit = node?.failure?.unit;
+        return <g key={key} transform={'translate(' + x + ' ' + y + ')'} className={'diagram-node n-' + (node?.status ?? 'pending')}>
+          <title>{key} · {STATUS_TEXT[node?.status ?? 'pending'] ?? node?.status}</title>
+          {unit === 'model' ? <polygon points="-12,0 -6,-10 6,-10 12,0 6,10 -6,10" /> :
+            unit === 'tools' ? <polygon points="0,-11 11,0 0,11 -11,0" /> : !graph.predecessors(key)?.length || !graph.successors(key)?.length
+              ? <rect x="-9" y="-9" width="18" height="18" /> : <circle r="9" />}
+          {['failed','interrupted'].includes(node?.status ?? '') && <text y="4">×</text>}
+          <text y="23">{key.length > 13 ? key.slice(0,12) + '…' : key}</text>
+        </g>;
+      })}
+    </svg>
+
+  </div>;
+}
+function TurnEvents({ nodes }: { nodes: ProgressNode[] }) {
+  const entries = nodes.flatMap(node => [
+    { at: node.started_at, key: node.node_run_id + '-start', label: node.node_key + ' · 启动' },
+    { at: node.ended_at, key: node.node_run_id + '-end', label: node.node_key + ' · ' + (STATUS_TEXT[node.status] ?? node.status) },
+  ]).filter(entry => entry.at).sort((a, b) => Date.parse(a.at!) - Date.parse(b.at!));
+  if (!entries.length) return null;
+  return <details className="turn-events">
+    <summary>节点事件流水（{entries.length}）</summary>
+    <ol>{entries.map(entry => <li key={entry.key}><time dateTime={entry.at!}>{new Date(entry.at!).toLocaleTimeString()}</time> {entry.label}</li>)}</ol>
+  </details>;
 }
