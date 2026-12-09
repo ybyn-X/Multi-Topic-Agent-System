@@ -1,9 +1,9 @@
 {
   "schema_version": 1,
   "review": {
-    "at_utc": "2026-12-09T09:12:14+00:00",
-    "note": "V1.1-02A: 核对托管桥接身份、同目录精确恢复与部署接口说明。Windows pi 1.7.0 离线 PTY 通过双会话交错、原生切换和分叉、关闭、文件缺失与重启恢复验收。pytest 486 通过，桥接 typecheck 和 8 项测试通过，离线发布门禁通过。",
-    "git_head_at_review": "b9fe495f19e1b0d12ee7952614b9015bafab6f40"
+    "at_utc": "2026-12-09T09:32:33+00:00",
+    "note": "V1.1-02A 复审修复：对照 pi 文件头核验原生会话实际托管目录及 Windows 长路径，长 Topic 沿用注册约束，关闭断言等待实际 WebSocket 关闭。真实 pi 1.7.0、5 项定向回归、488 项 pytest 和 12 个子测试、离线端到端、桥接 typecheck 与 8 项测试均通过。",
+    "git_head_at_review": "d959a5127ba56bda33884c80ddbb002d0addd650"
   },
   "files": {
     ".gitattributes": "d60f352d0db1404c70afb4bb8b2ca3fd1c610572aa40720e8a0b7baa7885418c",
@@ -87,11 +87,11 @@
     "docs/plans/proposals/stage5-local-daemon-ux.md": "baf3191dd0e194a1ec23113ee62ed69c0cbac934ec0981bd66ca5df6d64196c4",
     "docs/specs/README.md": "f7a7e0d772d7e7ed90344b3662a91d9d492594eea5e15bf979f3834b2308d0c1",
     "docs/specs/agent-contract.md": "5c0ba6986cfb1f3aea7c6432c6cc5865b9a73d085952dc8fc432159e38253857",
-    "docs/specs/agent-workflow-usage.md": "fa2f8121aacd2eb685a44becc9f64eb434e95a377ed839a2661d327e559f5e5a",
-    "docs/specs/deployment.md": "4ec7e5f1506972faf523e979cd4a5d14e6ed29feccc7d7ee6d0a5356426f94e5",
+    "docs/specs/agent-workflow-usage.md": "6ca31a760891b219045995d96a81ccab0dfba12eddba34f196503c80ed85c13c",
+    "docs/specs/deployment.md": "e36a29886813fe8a75d9dd24782939e6d5eee095479a2573c122a6399f13130a",
     "docs/specs/event-query.md": "db4acb56dd2d70ec8e0bf0ddf5d89fb414b7648de2010fd853555ff8d424359d",
     "docs/specs/knowledge-cli.md": "eaf8ad0db33e8625ce2ea98376e810151fa4ef9c14c4d377c9c9f44b396fa34d",
-    "docs/specs/observatory-ui.md": "9d5839e7ed2f8725bc653f0fe64b6f3fbd28494b3ecdb102ad167f776be4ab65",
+    "docs/specs/observatory-ui.md": "c1dd9608d7280102e937e499ddc9b19fef1df55499b0e942629244efac343575",
     "docs/specs/resource-limits.md": "fc04c9d22d7ed9b780ac1c48445d63b4fac5fa203170894c77208c5d24bd35a1",
     "docs/specs/task-execution.md": "98a425b70425707fe58491981a6a8c99076e7f30f785c7d3dfc1ffe7de6ee1f0",
     "examples/contain_node_failures.py": "dc03d8df330d0c96be89499a13119082a34b4144fe8d4fc43f05f66e77077f51",
@@ -175,7 +175,7 @@
     "task_service/reload_boundary.py": "c293bb2f2e4ae1c9ec2e31ee860e1488854c3146fd5ba82b1bce5d53de6105c6",
     "task_service/routing.py": "29fcd282e9ebc4aec8bcabdcbb4627d08ed7239c6627180676047e05bd3a2df6",
     "task_service/static_ui.py": "a3ded7371b740fd00cb50f4c0aac90de37f7c0313718b56d92929561bdd50403",
-    "task_service/terminal.py": "9bfdaa1222045439520f682ee1273c21ef356fef0a2add288a25c422c9c56dea",
+    "task_service/terminal.py": "6dbee285a275f7546b5a694db543811e205d52c00ff7e5f0e58626c6b14b0187",
     "task_service/topology.py": "9bd0a7cf2aac55c21f5a8d8b5f0947fe04f52b9dc1de764e15a0d6cb81132ad2",
     "tests/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "tests/conftest.py": "c783f9168d44301726b6831c11026b17d78304ec0910d050c7fdcf62f0796f0d",
@@ -197,7 +197,7 @@
     "tests/test_service_integration.py": "6edc8c439b5b815c74441a1d01d786f06a79a8407b6e2f48de5f871ea352a5d9",
     "tests/test_service_observability.py": "038e608e9c5e684d3780c6d1b72b16ae6348b75dcc64057e03f32f3d313e74c4",
     "tests/test_service_routing.py": "b85e0a66ac5f28f52ae3d0930927371d97948a9064b087d570aa315d17617a2a",
-    "tests/test_service_terminal.py": "b1b703635ca0f9d611aa6b58f83a444741e865cdb0b698168b504eae5c3ff0ae",
+    "tests/test_service_terminal.py": "78fd5bfb72dcdb2ba5ad9957c232c581fa470fd0f58dceda357747fe657335ba",
     "tests/test_service_topics.py": "7e642d8d01cec03008046df8990ba16c289f8abfae81dfc68761f5f1f0a66c6a",
     "tests/test_service_topology.py": "8b832d553d8d45c5edc4bec31e2d092d91072d8307c6870957fdb63df6ce23d9",
     "tests/test_service_workflows.py": "3936c8a176846c54327474414a00734d6d491b1b4500ddef8ebf1e0e12e83cc2",

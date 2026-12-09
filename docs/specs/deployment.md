@@ -143,7 +143,7 @@ Origin 存在时必须是精确的 `http(s)://127.0.0.1:<port>`，协议取实�
 | `POST /terminal/sessions` | [统一鉴权](#deploy-009-本机同源访问与鉴权) + JSON `{}` 或可选 `mode`、`title`；模式默认 `default`，仅允许 `default` / `isolated`；标题默认 `pi`，显式标题须为非空白字符串且不超过 80 字符。未知字段、非法类型或值返回 400 `INVALID_TERMINAL_REQUEST`。成功返回 201：会话摘要加 `{ticket, expires_in: 30}` |
 | `GET /terminal/sessions` | 统一鉴权；返回 `{"sessions": [...]}` 全部会话摘要，按运行中优先、`last_active_at` 倒序排列，不包含票据 |
 | `POST /terminal/sessions/{id}/resume` | 统一鉴权。运行中只签发新一次性票据。已停止则在原工作区以 `--continue` 打开该目录最近的 pi 对话。成功返回 200，会话摘要加票据。终端 ID 不存在或原工作区缺失返回 404 `TERMINAL_NOT_FOUND` |
-| `POST /terminal/native-sessions/{session_id}/resume` | 统一鉴权，路径传完整原生 ID，请求体为空。已由唯一活跃 PTY 承载时直接换票。否则服务核对托管历史和原生文件头，在原工作区以 `--session <完整 ID>` 启动 pi，收到匹配的 ID 与文件回报后返回 200，会话摘要加票据。已有终端在承载另一对话时可在同一原工作区启动另一 PTY |
+| `POST /terminal/native-sessions/{session_id}/resume` | 统一鉴权，路径传完整原生 ID，请求体为空。已由唯一活跃 PTY 承载时直接换票。否则服务核对托管历史和原生文件头，在文件头确认的托管工作区启动 pi，收到匹配的 ID 与文件回报后返回 200，会话摘要加票据。原生 `/resume` 跨工作区后产生的会话按自己的工作区恢复。若没有可复用的停止终端，响应会返回新终端 ID |
 | `POST /terminal/sessions/{id}/ticket` | 统一鉴权；保留现有热重连入口，为运行中的会话签发新票据，使旧票据立即失效；连接中也可申请。不存在或已停止返回 404 `TERMINAL_NOT_FOUND` |
 | `PATCH /terminal/sessions/{id}` | 统一鉴权 + `{"title":"非空标题"}`，仅接受 title 且沿用创建时的校验；返回 200 更新后摘要。不存在返回 404 `TERMINAL_NOT_FOUND` |
 | `POST /terminal/sessions/{id}/stop` | 统一鉴权；停止进程树并关闭 WebSocket，置为 `stopped`，保留历史与工作区，返回 200 摘要；已停止时幂等，不存在返回 404 `TERMINAL_NOT_FOUND` |
@@ -152,7 +152,7 @@ Origin 存在时必须是精确的 `http(s)://127.0.0.1:<port>`，协议取实�
 
 终端摘要包含活跃的 `native_session_id` 和 `topic`，尚未确认身份或未选 Topic 时对应字段为 `null`。`native_history` 列出该终端报告过的 `{session_id, topic}`，供工作台与任务里的原生 `session_id` 对照。原生文件位置仅由受控桥接回报并留在本机清单。桥接在启动、原生恢复或分叉、会话树切换、选题和关闭时上报。上报需要该次启动专属的凭据、宿主 PID 和递增序号。停止进程清除活动绑定，迟到报告无法覆盖新进程或较新身份。
 
-精确恢复错误包括 404 `NATIVE_SESSION_NOT_MANAGED`（无托管关联）、404 `NATIVE_SESSION_MISSING`（原文件或工作区缺失，或文件头不匹配）、409 `NATIVE_SESSION_UNVERIFIED`（新进程在启动窗口内未确认）和 409 `NATIVE_SESSION_AMBIGUOUS`（多个活跃 PTY 或多个可用原记录同时声称同一 ID）。失败时不会签发输入票据，也不会退回目录级 `--continue`。外部 pi 会话的任务仍可按 `session_id` 查询。
+精确冷恢复要求文件头中的工作区属于当前宿主的默认目录或隔离目录。错误包括 404 `NATIVE_SESSION_NOT_MANAGED`（无托管关联）、404 `NATIVE_SESSION_MISSING`（原文件缺失、文件头不匹配，或工作区缺失或处于托管范围外）、409 `NATIVE_SESSION_UNVERIFIED`（新进程在启动窗口内未确认）和 409 `NATIVE_SESSION_AMBIGUOUS`（多个活跃 PTY 或多个可用原记录同时声称同一 ID）。失败时不会签发输入票据，也不会退回目录级 `--continue`。外部 pi 会话的任务仍可按 `session_id` 查询。
 
 成功的摘要、列表与票据响应均发送 `Cache-Control: no-store`。票据绑定一个终端、有效期 30 秒、原子消费一次，通过请求头传递。精确恢复签发的票据同时绑定当前原生 ID，会话切换时失效。停止进程使尚未消费的票据失效。浏览器 API 令牌仅用于 HTTP Authorization。`/terminal` 与 `/ws` 是保留 API 前缀。非回环请求返回 403 `TERMINAL_LOOPBACK_ONLY`。HTTP 请求体上限沿用 64 KiB，WebSocket 帧上限为 32 KiB。
 
@@ -162,7 +162,7 @@ WebSocket 断开不终止进程；运行期间始终缓冲最近 256 Ki 字符�
 
 上述列表、恢复和停止均为后端能力；当前前端仍提供原有创建、换票和删除面板入口，卸载仍会发出删除请求。刷新保活、历史管理与接管提示的界面适配由 V1.1-03 交付，不能将单纯断开 WebSocket 与当前页面卸载行为等同。
 
-[终端契约测试](../../tests/test_service_terminal.py)用真实 PTY 验证连接、生命周期和清单，并用锁定版本 pi 1.7.0 与服务内本地模型替身验证同目录双会话交错提交、原生分叉、精确恢复及原文件缺失。安装桥接目录的 npm 依赖后可运行 `python -m pytest -q tests/test_service_terminal.py -k real_pi_pty`。完整使用入口见[pi 多轮工作流](agent-workflow-usage.md#6-通过-pi-运行多轮工作流)。
+[终端契约测试](../../tests/test_service_terminal.py)用真实 PTY 验证连接、生命周期和清单，并用锁定版本 pi 1.7.0 与服务内本地模型替身验证同目录双会话交错提交、跨隔离目录分叉后恢复、长 Topic 关联及原文件缺失。安装桥接目录的 npm 依赖后可运行 `python -m pytest -q tests/test_service_terminal.py -k real_pi_pty`。完整使用入口见[pi 多轮工作流](agent-workflow-usage.md#6-通过-pi-运行多轮工作流)。
 
 ## DEPLOY-004 Agent 查询与热重载
 

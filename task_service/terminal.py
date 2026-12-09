@@ -29,6 +29,7 @@ MAX_SESSIONS = 8
 BUFFER_CHARS = 256 * 1024
 NATIVE_START_SECONDS = 12
 NATIVE_ID = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9._-]{0,126}[A-Za-z0-9])?")
+TERMINAL_ID = re.compile(r"[0-9a-f]{32}")
 
 
 def valid_native_id(value):
@@ -37,23 +38,42 @@ def valid_native_id(value):
 
 def valid_native_record(record):
     return (isinstance(record, dict) and record.keys() == {"topic", "file"}
-            and (record["topic"] is None or isinstance(record["topic"], str) and 0 < len(record["topic"]) <= 128)
+            and (record["topic"] is None or isinstance(record["topic"], str) and bool(record["topic"].strip()))
             and (record["file"] is None or isinstance(record["file"], str) and len(record["file"]) <= 32767
                  and "\0" not in record["file"] and Path(record["file"]).is_absolute()
                  and Path(record["file"]).suffix == ".jsonl"))
 
 
-def native_file_matches(path, identifier, workspace):
-    """Check only pi's header. The host opens and owns the conversation itself."""
+def terminal_workspace_mode(name):
+    if name == "default":
+        return "default"
+    if TERMINAL_ID.fullmatch(name):
+        return "isolated"
+    return None
+
+
+def native_file_path(filename):
+    if os.name == "nt" and not filename.startswith("\\\\?\\"):
+        # pi repeats the workspace path inside its session directory. The resulting
+        # filename can exceed the Windows limit for ordinary Win32 paths.
+        filename = os.path.abspath(filename)
+        filename = "\\\\?\\UNC\\" + filename[2:] if filename.startswith("\\\\") else "\\\\?\\" + filename
+    return Path(filename).resolve()
+
+
+def native_file_workspace(path, identifier):
+    """Read pi's session ID and working directory from its header."""
     try:
         if not path.is_file():
-            return False
+            return None
         with path.open("rb") as stream:
             header = json.loads(stream.readline(64 * 1024))
-        return (isinstance(header, dict) and header.get("type") == "session" and header.get("id") == identifier
-                and isinstance(header.get("cwd"), str) and Path(header["cwd"]).resolve() == workspace)
+        if (isinstance(header, dict) and header.get("type") == "session" and header.get("id") == identifier
+                and isinstance(header.get("cwd"), str) and Path(header["cwd"]).is_absolute()):
+            return Path(header["cwd"]).resolve()
     except (OSError, ValueError, RuntimeError, RecursionError):
-        return False
+        pass
+    return None
 
 
 def windows_process_job(pid):
@@ -272,14 +292,13 @@ class TerminalManager:
             fields = {"id", "title", "workspace", "mode", "status", "created_at", "last_active_at"}
             for item in payload["sessions"]:
                 if (not isinstance(item, dict) or item.keys() - {"native_sessions"} != fields
-                        or not isinstance(item["id"], str) or re.fullmatch(r"[0-9a-f]{32}", item["id"]) is None
+                        or not isinstance(item["id"], str) or TERMINAL_ID.fullmatch(item["id"]) is None
                         or item["id"] in sessions or not valid_title(item["title"])
                         or item["mode"] not in ("default", "isolated") or item["status"] not in ("running", "stopped")
                         or any(type(item[key]) not in (int, float) or not math.isfinite(item[key]) or item[key] < 0
                                for key in ("created_at", "last_active_at"))
                         or not isinstance(item["workspace"], str)
-                        or (item["workspace"] != "default" if item["mode"] == "default"
-                            else re.fullmatch(r"[0-9a-f]{32}", item["workspace"]) is None)):
+                        or terminal_workspace_mode(item["workspace"]) != item["mode"]):
                     raise ValueError
                 history = item.get("native_sessions", {})
                 if not isinstance(history, dict) or any(
@@ -413,7 +432,7 @@ class TerminalManager:
                 pass
             identifier, path = expected
             if (session.native_id != identifier or not session.process.alive()
-                    or not native_file_matches(path, identifier, session.workspace.resolve())):
+                    or native_file_workspace(path, identifier) != session.workspace.resolve()):
                 raise web.HTTPConflict(text='{"error":"NATIVE_SESSION_UNVERIFIED"}', content_type="application/json")
             bridge.ready = None
             bridge.expected = None
@@ -432,8 +451,8 @@ class TerminalManager:
         bridge.revision = revision
         if bridge.expected is not None:
             expected_id, path = bridge.expected
-            if (native_id != expected_id or record["file"] is None or Path(record["file"]).resolve() != path
-                    or not native_file_matches(path, expected_id, session.workspace.resolve())):
+            if (native_id != expected_id or record["file"] is None or native_file_path(record["file"]) != path
+                    or native_file_workspace(path, expected_id) != session.workspace.resolve()):
                 session.native_id, session.native_topic = None, None
                 if not bridge.ready.done():
                     bridge.ready.set_result(None)
@@ -472,27 +491,28 @@ class TerminalManager:
         paths = {}
         for source in sources:
             try:
-                workspace = source.workspace.resolve()
-                path = Path(source.native_history[identifier]["file"]).resolve()
+                path = native_file_path(source.native_history[identifier]["file"])
             except (OSError, RuntimeError):
                 continue
-            if (workspace.parent == self.root and workspace.is_dir()
-                    and native_file_matches(path, identifier, workspace)):
+            workspace = native_file_workspace(path, identifier)
+            if (workspace is not None and workspace.parent == self.root
+                    and terminal_workspace_mode(workspace.name) is not None and workspace.is_dir()):
                 paths.setdefault((path, workspace), []).append(source)
         if not paths:
             return error("NATIVE_SESSION_MISSING", 404)
         if len(paths) > 1:
             return error("NATIVE_SESSION_AMBIGUOUS", 409)
-        (path, _), candidates = next(iter(paths.items()))
-        source = max(candidates, key=lambda s: s.last_active_at)
+        (path, workspace), candidates = next(iter(paths.items()))
         # pi parses a .jsonl suffix as a path even when it is part of an ID.
         argument = str(path) if identifier.endswith(".jsonl") else identifier
         command = [*pi_command(), "--session", argument]
         await self.make_room()
-        session = max((s for s in candidates if s.process is None), key=lambda s: s.last_active_at, default=None)
+        session = max((s for s in candidates if s.process is None and s.workspace == workspace),
+                      key=lambda s: s.last_active_at, default=None)
         if session is None:
+            source = max(candidates, key=lambda s: s.last_active_at)
             now = time.time()
-            session = Session(secrets.token_hex(16), source.workspace, source.title, source.mode, now, now)
+            session = Session(secrets.token_hex(16), workspace, source.title, terminal_workspace_mode(workspace.name), now, now)
         await self.start_record(session, port, command, (identifier, path))
         return self.issue_ticket(session, identifier)
 
