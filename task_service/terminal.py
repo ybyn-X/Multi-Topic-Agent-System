@@ -660,14 +660,15 @@ def install_terminal(app, root, token):
                     await socket.close(code=1008, message=b"Invalid terminal frame")
                     break
         finally:
+            # Detach before awaiting: disconnect cancellation can interrupt the
+            # child-task drain. An old handler must not detach its new owner.
+            if session is not None and session.socket is socket:
+                session.socket = None
+                session.replaced = None
             tasks = [task for task in (replacement_wait, receive) if task is not None]
             for task in tasks:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
-            # An old handler must not detach the socket that just replaced it.
-            if session is not None and session.socket is socket:
-                session.socket = None
-                session.replaced = None
         return socket
 
     app.cleanup_ctx.append(lifetime)

@@ -3,27 +3,17 @@
   "reviews": [
     {
       "rule": "embedded-pi-terminal",
-      "base": "004721842d1caa5fb5a3a651ca0d97ba02331183",
+      "base": "a6b0c1c70a369ce68a43fcfd31b9b27c8a99e21c",
       "sources": {
-        "tests/test_service_terminal.py": "5e9d5ee4e223a969fe74406fae772f6dbc74bfaf9788609c9a851ec9b13d2525"
+        "task_service/terminal.py": "87b7cdadbc1823b1f9bbc384f07bccabb8182dae9127f8b9cd933886ed95570b",
+        "tests/test_service_terminal.py": "948ebbbc1d068d91c9af8162fce79bbbb9f2fb72bf8ca26aa50d5089add74785"
       },
       "documents": {
         "docs/specs/agent-workflow-usage.md": "2099382733556db251a962af30c62b746ee1d5eb83be0f1cd2fbc93b1615f603",
-        "docs/specs/deployment.md": "2e69ea83c08050db765ccc51782afa8e4d93a2408bc1c66b953d4fc85e88641a",
+        "docs/specs/deployment.md": "4b88e0862de82b8a25cef5af9afd926828b56fb5c6faadb23835f7a5f85f6b47",
         "docs/specs/observatory-ui.md": "3271b8bfd1a6adb234348fd0ed2dee598dcd627ed4049354b5cebda335ca8fc3"
       },
-      "reason": "PR #55 的诊断提交在本地及 Windows CI 两轮全量门禁均未复现，现临时将同一真实 PTY/LRU 用例参数化重复 12 次以提高远端捕获概率。保留 5 秒超时、socket 必须清空与原断言；失败诊断不含票据或帧内容。生产代码未变，三份规范的断线保活、接管、容量淘汰与前端尚待适配描述仍准确；未宣称根因已修复。"
-    },
-    {
-      "rule": "single-host-deployment",
-      "base": "004721842d1caa5fb5a3a651ca0d97ba02331183",
-      "sources": {
-        "tests/test_service_terminal.py": "5e9d5ee4e223a969fe74406fae772f6dbc74bfaf9788609c9a851ec9b13d2525"
-      },
-      "documents": {
-        "docs/specs/deployment.md": "2e69ea83c08050db765ccc51782afa8e4d93a2408bc1c66b953d4fc85e88641a"
-      },
-      "reason": "仅临时重复既有终端容量回归以捕获间歇故障，不改变安装、服务鉴权、运行期限或停止/恢复行为。DEPLOY-008 的断线不杀进程、只淘汰未连接 LRU 与真实平台 PTY 测试说明仍适用；根因尚待失败现场证据确认。"
+      "reason": "PR #55 已通过真实 PTY 输出与关闭握手交错复现：请求在 finally 等待子任务时被取消，跳过连接归属清理。现将身份校验及清理移到首个 await 前，保留旧连接不得清除新 owner、4001 接管、断线进程保活与原 5 秒严格 LRU 断言。确定性取消回归已在旧实现上失败，修复后 19 项终端测试及 2000 次输出/关闭交错通过。部署规范已补充取消时的归属清理；观测台与使用指南的后端生命周期、目录级恢复和 #51 前端适配边界均未改变，已对照新主分支 #57 精确恢复规划复核。"
     }
   ]
 }

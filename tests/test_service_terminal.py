@@ -501,8 +501,46 @@ def test_restart_preserves_history_and_normalizes_running_metadata(service):
     asyncio.run(scenario())
 
 
-@pytest.mark.parametrize("attempt", range(12))
-def test_capacity_evicts_only_disconnected_lru_and_keeps_history(service, monkeypatch, attempt):
+def test_disconnect_cancellation_during_cleanup_detaches_socket(service, monkeypatch):
+    async def scenario():
+        handler = replacement = None
+        cancelled_cleanup = asyncio.Event()
+        original_wait = asyncio.Event.wait
+
+        async def prepared(request, response):
+            nonlocal handler
+            if isinstance(response, terminal.web.WebSocketResponse):
+                handler = asyncio.current_task()
+
+        async def wait(event):
+            try:
+                return await original_wait(event)
+            except asyncio.CancelledError:
+                if event is replacement:
+                    # A disconnect may cancel the request while its finally
+                    # block is draining the cancelled replacement waiter.
+                    handler.cancel()
+                    cancelled_cleanup.set()
+                raise
+
+        service.on_response_prepare.append(prepared)
+        monkeypatch.setattr(asyncio.Event, "wait", wait)
+        async with TestClient(TestServer(service)) as client:
+            receipt = await create(client)
+            session = service[terminal.TERMINALS].sessions[receipt["id"]]
+            process = session.process
+            socket = await attach(client, receipt)
+            await until(socket, "READY")
+            replacement = session.replaced
+            await socket.close()
+            await asyncio.wait_for(cancelled_cleanup.wait(), 5)
+            await asyncio.gather(handler, return_exceptions=True)
+            assert session.socket is None and session.replaced is None
+            assert session.process is process and process.alive()
+    asyncio.run(scenario())
+
+
+def test_capacity_evicts_only_disconnected_lru_and_keeps_history(service, monkeypatch):
     async def scenario():
         async with TestClient(TestServer(service)) as client:
             monkeypatch.setattr(terminal, "MAX_SESSIONS", 2)
@@ -512,33 +550,9 @@ def test_capacity_evicts_only_disconnected_lru_and_keeps_history(service, monkey
                 socket = await attach(client, receipt)
                 await until(socket, "READY")
                 await socket.close()
-            try:
-                async with asyncio.timeout(5):
-                    while any(session.socket is not None for session in manager.sessions.values()):
-                        await asyncio.sleep(0.01)
-            except TimeoutError:
-                # Failure-only diagnostics: never dump frames, headers, or tickets.
-                states = []
-                for session in manager.sessions.values():
-                    ws = session.socket
-                    states.append({"attached": ws is not None,
-                                   "closed": ws.closed if ws is not None else None,
-                                   "waiting": getattr(ws, "_waiting", None),
-                                   "closing": getattr(ws, "_closing", None),
-                                   "close_wait_done": (ws._close_wait.done() if ws is not None
-                                                       and ws._close_wait is not None else None)})
-                chains = []
-                for task in asyncio.all_tasks():
-                    chain = []
-                    coroutine = task.get_coro()
-                    while coroutine is not None:
-                        frame = getattr(coroutine, "cr_frame", None)
-                        if frame is not None:
-                            chain.append(f"{Path(frame.f_code.co_filename).name}:"
-                                         f"{frame.f_code.co_name}:{frame.f_lineno}")
-                        coroutine = getattr(coroutine, "cr_await", None)
-                    chains.append(chain)
-                pytest.fail(f"Terminal disconnect stalled: sockets={states}; awaits={chains}")
+            async with asyncio.timeout(5):
+                while any(session.socket is not None for session in manager.sessions.values()):
+                    await asyncio.sleep(0.01)
             manager.sessions[first["id"]].activity = time.monotonic() - 120
             manager.sessions[second["id"]].activity = time.monotonic() - 60
             third = await create(client)
