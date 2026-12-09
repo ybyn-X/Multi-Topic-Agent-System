@@ -1,9 +1,9 @@
 {
   "schema_version": 1,
   "review": {
-    "at_utc": "2026-12-08T10:52:25+00:00",
-    "note": "V1-04: 复核 POST /tasks 可选 history、既有绝对目录规范化与所有权、原请求兼容、pi 1.7.0 原生流式适配与会话落盘/重开/分支历史/取消/输入并发保护；复核跨平台 pi CI、文档映射及部署使用说明。Python 全量 393 passed + 12 subtests，pi 8 tests 与类型检查通过，前端 44 tests/类型检查/build 通过，真实离线端到端示例通过；workflow_runtime 和 SQLite schema 未改。",
-    "git_head_at_review": "15c6d45303b9d5ac5d24f0b20c194d996cb41ecf"
+    "at_utc": "2026-12-08T15:58:21+00:00",
+    "note": "docs(stage4): 新增阶段四续篇 V1-05~V1-08 锁定方案（代理纯配置驱动、剥离Agent与Topic及声明式编排、按Session聚合链路、观测台并行第二页零配置内嵌pi终端）并创建 Issues #41~#44",
+    "git_head_at_review": "449118423ccc1874ee4836f6c27ad836467922ad"
   },
   "files": {
     ".gitattributes": "d60f352d0db1404c70afb4bb8b2ca3fd1c610572aa40720e8a0b7baa7885418c",
@@ -48,7 +48,7 @@
     "docs/architecture/adr/README.md": "0bc6cdedb2dc4434cdf66a0384e2fedca1d4dd7cb34332f364c9228509847b9d",
     "docs/architecture/adr/template.md": "51a0ec85a406386cd0bf70977492273601838adba82e98feb4469b866e056825",
     "docs/architecture/documentation-map.json": "e1449aface6a4c6c82fa02dd0137e2d1b553782def4b4cce88b71cd662032189",
-    "docs/architecture/documentation-reviews.json": "bfe5c15dbd36962efd2b1ca489877c67493ea072d8ab31e055586d5ed0f95fb2",
+    "docs/architecture/documentation-reviews.json": "0603210bd7c5fc38fb772183d2d0a3ff41e11d66031dbc9e70f59b5727ea2679",
     "docs/architecture/documentation-sync.md": "1f5d850fe64c00ac9cb2f72aca7e1ac62337839c278b741de5ea437eca49d399",
     "docs/architecture/import-layers.toml": "fe45814bee206656565e24cafb137c33c92039b3ba61078984fedb4483b9739c",
     "docs/architecture/knowledge-lifecycle.md": "77c4393fecdc0d8679f4d2d15a824cf8c55e5f0f6ab310e6c5fa6e9c37f08537",
@@ -57,7 +57,7 @@
     "docs/domains/README.md": "f170cd0cf0c8667d5b0d96cc7343b5e0458577e1f5b784bb212b089a687e2768",
     "docs/domains/product-scenarios.md": "4c1777bcbd9c51f9cb4cbb473bc5d0fb0991e81d6760c5719a8064b714c54d3a",
     "docs/domains/workflow.md": "1eaa2de325e50022101248ac5f7af4d3d8a656e652bbbe68748c8bbbd58ee4ae",
-    "docs/plans/README.md": "0bc540a18c738cfc721af795c4b0457403f7cc83f3bee4d7424582e87cfb3b70",
+    "docs/plans/README.md": "f8945a8ce40fa93db6fa4e7dbeae9cf4df905d69115023513ef5f5ad45d8b5c5",
     "docs/plans/archive/README.md": "0b587b82da9088c22c568a9f6bfcf77854d587493b4cdebcd0416b32e98d6a5f",
     "docs/plans/archive/architecture-boundaries-v1.md": "df67ae110f840c7cb85b67402abc2f482a38548291180137d633e467648b3084",
     "docs/plans/archive/completed-2026-12.md": "f80adb715d111c0f4ad8517cf111372b37085b2302eca56cb82aa8bfe1d11d94",
@@ -80,7 +80,7 @@
     "docs/plans/archive/stage3-performance-resilience.md": "4b200cac3f704f48040dc050031a9c7e94dc95cdcb477965c45afc6d6f572e09",
     "docs/plans/current.md": "6054a4b9090f3ea91401d852f6c39216d371b5cf25829fbb3d74cbd271eb8146",
     "docs/plans/proposals/TEMPLATE.md": "26a01cca3ebf87342fc4599d94ed791b2a03f23c63d3aa2626ab92020b2da635",
-    "docs/plans/proposals/stage4-whitebox-panoramic-v1.md": "97ea3f08b8ee4892093a48ee37e71cfa116ce353858776a0baeb4251ccf2333a",
+    "docs/plans/proposals/stage4-whitebox-panoramic-v1.md": "2d1902e80a7b1ac18a4f77b2e9d9c13508cb622377fabfa7526652d43067cc80",
     "docs/specs/README.md": "f7a7e0d772d7e7ed90344b3662a91d9d492594eea5e15bf979f3834b2308d0c1",
     "docs/specs/agent-contract.md": "9d92ef21629ca2cf103c043a7babc831d17770822a56ddba9e8889f05b3c808d",
     "docs/specs/agent-workflow-usage.md": "25a280aa4730436b3a2547eab32067a98da9f282e1de8b020cc3ff71ea67378c",

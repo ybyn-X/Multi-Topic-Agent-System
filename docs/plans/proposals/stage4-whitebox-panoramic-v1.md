@@ -145,6 +145,82 @@
 
 ---
 
+## 4.1 V1 续篇任务（`V1-05`～`V1-08`，基于真机联调反馈锁定）
+
+> **适用基准**：`4491184`（`main`，`V1-01`～`V1-04` 均已合入），登记日期 2026-12-08。
+>
+> **执行者硬性约束（防防御性编程与越界探索）**：
+> - 本批任务（`V1-05`～`V1-08`）契约、写域、错误码与依赖授权已由开发者全部拍板锁定。执行者**严禁**添加未声明的向后兼容开关、静默回退逻辑、自动探测/降级重试或探索性重构；遇到缺失配置或非法输入一律按约定错误码显式拒绝。
+> - **明确非目标（本批严禁擅自实现）**：不打通运行中途插话纠偏（Steering），不打通多轮上下文自动压缩（Compaction），不自建 Web 聊天输入组件，不修改 SQLite `PRAGMA user_version = 1`。
+> - **明确依赖授权**：仅授权 `V1-08` 在前端新增 `@xterm/xterm` + `@xterm/addon-fit`、在后端新增 Windows PTY 依赖 `pywinpty`（写入 `pyproject.toml` 与 `constraints.txt`，POSIX 使用标准库 `pty`）；其余任务严禁新增第三方依赖。
+
+### V1-05：模型网络与代理纯配置驱动（Issue #41）
+
+- **建议分支**：`task/V1-05`
+- **前置依赖**：无（与 `V1-06` 写域隔离，可并行）
+- **职责**：组装 Agent（`agent_factory`）
+- **改动范围（写域）**：`agent_factory/_loading.py`（模型客户端构造）、`tests/test_component_loading.py`（或新增模型代理契约单测）、`docs/specs/agent-contract.md`、`docs/specs/deployment.md`。严禁修改 `workflow_runtime/`、`task_service/`、`frontend/`。
+- **外部契约**（不可擅改）：
+  1. 构造支持 `http_client` / `http_async_client` 参数的 `BaseChatModel`（如 `langchain_openai:ChatOpenAI`）时，若配置未显式注入自定义客户端，工厂必须固定构造并注入 `httpx.Client(trust_env=False, ...)` 与 `httpx.AsyncClient(trust_env=False, ...)`。
+  2. Agent `[model]` 配置了代理（`openai_proxy`）时，仅使用该代理并透传到自建 `httpx` 客户端；未配置代理时严格直连本机网络，**彻底忽略进程环境变量 `HTTP_PROXY` / `HTTPS_PROXY` / `ALL_PROXY` / `NO_PROXY`**。
+  3. 禁止静默回退环境变量代理、禁止自动探测本地端口、禁止新增第三方依赖。
+- **验收例**：
+  1. 单测在进程环境注入 `HTTP_PROXY=http://127.0.0.1:7897` 与 `HTTPS_PROXY=http://127.0.0.1:7897`：未配 `openai_proxy` 的 Agent 构造出的同步/异步 `httpx` 客户端均为 `trust_env=False` 且无任何代理挂载；配置了 `openai_proxy="http://127.0.0.1:11081"` 的 Agent 仅挂载 `11081` 代理，不被 `7897` 覆盖。
+
+### V1-06：剥离 Agent 与 Topic 自动注册及声明式主题编排（Issue #42）
+
+- **建议分支**：`task/V1-06`
+- **前置依赖**：无（与 `V1-05` 写域隔离，可并行）
+- **职责**：服务配置注册与编排入口（`task_service`）、声明式主题配置（`config/topics/`）、前端空态提示（`frontend`）
+- **改动范围（写域）**：`task_service/__main__.py`、`task_service/registry.py`、`task_service/reload_boundary.py`、`task_service/routing.py`、`config/topics/`（新增多节点样例 Topic）、相关后端服务/部署/路由/拓扑测试、`frontend/src/components/Panorama.tsx`（空 Topic 明确提示）及对应前端单测、`docs/specs/deployment.md`、`docs/specs/agent-workflow-usage.md`、`docs/specs/observatory-ui.md`。严禁修改 `workflow_runtime/` 既有 DAG 编译内核或 SQLite schema。
+- **外部契约**（不可擅改）：
+  1. **彻底删除隐式单 Agent → Topic 包装**：删除 `task_service/__main__.py` 的 `agent_topic()` 与自动将 `snapshot.names` 注册为 Topic 的逻辑；**严禁保留兼容开关或隐式回退**。`GET /agents` 返回已发现 Agent 列表；`GET /topics` 仅返回显式注册的 Topic（来自 `config_dir/topics/*.toml` 与 `workflow_modules`）。
+  2. **声明式 `config_dir/topics/<topic>.toml` 强校验契约**：
+     - 显式声明：`topic`（默认同文件名，非空）、`input_fields`（如 `text = "str"`、`history = "list"`）、`result_node`、`[[nodes]]`（`key`、`agent`、`input_bindings`、`output_fields`、`prompt_template`）与 `[[edges]]`（`source`、`target`）。
+     - 缺失必填字段、节点引用未知 Agent、重复节点/主题名、或图编译失败时，启动与 `POST /admin/reload` 直接拒绝并保留旧快照；**禁止自动猜默认值、禁止隐式补边**。
+     - 与 `workflow_modules` 并列加载，均支持 `POST /admin/reload` 原子热重载。
+  3. **空主题态**：当 `config_dir/topics/` 与 `workflow_modules` 均无任何 Topic 时，允许服务正常启动，`GET /topics` 返回 `{"topics": [], "default_topic": null, ...}`，`POST /tasks` 返回 HTTP 400 `NO_TOPICS_CONFIGURED`；前端 L1 明确提示“当前尚未配置 Topic 主题”，不再把单 Agent 渲染成主题链路。
+  4. **路由与默认主题**：`service.toml` 的 `default_topic`（显式指定已注册 Topic，不再隐式回退为 `default_agent`）用于无规则命中时的默认路由；仓库 `config/topics/` 提供至少 1 个可直接运行与热重载的多节点样例 Topic。
+- **验收例**：
+  1. 仅配置 `config/agents/` 而无任何 Topic 时，服务正常启动，`GET /agents` 列出 Agent，`GET /topics` 为空，`POST /tasks` 返回 400 `NO_TOPICS_CONFIGURED`，前端渲染明确空态提示。
+  2. 新增/修改 `config/topics/<topic>.toml` 后调用 `POST /admin/reload`，无需重启即可在 `GET /topics`、`GET /topics/{topic}/graph` 看到完整多节点 DAG 并成功执行多节点任务；坏 TOML 主题配置触发 `RELOAD_REJECTED` 且保留旧快照。
+
+### V1-07：按 Session 聚合多轮会话链路（Issue #43）
+
+- **建议分支**：`task/V1-07`
+- **前置依赖**：`V1-06`（Issue #42 合入 `main` 后自动解锁）
+- **职责**：服务接入与全景流投影（`task_service`）、`pi` 桥接扩展（`integrations/pi/`）、全景观测台 L1（`frontend`）
+- **改动范围（写域）**：`task_service/__main__.py`、`task_service/observability.py`、`integrations/pi/index.ts`、`integrations/pi/client.ts`、`frontend/src/api/types.ts`、`frontend/src/model/overview.ts`、`frontend/src/components/Panorama.tsx`、对应前后端及 `pi` 测试、`docs/specs/deployment.md`、`docs/specs/observatory-ui.md`、`docs/specs/agent-workflow-usage.md`。严禁修改 SQLite `PRAGMA user_version = 1` 或新增数据库表。
+- **外部契约**（不可擅改）：
+  1. `POST /tasks` 新增可选字符串字段 `session_id`：必须为非空、无空白与控制字符的可打印 ASCII 标识符（长度上限 128）；非法值返回 HTTP 400 `INVALID_SESSION_ID`，不受理任务。
+  2. `session_id` 通过既有事件/记录机制持久化（如记录于 `task.accepted` 事件负载并在只读查询中投影），**不新增 SQLite 表、不升级 `user_version`**；重启后查询与全景快照仍保留 `session_id`。
+  3. `integrations/pi/index.ts` 自动读取当前会话稳定 ID 并作为 `session_id` 随每轮 `POST /tasks` 透传（用户无感、零手动配置；不暴露后台 `task_id`）。
+  4. `GET /stream`、`GET /status` 的任务摘要附带 `session_id`（未传时为 `null`）；前端 L1 `Panorama` 按 `(topic, session_id)` 将同一会话的多轮任务聚合为**单条会话链路**（展示轮次序号与最新/各轮节点进度，无 `session_id` 的独立请求按 `task_id` 兜底成链），报错节点仍支持 Hover 预判与点击下钻 L2→L4。
+- **验收例**：
+  1. 后端与 `pi` 集成测试：同一 `pi` 会话连续提交 2 轮任务，携带相同 `session_id` 生成 2 个不同 `task_id`，全景流 `GET /stream` 均携带同一 `session_id`，服务重启后 `GET /status` 仍保留该关联。
+  2. 前端单测：同一 `(topic, session_id)` 下的多轮任务在 L1 聚合渲染为 1 条会话链路（而非多条独立链路），不同 `session_id` 展示为多条并发链路，点击具体轮次节点可正常进入 L2 DAG 与 L3/L4 诊断面板。
+
+### V1-08：观测台并行第二页——零配置内嵌 `pi` 终端工作台（Issue #44）
+
+- **建议分支**：`task/V1-08`
+- **前置依赖**：`V1-07`（Issue #43 合入 `main` 后自动解锁）
+- **职责**：本机受控 PTY 托管（`task_service`）、前端双页工作台（`frontend`）
+- **改动范围（写域）**：`task_service/terminal.py`（新增，须登记 `docs/architecture/documentation-map.json`）、`task_service/__main__.py`、`pyproject.toml`、`constraints.txt`（仅授权新增 Windows PTY 依赖 `pywinpty`）、`frontend/package.json`、`frontend/package-lock.json`（仅授权新增 `@xterm/xterm`、`@xterm/addon-fit`）、`frontend/src/App.tsx`、`frontend/src/components/TerminalWorkbench.tsx`（新增）及对应前后端测试、`docs/specs/observatory-ui.md`、`docs/specs/deployment.md`、`docs/specs/agent-workflow-usage.md`。严禁修改 `workflow_runtime/`、`import-layers.toml` 或 SQLite schema。
+- **外部契约**（不可擅改）：
+  1. **本机受控 PTY 安全契约**：
+     - 仅限 `127.0.0.1` 单机使用；新增 `POST /terminal/sessions`（Bearer 鉴权）创建隔离工作区并返回短期一次性 WebSocket 票据与终端会话标识，再经 `GET /ws/terminal/{id}`（携带一次性票据，**严禁把 `TASK_API_TOKEN` 放进 URL 查询串或日志**）升级 WebSocket。
+     - 后端仅允许派生固定受控的 `pi -e <integrations/pi/index.ts>` 子进程，自动注入 `TASK_SERVICE_URL=http://127.0.0.1:<port>`、`TASK_API_TOKEN=<本机令牌>` 与隔离工作区 `cwd`；**严禁接收前端传入的任意可执行命令、额外参数或环境变量**。
+     - 支持 JSON 控制帧调整终端尺寸（`resize`）、断线重连/空闲回收以及宿主关闭时终止全部托管子进程。
+  2. **前端并行双页交互**：
+     - 观测台顶部提供 **「全景观测」** 与 **「工作台终端」** 双页切换；切换页面时保持终端 DOM/WebSocket 连接存活不销毁。
+     - 工作台终端页支持「新建终端会话」（自动分配隔离工作区，零手动配置），页内用 `xterm.js` 直接交互操作 `pi`（`/topic` 选主题并对话）；切回「全景观测」页即可看到该终端对应的单条 Session 链路实时推进。
+     - **禁止自建聊天输入框或消息气泡组件**，完全复用内嵌 `pi` 终端。
+- **验收例**：
+  1. 后端契约测试（可用可配置/桩命令在测试中替代真实 `pi` 二进制）：验证 Bearer 换票据、无票据/重放票据拒绝、拒绝非法命令注入、PTY 输入输出回显、`resize` 生效及宿主关闭自动清理子进程。
+  2. 前端单测与构建：`npm --prefix frontend run typecheck`、`test`、`build` 全绿；验证双页切换不销毁终端连接、新建终端走票据建连且 URL 不含 `TASK_API_TOKEN`。
+
+---
+
 ## 5. 交付门禁
 
 每个任务交付前须在独立分支实际执行门禁，并将完整执行回执写入 PR 正文（附 `Closes #<Issue号>`）：

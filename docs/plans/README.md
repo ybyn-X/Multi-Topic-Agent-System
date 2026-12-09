@@ -6,7 +6,7 @@
 | --- | --- |
 | [任务看板入口](current.md) | 指向 GitHub Issues 动态看板、标签约定与 `gh issue list` 接手入口（不再在 Git 中维护动态状态表） |
 | [变更方案模板](proposals/TEMPLATE.md) | 跨模块与复杂任务的通用方案模板（契约、依赖、写域与验收门禁） |
-| [阶段四执行方案（V1 单人成品版）](proposals/stage4-whitebox-panoramic-v1.md) | 当前唯一活跃专题：白盒步进底座、四级全景观测与外部 Harness（`pi`）对接（`V1-01`、`V1-02`、`V1-03`、`V1-04`） |
+| [阶段四执行方案（V1 单人成品版）](proposals/stage4-whitebox-panoramic-v1.md) | 当前唯一活跃专题：白盒步进底座、四级全景观测、外部 Harness（`pi`）对接（`V1-01`～`V1-04` 已合入）及 V1 续篇配置驱动与零配置内嵌终端工作台（`V1-05`～`V1-08`） |
 | [历史资料索引](archive/README.md) | 已结束工作的复现依据、结项/废弃方案（含[阶段一](archive/stage1-service-upgrade.md)、[阶段二](archive/stage2-flow-observability.md)与已废弃的[阶段三](archive/stage3-performance-resilience.md)）、冻结的 2026-12 归档与旧任务卡 |
 
 ## 跨会话接手
