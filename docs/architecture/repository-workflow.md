@@ -26,6 +26,8 @@
 
 安装统一使用根目录 [constraints.txt](../../constraints.txt)，固定从原已验收环境提取的运行与测试依赖版本。白盒 Agent 使用 langchain-core 的模型、消息和工具接口，工作流 DAG 继续使用 LangGraph；不再依赖 langchain 聚合包的 Agent 循环。固定底层依赖版本仍影响消息 ID、工具参数和缓存行为。删除依赖后应从当前分支重新安装生产扩展，升级约束文件须重新运行契约与端到端验证。
 
+内嵌终端的生产扩展在 Windows 安装固定 `pywinpty==3.0.2`，POSIX 使用标准库 PTY；前端增加固定版本的 `@xterm/xterm` 与 `@xterm/addon-fit`。Python wheel 同时交付 `integrations/pi` 的两个 TypeScript 文件及包元数据，安装到虚拟环境的 `share/session-agent-runtime/integrations/pi/`。后端终端测试以真实平台 PTY 运行离线回显子进程，核验票据、尺寸与回收，无需 CI 安装全局 pi 或调用模型；使用真实 pi 的准备条件见[部署规范](../specs/deployment.md#deploy-008-内嵌-pi-终端)。
+
 ## 本地开发顺序
 
 维护者执行完整测试前安装生产扩展，即 `python -m pip install -c constraints.txt ".[production]" "pytest>=8,<10"`。部署测试从安装后的包启动两个先后运行的宿主进程，使用本机模型接口替身验证真实工具结果。修改服务源码后须先重新安装项目。部署者按[部署指南](../specs/deployment.md)从指定提交安装独立副本。

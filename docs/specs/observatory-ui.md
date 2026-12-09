@@ -1,6 +1,6 @@
 # 全景观测台规范
 
-适用于 `frontend/` 的 V1-03 四级观测界面。后端 HTTP 与 SSE 契约见[单机生产部署](deployment.md#deploy-006-任务观测与-sse)，任务状态与失败码见[任务执行规范](task-execution.md)，事件与调度计时见[事件查询规范](event-query.md)与[资源限制规范](resource-limits.md)。
+适用于 `frontend/` 的四级观测界面与 V1-08 内嵌终端工作台。后端 HTTP 与 SSE 契约见[单机生产部署](deployment.md#deploy-006-任务观测与-sse)，任务状态与失败码见[任务执行规范](task-execution.md)，事件与调度计时见[事件查询规范](event-query.md)与[资源限制规范](resource-limits.md)。
 
 
 服务未注册任何 Topic 时，L1 明确显示“当前尚未配置 Topic 主题”，提示配置 `config/topics/` 或 `workflow_modules` 后重载。此状态依据已成功读取的 `GET /topics`，与尚未加载、筛选无匹配以及已配置主题暂无任务分别展示。移除全部 Topic 不删除历史任务，既有历史链路仍可查看。新增 Agent 本身不生成主题链路。
@@ -10,7 +10,7 @@
 - 服务地址与 Bearer 令牌仅保存在页面内存，不写入 `localStorage`、`sessionStorage`、Cookie 或 URL Query，不输出至控制台日志。重新连接时清空上次连接的任务选择、诊断正文与缓存，并中止旧请求，避免迟到响应混入新连接。
 - HTTP 请求和 SSE 均通过 `fetch` 携带 `Authorization: Bearer <token>`。单任务流断线后使用 `Last-Event-ID` 续传并按 `seq` 去重；全局流重连后读取新 `snapshot`。
 - `terminal` 结束单任务订阅；HTTP `400` / `401` / `403` / `404` 停止重试并展示安全错误码；网络、5xx 或服务端 `error` 帧触发退避重连。诊断请求使用 `cache: no-store`，切换节点或返回全景时中止请求。
-- 开发期由 [vite.config.ts](../../frontend/vite.config.ts) 将 API 代理至本机 `task_service`（默认 `http://127.0.0.1:8765`，可用 `TASK_SERVICE_URL` 覆盖）。生产态继续兼容[可选前端静态托管](deployment.md#可选前端静态托管)，目标部署机无需 Node.js。
+- 开发期由 [vite.config.ts](../../frontend/vite.config.ts) 将 API 及终端 WebSocket 代理至本机 `task_service`（默认 `http://127.0.0.1:8765`，可用 `TASK_SERVICE_URL` 覆盖）。生产态继续兼容[可选前端静态托管](deployment.md#可选前端静态托管)；只查看观测台无需 Node.js，内嵌 pi 终端需要服务主机安装 Node 与 pi。
 - `frontend/` 不包含生产 `.py` 文件，不改变 Python 分层清单。
 
 ## UI-002 四级观测与下钻
@@ -68,6 +68,16 @@
 | `guardrail_eval` | 超时、步数 / Token 预算耗尽、取消及评估异常 |
 
 全景、拓扑与 Hover 只渲染状态、节点标识和分类摘要，不渲染提示词、输入正文、工具参数或原始异常。仅节点诊断面板开放服务端经 `sensitive_values` 脱敏后的完整白盒证据。响应字段与错误码以[单节点白盒诊断](deployment.md#单节点白盒诊断)为准。
+
+## UI-004 内嵌 pi 工作台
+
+顶部提供「全景观测」与「工作台终端」切换，默认打开全景。两个页面保持挂载，切换仅隐藏页面，已建立的 xterm DOM 和 WebSocket 保持存活，全景订阅也继续更新。重新应用服务地址或令牌会关闭旧连接的终端，清除旧观测状态。
+
+点击「新建终端会话」后自动分配隔离工作区，通过 Bearer 请求 `POST /terminal/sessions` 换取短期票据；以 `Sec-WebSocket-Protocol: terminal, <ticket>` 建连，服务只选择 `terminal` 子协议。API 令牌与一次性票据都不进入 URL。页内直接使用 xterm 操作 pi，输入 `/topic` 选主题，再输入文本；成功提交后的 Session 链路沿用 L1 聚合规则，不增加聊天输入框或消息气泡。
+
+可新建、切换和关闭多个终端；关闭会回收对应进程并保留工作区文件。面板随可见容器尺寸发送 `resize`；隐藏时不把尺寸改为零。断线显示明确状态，由用户点击「重新连接」换取新票据，60 秒内回到原进程；服务已回收或重启时应关闭旧面板并新建。票据、会话上限和空闲期限以[部署契约](deployment.md#deploy-008-内嵌-pi-终端)为准。
+
+前端 [terminal.test.ts](../../frontend/src/test/terminal.test.ts)验证请求头、输入输出、重连换票、卸载竞态清理与双页保留；[后端契约测试](../../tests/test_service_terminal.py)验证真实 PTY 回显、工作区隔离、尺寸、票据拒绝和宿主回收。
 
 ## 验收依据
 

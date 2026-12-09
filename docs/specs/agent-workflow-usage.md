@@ -120,7 +120,15 @@ print(second["messages"][-1].content)
 
 [桥接扩展](../../integrations/pi/index.ts)适配 `@earendil-works/pi-coding-agent` **1.7.0**，使用 Node **22.19+**。它在 pi 原生会话中选择 Topic、提交文本、显示节点进展与最终回复。扩展注册 `workflow-service/topic` 原生流式适配器，让 pi 正常保存用户和助手消息并处理取消；适配器直接调用任务 HTTP/SSE 协议，不创建 OpenAI 兼容网关，也不调用另一套模型或工具循环。服务的请求体、错误与工作区权限边界以[部署规范](deployment.md#deploy-003-提交查询和重启验收)为准。
 
-先启动本机服务，准备一个已存在的独立工作目录。在仓库根目录安装扩展验证环境（pi 宿主是 peer dependency；没有新增 Python 依赖）：
+### 在观测台中打开终端
+
+服务主机按[内嵌终端部署条件](deployment.md#deploy-008-内嵌-pi-终端)安装 pi 与生产扩展后，打开观测台并连接本机服务，切到「工作台终端」，点击「新建终端会话」。服务自动注入地址、令牌、已安装的桥接扩展和独立工作区，无需在终端手填环境变量。输入 `/topic` 选择主题即可对话；切回全景查看该 Session 各轮进度。新建另一个终端会分配另一个工作区，切换终端页签不会中断原会话。
+
+关闭终端会终止托管进程树；文件留在 `state_dir/terminals/<终端标识>/`，终端标识与 pi 的 Session ID 不等同。离线超过 60 秒或无输入输出超过 30 分钟会回收终端进程；页面提供显式重连按钮。回收终端不等于确认取消已受理的后台任务，在途任务的状态与取消仍在全景观测台处理。
+
+### 在外部终端启动 pi
+
+先启动本机服务，准备一个已存在的独立工作目录。在仓库根目录安装扩展验证环境（pi 宿主是 peer dependency）：
 
 ```powershell
 npm --prefix integrations/pi ci

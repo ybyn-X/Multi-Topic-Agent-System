@@ -89,6 +89,8 @@ CI 不生成复核记录，也不刷新快照。即使有人只刷新了全局�
 
 外部 Harness 桥接 `integrations/pi/*` 与 `tests/test_service_conversation.py` 归属 [Agent 与工作流使用指南](../specs/agent-workflow-usage.md)；`task_service/__main__.py` 同时触发该指南的复核。桥接仅含 TypeScript 及配置/测试，不新增 Python 生产包，不改变分层清单；服务 HTTP 行为仍由部署指南维护。
 
+受控 PTY 模块 `task_service/terminal.py` 与 `tests/test_service_terminal.py` 由 `embedded-pi-terminal` 明确映射至部署、观测台与 Agent 使用三份规范，覆盖一次性票据、终端生命周期及隔离工作区；前端面板仍由 `frontend-observatory` 归属。
+
 白盒替换后，`agent_factory/step_engine.py`、`work.py` 与 `middleware.py` 归属组装规范；`workflow_runtime/work.py` 接收原 I/O 代理层的准入职责，并与显式 `evidence.py`、白盒验收共同关联资源与事件规范。已移除 `io_middleware.py` 和 `model_hooks.py` 的确切路径登记，避免旧壳仍被视为当前入口。
 
 现有映射覆盖组装、工具与中间件、运行层、示例和工程配置，并将资源调度、事件采集与各自的规范关联。Agent 配置与组件变更需要复核[组装规范](../specs/agent-contract.md)；资源实现及测试关联[资源限制](../specs/resource-limits.md)，事件实现及测试关联[事件查询](../specs/event-query.md)。共享的任务契约仍由[任务执行规范](../specs/task-execution.md)维护。新模块、新配置和新测试必须登记；仅刷新快照不能豁免映射。

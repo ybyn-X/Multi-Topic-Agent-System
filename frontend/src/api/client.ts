@@ -22,6 +22,13 @@ export interface ServiceConfig {
   token: string;
 }
 
+export interface TerminalTicket {
+  id: string;
+  ticket: string;
+  expires_in: number;
+  workspace: string;
+}
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,
@@ -171,6 +178,33 @@ export class ServiceClient {
 
   getStatus(signal?: AbortSignal) {
     return this.getJson<StatusOverview>('/status', {}, signal);
+  }
+
+  async createTerminal(): Promise<TerminalTicket> {
+    return this.terminalRequest('/terminal/sessions', 'POST', {});
+  }
+
+  async reconnectTerminal(id: string): Promise<TerminalTicket> {
+    return this.terminalRequest(`/terminal/sessions/${encodeURIComponent(id)}/ticket`, 'POST');
+  }
+
+  async closeTerminal(id: string): Promise<void> {
+    await this.terminalRequest(`/terminal/sessions/${encodeURIComponent(id)}`, 'DELETE');
+  }
+
+  terminalSocketUrl(id: string, origin = globalThis.location.href): string {
+    const url = new URL(buildUrl(this.config.baseUrl, `/ws/terminal/${encodeURIComponent(id)}`), origin);
+    url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
+    return url.href;
+  }
+
+  private async terminalRequest(path: string, method: string, body?: object) {
+    const response = await this.fetchImpl(buildUrl(this.config.baseUrl, path), {
+      method, headers: this.headers({ 'Content-Type': 'application/json' }),
+      body: body === undefined ? undefined : JSON.stringify(body), cache: 'no-store', credentials: 'omit',
+    });
+    if (!response.ok) throw new ApiError(response.status, await errorCode(response));
+    return response.status === 204 ? undefined : response.json();
   }
 
   listTasks(query: ListTasksQuery = {}, signal?: AbortSignal) {

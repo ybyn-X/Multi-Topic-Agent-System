@@ -9,6 +9,7 @@ import { Panorama } from './components/Panorama';
 import { StatusStrip } from './components/StatusStrip';
 import { TaskDag } from './components/TaskDag';
 import { WorkflowHealth } from './components/WorkflowHealth';
+import { TerminalWorkbench, WorkspacePages } from './components/TerminalWorkbench';
 import { useGlobalStream, usePolling, useNow, useTaskStream } from './hooks/useService';
 import { mergeTaskSummaries, pickStatus } from './model/globalStream';
 import { buildTaskGraph, durationMs, type StaticTopology, type TopologySource } from './model/graph';
@@ -29,6 +30,7 @@ function Observatory({ config, onApply, topologyOverride }: {
   config: ServiceConfig; onApply: (config: ServiceConfig) => void; topologyOverride?: TopologySource;
 }) {
   const client = useMemo(() => config.token ? new ServiceClient(config) : null, [config]);
+  const [page, setPage] = useState<'panorama' | 'terminal'>('panorama');
   const [selection, setSelection] = useState<{ taskId: string; nodeKey?: string } | null>(null);
   const [topicFilter, setTopicFilter] = useState('');
   const statusFetcher = useMemo(() => client ? (s: AbortSignal) => client.getStatus(s) : null, [client]);
@@ -48,7 +50,12 @@ function Observatory({ config, onApply, topologyOverride }: {
   const error = client ? polledStatus.error ?? tasks.error : null;
   return <div className="app">
     <header className="topbar"><h1>全景观测台</h1><ConnectionBar config={config} onApply={onApply} error={error} connected={Boolean(client && status && !error)} /></header>
+    <nav className="page-tabs" aria-label="工作台页面">
+      <button aria-pressed={page === 'panorama'} onClick={() => setPage('panorama')}>全景观测</button>
+      <button aria-pressed={page === 'terminal'} onClick={() => setPage('terminal')}>工作台终端</button>
+    </nav>
     <StatusStrip status={status} error={error} alarms={merged.filter((t) => isAlarm(t.status)).length} feed={client ? global.connection.state : undefined} />
+    <WorkspacePages page={page} terminal={<TerminalWorkbench client={client} visible={page === 'terminal'} />} panorama={
     <main className="workspace">
       {selection && client && topologySource ? <TaskDetail key={selection.taskId} client={client} taskId={selection.taskId}
         initialNode={selection.nodeKey} summary={merged.find((t) => t.task_id === selection.taskId)}
@@ -61,6 +68,7 @@ function Observatory({ config, onApply, topologyOverride }: {
           : <div className="empty">输入服务令牌后点击「连接」，即可查看各主题的并发链路。令牌仅保存在页面内存。</div>}
       </>}
     </main>
+    } />
   </div>;
 }
 

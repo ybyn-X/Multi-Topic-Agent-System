@@ -5,7 +5,7 @@ from pathlib import Path
 from aiohttp import web
 
 
-API_PREFIXES = ("/health", "/tasks", "/agents", "/topics", "/status", "/stream", "/admin")
+API_PREFIXES = ("/health", "/tasks", "/agents", "/topics", "/status", "/stream", "/admin", "/terminal", "/ws")
 STATIC_EXTENSIONS = frozenset({
     ".js", ".mjs", ".css", ".map", ".json", ".svg", ".png", ".jpg", ".jpeg", ".gif",
     ".webp", ".ico", ".woff", ".woff2", ".ttf", ".eot", ".txt", ".xml", ".wasm",

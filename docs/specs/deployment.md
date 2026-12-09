@@ -112,6 +112,29 @@ openai_proxy = "http://127.0.0.1:11081"
 
 删除 `openai_proxy` 即恢复直连；修改后按 Agent 配置热重载规则应用。同步和异步模型请求使用同一配置，环境中的 `HTTP_PROXY`、`HTTPS_PROXY`、`ALL_PROXY`、`NO_PROXY`（含小写形式）及 `OPENAI_PROXY` 均不改变此选择。无效代理会使组装失败，不会尝试环境代理或其他本机端口。凭据和模型服务地址仍按原有配置读取。自定义模型及显式客户端的适用范围见[组装规范 AGENT-001](agent-contract.md#agent-001-配置输入)。
 
+## DEPLOY-008 内嵌 pi 终端
+
+「工作台终端」仅服务本机可信使用者。服务仍只监听 `127.0.0.1`，终端端点另外校验连接两端地址、Host 与浏览器 Origin（存在时必须为 HTTP(S) `127.0.0.1`）；不接受其他主机名。开发期通过 Vite 的同源 HTTP/WebSocket 代理访问。令牌意味着可在服务账号权限下操作 pi 及工作区，不提供操作系统沙箱或多用户隔离。
+
+部署者先安装 Node 22.19+ 与固定宿主 `npm install -g @earendil-works/pi-coding-agent@1.7.0`，确保服务进程 PATH 可找到 `pi`（Windows 为 npm 的 `pi.cmd`）和 Node，再按 `constraints.txt` 安装本项目生产扩展。Windows 使用 `pywinpty==3.0.2`，POSIX 使用标准库 `pty`。Python wheel 将桥接文件安装到 `<虚拟环境>/share/session-agent-runtime/integrations/pi/`，服务固定启动 `pi -e <已安装的 index.ts>`；Windows 直接通过 Node 执行该 npm 宿主的固定 CLI 文件，避免批处理 shell。没有 pi 或桥接文件时，新建返回 503 `TERMINAL_UNAVAILABLE`，不探测替代命令、不影响只读观测功能。
+
+服务创建 `state_dir/terminals/<随机终端标识>/`，作为子进程 cwd，自动注入 `TASK_SERVICE_URL=http://127.0.0.1:<实际监听端口>`、当前 `TASK_API_TOKEN` 和 `TERM=xterm-256color`。令牌不放入命令行、URL 或日志。端点不接受可执行命令、附加参数、环境变量或自选目录；工作区不是任意文件系统访问权限边界。工作区产物在进程退出后保留，由使用者管理。
+
+| 接口 | 鉴权与行为 |
+| --- | --- |
+| `POST /terminal/sessions` | Bearer + JSON `{}`；返回 201 `{id, ticket, expires_in: 30, workspace}`，`Cache-Control: no-store`。非空对象或其他正文返回 400 `INVALID_TERMINAL_REQUEST` |
+| `POST /terminal/sessions/{id}/ticket` | Bearer；为已断开的存活进程签发新票据，并使旧票据立即失效。不存在返回 404 `TERMINAL_NOT_FOUND`，仍连接返回 409 `TERMINAL_CONNECTED` |
+| `GET /ws/terminal/{id}` | WebSocket 握手通过 `Sec-WebSocket-Protocol: terminal, <ticket>` 传递票据，服务选择 `terminal`。不需要浏览器设置 Authorization；无票据、过期、重放、串用返回 401 `INVALID_TERMINAL_TICKET`，连接竞争返回 409 |
+| `DELETE /terminal/sessions/{id}` | Bearer；终止该进程树并关闭 WebSocket，返回 204；不存在也返回 204 |
+
+票据只绑定一个终端、有效期 30 秒、原子消费一次，放在请求头以免进入默认访问日志。浏览器 API 令牌仍只用于 HTTP Authorization。`/terminal` 与 `/ws` 是保留 API 前缀，不会回退为公开 SPA 页面。非回环请求返回 403 `TERMINAL_LOOPBACK_ONLY`。HTTP 请求体上限沿用 64 KiB，WebSocket 帧上限为 32 KiB。
+
+WebSocket 只接受 JSON `{"type":"input","data":"..."}` 或 `{"type":"resize","cols":80,"rows":24}`，尺寸为 2～500 的整数，不接受额外字段。输出为 `{"type":"output","data":"..."}`，保留终端控制序列；非法帧以 1008 关闭。每宿主最多 8 个终端（包含创建和回收中），达到上限返回 503 `TERMINAL_LIMIT`。阻塞 PTY 读取使用独立有界线程池，避免占满工作流及终端写入、关闭所用的共享线程池。断线保留原进程 60 秒，缓冲最近 256 Ki 字符输出，再次换票连接继续原会话；无输入输出 30 分钟回收，连接心跳不延长空闲期。计时按约一秒周期检查。
+
+关闭面板、进程自行退出、断线/空闲到期或服务关闭时回收托管进程树。服务退出先关闭终端 WebSocket，再排空运行库；强制杀死整个服务不属于正常关闭保障。进程终止不代表后台任务已取消，须在全景观测台核对在途任务。PTY 会话和票据只存宿主内存，不增加 SQLite 表或改变 schema；服务重启后新建终端。
+
+[终端契约测试](../../tests/test_service_terminal.py)在 Windows/POSIX 使用真实 PTY 加离线回显程序验证鉴权、非法命令拒绝、票据过期与重放、输入输出、尺寸、隔离目录、重连及回收；完整使用入口见[pi 多轮工作流](agent-workflow-usage.md#6-通过-pi-运行多轮工作流)。
+
 ## DEPLOY-004 Agent 查询与热重载
 
 以下接口与任务接口使用相同的 Bearer 鉴权，无有效令牌返回 401。
@@ -292,11 +315,11 @@ SSE 使用 UTF-8，每帧以空行分隔，JSON 位于单行 `data:`。它是已
 
 ### 可选前端静态托管
 
-`task_service` 可通过 [static_ui.py](../../task_service/static_ui.py) 在根路径 `/` 及非 API 的 SPA 路由上托管预构建的观测台静态产物（含 `index.html`），目标部署机无需安装 Node.js：
+`task_service` 可通过 [static_ui.py](../../task_service/static_ui.py) 在根路径 `/` 及非 API 的 SPA 路由上托管预构建的观测台静态产物（含 `index.html`）。仅托管和查看观测台无需 Node.js；使用内嵌终端时需要上述 pi 宿主运行环境：
 
 - **产物发现顺序**：依次检查 `service.toml` 的可选 `ui_dist_dir`（相对配置文件目录解析，仅启动时生效）、环境变量 `TASK_UI_DIST_DIR`，以及发布目录同级的 `ui_dist/`（通过 `deploy/install.py --ui-dist <目录>` 复制，或安装时自动复制源码检出目录中已存在的 `frontend/dist/`）。
 - **纯 API 回退**：未配置且未找到含 `index.html` 的静态目录时，服务正常以纯 API 模式启动，不影响既有部署与接口行为。
-- **鉴权与路由隔离**：仅在静态托管启用时对非保留 API 前缀（`/health`、`/tasks`、`/agents`、`/topics`、`/status`、`/stream`、`/admin`）的 `GET` / `HEAD` 请求开放静态资源与 SPA 回退；所有 API 路径及非 `GET` / `HEAD` 请求继续强制 Bearer 鉴权与既有错误码，已鉴权的未知 API 子路径返回 404，绝不回退至 `index.html`；静态文件读取校验规范路径归属 `ui_dist` 根目录以阻止路径穿越。[部署回归测试](../../tests/test_deployment.py)覆盖静态托管、SPA 回退、路径穿越防护、API 鉴权隔离及缺失产物纯 API 回退。
+- **鉴权与路由隔离**：仅在静态托管启用时对非保留 API 前缀（`/health`、`/tasks`、`/agents`、`/topics`、`/status`、`/stream`、`/admin`、`/terminal`、`/ws`）的 `GET` / `HEAD` 请求开放静态资源与 SPA 回退；除指定终端 WebSocket 握手通过一次性票据鉴权外，所有 API 路径及非 `GET` / `HEAD` 请求继续强制 Bearer 鉴权与既有错误码，已鉴权的未知 API 子路径返回 404，绝不回退至 `index.html`；静态文件读取校验规范路径归属 `ui_dist` 根目录以阻止路径穿越。[部署回归测试](../../tests/test_deployment.py)覆盖静态托管、SPA 回退、路径穿越防护、API 鉴权隔离及缺失产物纯 API 回退。
 
 ## DEPLOY-007 取消任务与执行保护
 

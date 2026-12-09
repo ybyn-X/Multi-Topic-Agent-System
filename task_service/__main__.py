@@ -21,6 +21,7 @@ from .registry import prepare_snapshot
 from .reload_boundary import read_settings, restart_required
 from .routing import RouteError, select_route
 from .static_ui import install_static_ui, is_api_path, resolve_ui_dist
+from .terminal import install_terminal
 
 
 RUNTIME = web.AppKey("runtime", WorkflowRuntime)
@@ -73,7 +74,8 @@ def application(settings_path, *, default_ui_dist=None):
             and request.method in ("GET", "HEAD")
             and not is_api_path(request.path)
         )
-        if request.path != "/health" and not is_public_ui and not hmac.compare_digest(
+        ticket_route = request.match_info.route.name == "terminal-websocket"
+        if request.path != "/health" and not is_public_ui and not ticket_route and not hmac.compare_digest(
             request.headers.get("Authorization", "").encode(), authorization
         ):
             return web.json_response({"error": "UNAUTHORIZED"}, status=401,
@@ -213,6 +215,7 @@ def application(settings_path, *, default_ui_dist=None):
                     web.get("/agents", get_agents), web.get("/topics", get_topics),
                     web.post("/admin/reload", reload_agents)])
     install_observability(app, RUNTIME, status_details, lambda: snapshot)
+    install_terminal(app, state_dir / "terminals", token)
     if ui_root is not None:
         install_static_ui(app, ui_root)
     return app, settings.port

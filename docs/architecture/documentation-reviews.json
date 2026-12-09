@@ -1,16 +1,4 @@
 {
   "schema_version": 1,
-  "reviews": [
-    {
-      "rule": "workflow-resources",
-      "base": "3a0a28b9abc015f692d95370562946e56dfd1033",
-      "sources": {
-        "workflow_runtime/runtime.py": "23d45154755ef13655bd990be66cfe128f394f05b09fdc100bca21c2625a1c45"
-      },
-      "documents": {
-        "docs/specs/resource-limits.md": "fc04c9d22d7ed9b780ac1c48445d63b4fac5fa203170894c77208c5d24bd35a1"
-      },
-      "reason": "V1-07 在 runtime.submit 受理前复制、校验并脱敏 admission_metadata，将其传给既有受理事务；不修改 WorkSpec、I/O 或 CPU 准入、限额、排队、取消及释放路径。已逐项核对运行器 diff 与 resource-limits.md，独立运行端到端门禁验证 CPU spawn、并发故障隔离及迟到分支排空；资源规范仍准确。"
-    }
-  ]
+  "reviews": []
 }

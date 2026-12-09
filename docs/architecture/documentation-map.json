@@ -2,6 +2,18 @@
   "schema_version": 2,
   "rules": [
     {
+      "id": "embedded-pi-terminal",
+      "sources": [
+        "task_service/terminal.py",
+        "tests/test_service_terminal.py"
+      ],
+      "documents": [
+        "docs/specs/deployment.md",
+        "docs/specs/observatory-ui.md",
+        "docs/specs/agent-workflow-usage.md"
+      ]
+    },
+    {
       "id": "pi-harness-bridge",
       "sources": [
         "integrations/pi/*",
