@@ -2,6 +2,16 @@
   "schema_version": 2,
   "rules": [
     {
+      "id": "stage5-design-references",
+      "sources": [
+        "docs/plans/proposals/assets/stage5/execution-wire.gif",
+        "docs/plans/proposals/assets/stage5/session-pi.png"
+      ],
+      "documents": [
+        "docs/plans/proposals/stage5-local-daemon-ux.md"
+      ]
+    },
+    {
       "id": "embedded-pi-terminal",
       "sources": [
         "task_service/terminal.py",
