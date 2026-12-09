@@ -128,9 +128,27 @@ export function workbenchSessions(records: TerminalSession[], tasks: TaskSummary
 
 export interface WorkbenchSelection { key: string; turnId?: string; paused?: 'taken-over' | 'stopped' }
 const selectionStorageKey = 'observatory.workbench.selection';
+const tabStorageKey = 'observatory.workbench.tab';
+
+export function findWorkbenchSession(sessions: WorkbenchSession[], key: string | undefined): WorkbenchSession | undefined {
+  const selected = sessions.find(row => row.key === key);
+  if (selected || !key?.startsWith('terminal:')) return selected;
+  // A newly created PTY can acquire its native identity before this tab sees the next list.
+  return sessions.find(row => row.live && row.record && row.nativeId !== null
+    && row.record.native_session_id === row.nativeId && terminalKey(row.record.id) === key);
+}
 
 export function readWorkbenchSelection(): WorkbenchSelection | null {
   try {
+    // Opening or duplicating a tab can copy sessionStorage. Its browsing context has its own name.
+    const owner = sessionStorage.getItem(tabStorageKey);
+    if (owner !== null) {
+      if (owner !== window.name) return null;
+    } else {
+      // Only migrate older choices when this document was explicitly refreshed.
+      const [navigation] = performance.getEntriesByType('navigation') as PerformanceNavigationTiming[];
+      if (window.opener || navigation?.type !== 'reload') return null;
+    }
     const value: unknown = JSON.parse(sessionStorage.getItem(selectionStorageKey) ?? 'null');
     if (value && typeof value === 'object' && 'key' in value && typeof value.key === 'string') {
       return { key: value.key, turnId: 'turnId' in value && typeof value.turnId === 'string' ? value.turnId : undefined,
@@ -142,7 +160,16 @@ export function readWorkbenchSelection(): WorkbenchSelection | null {
 
 export function saveWorkbenchSelection(selection: WorkbenchSelection | null) {
   try {
-    if (selection) sessionStorage.setItem(selectionStorageKey, JSON.stringify(selection));
-    else sessionStorage.removeItem(selectionStorageKey);
+    if (!selection) {
+      sessionStorage.removeItem(selectionStorageKey);
+      sessionStorage.removeItem(tabStorageKey);
+      return;
+    }
+    if (!window.name) {
+      const marker = crypto.getRandomValues(new Uint32Array(4)).join('-');
+      window.name = `observatory-workbench-${marker}`;
+    }
+    sessionStorage.setItem(tabStorageKey, window.name);
+    sessionStorage.setItem(selectionStorageKey, JSON.stringify(selection));
   } catch { /* In-memory selection is still available. */ }
 }

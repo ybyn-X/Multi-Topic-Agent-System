@@ -8,7 +8,7 @@ import { describeError, usePolling } from '../hooks/useService';
 import { formatDuration, STATUS_TEXT } from '../model/format';
 import { durationMs, type TopologySource } from '../model/graph';
 import {
-  nativeKey, terminalKey, TerminalConnection, workbenchSessions,
+  findWorkbenchSession, nativeKey, terminalKey, TerminalConnection, workbenchSessions,
   type TerminalState, type WorkbenchSelection, type WorkbenchSession,
 } from '../model/terminal';
 
@@ -35,6 +35,7 @@ function terminalError(error: unknown): string {
 interface Attempt {
   id: number;
   acquire: (signal: AbortSignal) => Promise<TerminalTicket>;
+  focusOrigin?: HTMLElement;
 }
 
 interface Attachment {
@@ -74,24 +75,24 @@ export function TerminalWorkbench({ client, tasks, now, selection, onSelect, onL
     return receipt && !listAfterOpen ? [receipt, ...known.filter(record => record.id !== receipt.id)] : known;
   }, [listing.data, receipt, listAfterOpen]);
   const sessions = useMemo(() => workbenchSessions(records, tasks), [records, tasks]);
-  const selected = sessions.find(row => row.key === selection?.key);
+  const selected = findWorkbenchSession(sessions, selection?.key);
   const turn = selected?.turns.find(task => task.task_id === selection?.turnId) ?? selected?.turns.at(-1);
   const terminalState = currentAttachment?.state ?? (attempt ? 'connecting' : selection?.paused === 'taken-over' ? 'taken-over' : null);
   const managed = selected?.record ?? null;
   const manageable = managed && (selected?.live || managed.status === 'stopped') ? managed : null;
 
-  function connect(row: WorkbenchSession, existing?: TerminalTicket) {
+  function connect(row: WorkbenchSession, focusOrigin?: HTMLElement, existing?: TerminalTicket) {
     const nativeId = row.nativeId;
     const record = row.record;
     if (!record) return;
     const id = ++sequence.current;
-    if (existing) setAttempt({ id, acquire: async () => existing });
-    else if (nativeId) setAttempt({ id, acquire: async signal => {
+    if (existing) setAttempt({ id, focusOrigin, acquire: async () => existing });
+    else if (nativeId) setAttempt({ id, focusOrigin, acquire: async signal => {
       const ticket = await client.resumeNativeTerminal(nativeId, signal);
       if (ticket.native_session_id !== nativeId) throw new ApiError(409, 'NATIVE_SESSION_UNVERIFIED');
       return ticket;
     } });
-    else if (row.live) setAttempt({ id, acquire: signal => client.getTerminalTicket(record.id, signal) });
+    else if (row.live) setAttempt({ id, focusOrigin, acquire: signal => client.getTerminalTicket(record.id, signal) });
   }
 
   useEffect(() => () => action.current?.abort(), []);
@@ -103,10 +104,13 @@ export function TerminalWorkbench({ client, tasks, now, selection, onSelect, onL
   }, []);
 
   useEffect(() => {
-    if (!entry.current || !listing.data || !selected) return;
+    if (!entry.current || !listing.data || !selected || !selection) return;
     entry.current = false;
-    if (!selection?.paused) connect(selected);
-  }, [listing.data, selected, selection?.paused]);
+    if (selection.key !== selected.key) {
+      onSelect(value => value?.key === selection.key ? { ...value, key: selected.key } : value);
+    }
+    if (!selection.paused) connect(selected);
+  }, [listing.data, selected, selection, onSelect]);
 
   useEffect(() => {
     if (!receipt) return;
@@ -122,22 +126,22 @@ export function TerminalWorkbench({ client, tasks, now, selection, onSelect, onL
     }
   }, [receipt, records, terminalState, onSelect]);
 
-  function choose(row: WorkbenchSession) {
-    if (row.key === selection?.key) return;
+  function choose(row: WorkbenchSession, focusOrigin: HTMLElement) {
+    if (row.key === selected?.key) return;
     ++choices.current;
     entry.current = false;
     setRenaming(false);
     setActionError(null);
     setAttempt(null);
     onSelect({ key: row.key });
-    connect(row);
+    connect(row, focusOrigin);
     if (window.matchMedia(NARROW_VIEWPORT).matches) setCollapsed(true);
   }
 
-  function retry() {
+  function retry(focusOrigin: HTMLElement) {
     if (!selected) return;
     onSelect(value => value && { ...value, paused: undefined });
-    connect(selected);
+    connect(selected, focusOrigin);
   }
 
   async function runAction(operation: (signal: AbortSignal) => Promise<void>) {
@@ -159,7 +163,7 @@ export function TerminalWorkbench({ client, tasks, now, selection, onSelect, onL
     }
   }
 
-  function create(mode: TerminalSession['mode']) {
+  function create(mode: TerminalSession['mode'], focusOrigin: HTMLElement) {
     const version = ++choices.current;
     void runAction(async signal => {
       const created = await client.createTerminal(mode, signal);
@@ -168,7 +172,7 @@ export function TerminalWorkbench({ client, tasks, now, selection, onSelect, onL
       entry.current = false;
       setRenaming(false);
       onSelect({ key: row.key });
-      connect(row, created);
+      connect(row, focusOrigin, created);
       if (window.matchMedia(NARROW_VIEWPORT).matches) setCollapsed(true);
     });
   }
@@ -194,10 +198,10 @@ export function TerminalWorkbench({ client, tasks, now, selection, onSelect, onL
           <summary>＋ 新建</summary>
           <div>
             <button disabled={busy || !listing.data || Boolean(listing.error)} onClick={event => {
-              event.currentTarget.closest('details')!.open = false; create('default');
+              event.currentTarget.closest('details')!.open = false; create('default', event.currentTarget);
             }}>默认工作区</button>
             <button disabled={busy || !listing.data || Boolean(listing.error)} onClick={event => {
-              event.currentTarget.closest('details')!.open = false; create('isolated');
+              event.currentTarget.closest('details')!.open = false; create('isolated', event.currentTarget);
             }}>隔离工作区</button>
           </div>
         </details>
@@ -217,8 +221,8 @@ export function TerminalWorkbench({ client, tasks, now, selection, onSelect, onL
           <h3>{label}</h3>
           {[...groups].map(([topic, rows]) => <div key={topic} className="session-topic">
             <h4>{topic}</h4>
-            {rows.map(row => <button key={row.key} className="session-row" aria-pressed={row.key === selection?.key}
-              onClick={() => choose(row)}>
+            {rows.map(row => <button key={row.key} className="session-row" aria-pressed={row.key === selected?.key}
+              onClick={event => choose(row, event.currentTarget)}>
               <strong>{row.title}</strong><small>{rowStatus(row)}</small>
             </button>)}
           </div>)}
@@ -275,7 +279,9 @@ export function TerminalWorkbench({ client, tasks, now, selection, onSelect, onL
             {TERMINAL_STATUS[terminalState]}{currentAttachment?.error ? ` · ${terminalError(currentAttachment.error)}` : ''}
           </span>}
           {selected?.record && (selected.nativeId || selected.live) && terminalState !== 'connecting' && terminalState !== 'open' &&
-            <button disabled={busy} onClick={retry}>{terminalState === 'taken-over' ? '切回本页' : terminalState ? '重新连接' : '恢复会话'}</button>}
+            <button disabled={busy} onClick={event => retry(event.currentTarget)}>
+              {terminalState === 'taken-over' ? '切回本页' : terminalState ? '重新连接' : '恢复会话'}
+            </button>}
         </header>
         {actionError && <p className="terminal-action-error" role="alert">{actionError}</p>}
         {attempt ? <TerminalPane key={attempt.id} client={client} attempt={attempt} onStatus={(state, nextReceipt, error) => {
@@ -358,7 +364,9 @@ function TerminalPane({ client, attempt, onStatus }: {
     const connection = new TerminalConnection(attempt.acquire, id => client.terminalSocketUrl(id), terminal,
       (state, receipt, error) => {
         report.current(state, receipt, error);
-        if (state === 'open' && document.visibilityState === 'visible') terminal.focus();
+        const active = document.activeElement;
+        if (state === 'open' && document.visibilityState === 'visible'
+          && (active === document.body || active === attempt.focusOrigin)) terminal.focus();
       });
     function fit() {
       if (!element.clientWidth || !element.clientHeight) return;

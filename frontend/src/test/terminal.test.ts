@@ -1,8 +1,10 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ServiceClient, type TerminalSession, type TerminalTicket } from '../api/client';
 import type { TaskSummary } from '../api/types';
 import { readRoute, routeHash } from '../model/navigation';
-import { TerminalConnection, workbenchSessions } from '../model/terminal';
+import { findWorkbenchSession, readWorkbenchSelection, saveWorkbenchSelection, TerminalConnection, workbenchSessions } from '../model/terminal';
+
+afterEach(() => vi.unstubAllGlobals());
 
 class Socket {
   readyState = 0;
@@ -113,6 +115,58 @@ describe('workbench session identity', () => {
       ['native:A', false, 'a'], ['terminal:b', true, 'b'], ['native:B', false, undefined],
     ]);
   });
+
+  it('resolves a provisional terminal key to its verified live binding after reload', () => {
+    const current = terminal('a', { native_session_id: 'current', native_history: [{ session_id: 'old', topic: 'report' }] });
+    const unrelated = terminal('b', { native_session_id: 'other', title: current.title });
+    const rows = workbenchSessions([current, unrelated], []);
+    expect(findWorkbenchSession(rows, 'terminal:a')?.key).toBe('native:current');
+    expect(findWorkbenchSession(rows, 'native:old')?.key).toBe('native:old');
+    expect(findWorkbenchSession(rows, 'terminal:a-missing')).toBeUndefined();
+  });
+
+  it('does not infer a provisional terminal identity from stopped history', () => {
+    const stopped = terminal('a', { status: 'stopped', native_history: [{ session_id: 'old', topic: 'report' }] });
+    expect(findWorkbenchSession(workbenchSessions([stopped], []), 'terminal:a')).toBeUndefined();
+  });
+});
+
+it('ignores cloned selection in an opened or duplicated tab and restores its own choice on reload', () => {
+  const inherited = { key: 'native:from-opener', turnId: 'other-tab-task' };
+  const stored = new Map([['observatory.workbench.selection', JSON.stringify(inherited)]]);
+  vi.stubGlobal('sessionStorage', {
+    getItem: (key: string) => stored.get(key) ?? null,
+    setItem: (key: string, value: string) => { stored.set(key, value); },
+    removeItem: (key: string) => { stored.delete(key); },
+  });
+  const navigation = { type: 'reload' };
+  vi.stubGlobal('performance', { getEntriesByType: () => [navigation] });
+  const tab: { name: string; opener: object | null } = { name: '', opener: null };
+  vi.stubGlobal('window', tab);
+  expect(readWorkbenchSelection()).toMatchObject(inherited);
+
+  tab.opener = {};
+  expect(readWorkbenchSelection()).toBeNull();
+  tab.opener = null;
+  navigation.type = 'back_forward';
+  expect(readWorkbenchSelection()).toBeNull();
+
+  saveWorkbenchSelection(inherited);
+  const originalName = tab.name;
+  expect(originalName).toBeTruthy();
+  expect(readWorkbenchSelection()).toMatchObject(inherited);
+
+  // The new browsing context has its own name even if storage and history are copied.
+  tab.name = '';
+  expect(readWorkbenchSelection()).toBeNull();
+  saveWorkbenchSelection(null);
+  expect(readWorkbenchSelection()).toBeNull();
+
+  const local = { key: 'native:chosen-here', turnId: 'local-turn', paused: 'taken-over' } as const;
+  tab.name = 'existing-named-window';
+  saveWorkbenchSelection(local);
+  expect(tab.name).toBe('existing-named-window');
+  expect(readWorkbenchSelection()).toEqual(local);
 });
 
 it('round-trips task deep links and the return destination without exposing credentials', () => {

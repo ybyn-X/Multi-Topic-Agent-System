@@ -1,9 +1,9 @@
 {
   "schema_version": 1,
   "review": {
-    "at_utc": "2026-12-09T10:12:43+00:00",
-    "note": "V1.1-03 #51 复核同源鉴权、轮次导航、原生 Session 恢复与标签页隔离。通过 55 项前端测试、488 项 Python 测试与 12 项子测试，实跑 Chrome 与 pi 1.7.0，桌面四条边界均在容差内。",
-    "git_head_at_review": "8ae87e757b81997500f03c5a5e85d875b4b03f45"
+    "at_utc": "2026-12-09T10:41:40+00:00",
+    "note": "V1.1-03 #51 复审修订。复核延迟建连的表单焦点、同源新页及 Edge 原生复制的选择隔离、同一 PTY 的原生身份迁移。58 项前端测试通过，Chrome 和 Edge 真实 pi 场景通过。Windows 服务重启用例单独复跑通过。",
+    "git_head_at_review": "752ffa9acbf1eac8f8c2116996fc678d5175e123"
   },
   "files": {
     ".gitattributes": "d60f352d0db1404c70afb4bb8b2ca3fd1c610572aa40720e8a0b7baa7885418c",
@@ -91,7 +91,7 @@
     "docs/specs/deployment.md": "e36a29886813fe8a75d9dd24782939e6d5eee095479a2573c122a6399f13130a",
     "docs/specs/event-query.md": "db4acb56dd2d70ec8e0bf0ddf5d89fb414b7648de2010fd853555ff8d424359d",
     "docs/specs/knowledge-cli.md": "eaf8ad0db33e8625ce2ea98376e810151fa4ef9c14c4d377c9c9f44b396fa34d",
-    "docs/specs/observatory-ui.md": "291618246490a0c4885ffd945c5836bdd0645af4350838edfbe05adff2b44557",
+    "docs/specs/observatory-ui.md": "43ef13b596fd60e8ebef1c879f0ce739269c1d3abbbf6b037aeece2d21f06924",
     "docs/specs/resource-limits.md": "fc04c9d22d7ed9b780ac1c48445d63b4fac5fa203170894c77208c5d24bd35a1",
     "docs/specs/task-execution.md": "98a425b70425707fe58491981a6a8c99076e7f30f785c7d3dfc1ffe7de6ee1f0",
     "examples/contain_node_failures.py": "dc03d8df330d0c96be89499a13119082a34b4144fe8d4fc43f05f66e77077f51",
@@ -119,7 +119,7 @@
     "frontend/src/components/Panorama.tsx": "51dcfa0378a85701a96c38f5d95c1d9684ec53e99b97109f14eb6a5cd851a26c",
     "frontend/src/components/StatusStrip.tsx": "581b8e7c0305d387b61034a84a2d34656224d036a0d2f33f6852a260110e7228",
     "frontend/src/components/TaskDag.tsx": "2e96bc2c6143c9a19429243ec0e28d2ecc208dcee85371a8811be6b0de8be993",
-    "frontend/src/components/TerminalWorkbench.tsx": "1d37d80442be0ccdde919ae9e63bb2a44d2cfb28b01bb162d1990926987f5037",
+    "frontend/src/components/TerminalWorkbench.tsx": "832e2a29b5de661f574cfda328a9ec6bb55d333f9e5d601c11fd9c809b4bca2c",
     "frontend/src/components/WorkflowHealth.tsx": "1fcf341234816a51d3a644177e89e0c62170ea899695649ef2c3df752d7a483f",
     "frontend/src/hooks/useService.ts": "dd9c7721d4ab890df0fced858eaa0e54398c59a31cb3a6bd514f39d6db258d51",
     "frontend/src/main.tsx": "f6406e11478ea3e58ba521df287d48f47bc2479ee126354cfba677d38ad29882",
@@ -132,7 +132,7 @@
     "frontend/src/model/overview.ts": "8a7f9348c7d0c5abbcb71df88546aa136ff59c7a1af6cd10df6b5ec17534e6b4",
     "frontend/src/model/taskOverview.ts": "32812623ad17f8e3af197c4dfb29e9beb40eb150cf6fc0802af4576f409fcf41",
     "frontend/src/model/taskStream.ts": "449d3b3cc0d0d7bad3496aac5faa8c74e9f3d2292bd235bfbfb4838376676562",
-    "frontend/src/model/terminal.ts": "2b314073c0d199959e0dc4bd0fd22b221188cd7368b54dbd0f8f4b8f459a6a0f",
+    "frontend/src/model/terminal.ts": "8f05fce8ba341a3a9a5bf7f1b4d2bd7d347789fc0696f6370c933fefd2daafec",
     "frontend/src/model/topology.ts": "40bf3338a7530ce5724444ed2ab303b0bfb52a7c402fb915f0f35bb8a6f64b8e",
     "frontend/src/styles.css": "707a892e644c7a9948e3a1175404797ccecbc4b76cb3724eba0f57bd78526205",
     "frontend/src/test/attribution.test.ts": "e332e830998a82622db8c65faa5028dc392be030c15a2264f0a85701b9357666",
@@ -145,7 +145,7 @@
     "frontend/src/test/panorama.test.ts": "3527d8c60037baa85e8841a227355e485c00b7d0fa0b5dc4a3cc6edf5e732079",
     "frontend/src/test/sse.test.ts": "d73bdf866d5ab7d2e6e1d5ef621a449d27056bdda7360e8247e52d5f648545d8",
     "frontend/src/test/taskOverview.test.ts": "9ef5bc81518cd84bdf2b316fce9dbaf1158a9e9f44bf0cd755c1271159e0155f",
-    "frontend/src/test/terminal.test.ts": "2a58fb626a12c3cdb72f38f84df1459cc18a4eb886db8cf40183c9177d14dfa5",
+    "frontend/src/test/terminal.test.ts": "3949862de83d398184421188843d31dde3869c41c507dd5b2416f63289aa4961",
     "frontend/tsconfig.json": "32a48a33b2dab3f900776316967bec0d549bb237bdd72536fe3e300eb42d15a3",
     "frontend/tsconfig.node.json": "e6631d026ee02610543d8a330a5d8a593c85c0d76803af33641385e86156ea67",
     "frontend/vite.config.ts": "9b4ca1196308cb4c2969bb5b65cf3cc74844f57f2897ad4364fc3223bea2fbed",
