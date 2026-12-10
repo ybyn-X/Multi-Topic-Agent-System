@@ -8,6 +8,7 @@ import re
 from langchain_core.messages import AIMessage, BaseMessage, ToolMessage
 
 from .contracts import StoreUnavailable
+from .evaluation_receipt import public_receipt
 from .journal import Event, Journal, RunContext
 
 
@@ -73,16 +74,25 @@ class EvidenceRedactor:
         return ref
 
 
-    def value(self, value):
+    def public_text(self, text):
+        """Project structured message text before persisting whitebox evidence."""
+        try:
+            return public_receipt(text, self)
+        except (RecursionError, ValueError):
+            return '[REDACTED]'
+
+    def value(self, value, *, structured_text=False):
         """Project JSON data recursively; credential labels and literal secrets stay private."""
         if isinstance(value, str):
-            return self.text(value)
+            return self.public_text(value) if structured_text else self.text(value)
         if isinstance(value, dict):
-            return {self.text(str(key)): ('[REDACTED]' if self.is_credential_key(str(key))
-                                          else self.value(item)) for key, item in value.items()
-                    if key not in ('reasoning_content', 'reasoning', 'thinking')}
+            return {
+                self.text(str(key)): ('[REDACTED]' if self.is_credential_key(str(key))
+                                      else self.value(item, structured_text=structured_text))
+                for key, item in value.items() if key not in ('reasoning_content', 'reasoning', 'thinking')
+            }
         if isinstance(value, (list, tuple)):
-            return [self.value(item) for item in value
+            return [self.value(item, structured_text=structured_text) for item in value
                     if not isinstance(item, dict) or item.get('type') not in ('reasoning', 'thinking', 'redacted_thinking')]
         if value is None or type(value) in (bool, int, float):
             return value
@@ -107,10 +117,13 @@ def _message_texts(message):
                 yield block['url']
 
 
+PUBLIC_LOCATOR_FIELDS = ('unit', 'arch_layer', 'code_location', 'human_reason', 'error_type', 'upstream_status')
+
+
 def failure_locator(error, *, unit, resource='io', redactor):
     """Stable source coordinates and a public explanation, never exception arguments."""
     code = getattr(error, 'code', None)
-    detail = redactor.text(str(error))
+    detail = redactor.public_text(str(error))
     lowered = detail.lower()
     status = getattr(error, 'status_code', None)
     if status is None:
@@ -148,8 +161,8 @@ def failure_locator(error, *, unit, resource='io', redactor):
         trace = trace.tb_next
     adapter = 'llm_adapter' if unit == 'model' else 'tool_adapter' if unit == 'tools' else unit
     layers = ['step_engine', resource + '_scheduler', adapter] if unit in ('model', 'tools') else ['agent_factory', adapter]
-    result = {'unit': unit, 'arch_layer': layers, 'code_location': redactor.text(location),
-              'human_reason': redactor.text(reason), 'error_type': redactor.text(type(error).__name__)}
+    result = {'unit': unit, 'arch_layer': layers, 'code_location': redactor.public_text(location),
+              'human_reason': redactor.public_text(reason), 'error_type': redactor.public_text(type(error).__name__)}
     if type(status) is int:
         result['upstream_status'] = status
     return result
@@ -200,7 +213,7 @@ class NodeEvidence:
             context = {**spec['request'], 'step_index': spec['step_index'], 'work_id': spec['work_id']}
         step = spec['step_index']
         context['delivery'] = 'pending'
-        await self.journal.emit(self.context, Event('step.context', self.redactor.value(context),
+        await self.journal.emit(self.context, Event('step.context', self.redactor.value(context, structured_text=True),
                                                    source='step_engine', layer='model',
                                                    round_id=step, work_id=spec['work_id']))
 
@@ -242,7 +255,7 @@ class NodeEvidence:
                 await self.guard.record_usage(self.context, self.journal, result.usage_metadata, step)
             entries = []
             for text in _text_parts(result):
-                if match := _PLAN.search(self.redactor.text(text)):
+                if match := _PLAN.search(self.redactor.public_text(text)):
                     entries.append(Event('model.plan', {'phase': 'output', 'summary': match[1][:256]},
                                          source='step_engine', layer='model', program=False, model=True, round_id=step))
             for call in result.tool_calls:
@@ -308,7 +321,7 @@ class NodeEvidence:
             self._contexts[payload['work_id']] = payload
             return
         if kind == 'agent.failure':
-            self._agent_failure = self.redactor.value(payload)
+            self._agent_failure = self.redactor.value(payload, structured_text=True)
             self._units[payload.get('unit', 'middleware')] = 'failed'
             return
         step = payload.get('step_index')
@@ -318,7 +331,7 @@ class NodeEvidence:
             return
         call_ref = self.redactor.call_ref(payload.get('call_ref'))
         layer = 'tool' if kind.startswith('tool.') else 'model'
-        data = self.redactor.value(payload)
+        data = self.redactor.value(payload, structured_text=kind in ('model.output', 'model.error', 'tool.error'))
         if call_ref is not None:
             data['call_ref'] = call_ref
         if kind == 'tool.error':
@@ -339,8 +352,7 @@ class NodeEvidence:
         if error is not None:
             observed = self.failure_details(error) or {}
             locator = failure_locator(error, unit=unit or observed.get('unit', 'middleware'), redactor=self.redactor)
-            locator.update({key: observed[key] for key in ('unit', 'arch_layer', 'code_location', 'human_reason',
-                                                          'error_type', 'upstream_status') if key in observed})
+            locator.update({key: observed[key] for key in PUBLIC_LOCATOR_FIELDS if key in observed})
             self._units[locator['unit']] = 'failed'
         queue_ns = sum(item.get('queue_ns') or 0 for item in self._work.values())
         complete = all(item.get('execution_ns') is not None for item in self._work.values())

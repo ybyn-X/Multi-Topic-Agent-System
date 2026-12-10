@@ -1,4 +1,86 @@
 {
   "schema_version": 1,
-  "reviews": []
+  "reviews": [
+    {
+      "rule": "agent-assembly",
+      "base": "baab13e0c22ed9804b1e51d8c84137e4e084ae9e",
+      "sources": {
+        "config/inspection/agents/inspector/SOUL.md": "a77acd0923aefea0669b84474f819437f1876ce8772339ba6419e7ed1c1a2728",
+        "config/inspection/agents/inspector/config.toml": "070893316d8e222541810a5f21fdb27adac8c5611aba9c09b160a0b372b209cf"
+      },
+      "documents": {
+        "docs/architecture/task-runtime.md": "59336a2734fbbf450a1514420b1a2ba4c6cf0778e02d12733c1c21be7835647d",
+        "docs/specs/agent-contract.md": "65f99b86dbc2f6977a72e5c91e738b68eefe3a5463857a42f78f2b7b8edb2500",
+        "docs/specs/agent-workflow-usage.md": "60b73dd5bbc59d3c83d5675c97f54ef60af1beb76f2aee276a9fc67ff9085ee2"
+      },
+      "reason": "核对独立 config_dir 下的 inspector 仅使用既有 model 与 SOUL 声明。工作流仍用 AgentFactory 创建 StepEngine，发行包验证默认工厂只发现 general、pi、shipping。AGENT-001/002 的输入和返回接口适用。"
+    },
+    {
+      "rule": "documentation-checker",
+      "base": "baab13e0c22ed9804b1e51d8c84137e4e084ae9e",
+      "sources": {
+        "docs/architecture/documentation-map.json": "0325ad13189da91e2ce2eb0fa4e4ff532e0d734922787051f387c00c4d5a6224"
+      },
+      "documents": {
+        "docs/architecture/documentation-sync.md": "b1776d79d1bfebf9ec8ce47226e2dc5314baf0f87c23f60f294e475fd339d00d"
+      },
+      "reason": "本次在 workflow-events.sources 登记监察模块、配置、样例和回归，以 --source --expect-doc 验证 EVENT-006 归属。沿用版本 2 的确切路径及现有匹配机制，检查器行为和说明适用。"
+    },
+    {
+      "rule": "repository-automation",
+      "base": "baab13e0c22ed9804b1e51d8c84137e4e084ae9e",
+      "sources": {
+        "pyproject.toml": "64d5df8f7be8d84cc4a44f5d804d617b4b9c9337263940eab8d00ea4cf5a4974"
+      },
+      "documents": {
+        "docs/architecture/repository-workflow.md": "1dbf9fc900e2d82c22b869954c19b998bec219c7600000b9f0cc7aeb21eda3c3"
+      },
+      "reason": "pyproject.toml 仅为发行包包含独立监察 config.toml 与 SOUL.md。可复现安装、分层、CI 触发条件和现有任务矩阵均适用；已用离线安装包验证配置位置。"
+    },
+    {
+      "rule": "workflow-examples",
+      "base": "baab13e0c22ed9804b1e51d8c84137e4e084ae9e",
+      "sources": {
+        "examples/inspect_failures.py": "ab022a4240014e8877ef003fbb2e39fa9048ef578151c954b5b7c64e5404b47d"
+      },
+      "documents": {
+        "docs/specs/agent-workflow-usage.md": "60b73dd5bbc59d3c83d5675c97f54ef60af1beb76f2aee276a9fc67ff9085ee2",
+        "docs/specs/task-execution.md": "033a110071ab8cc55648afae682a7f88224ce93f8e7a5cfa4b1f700ad3ab36a0"
+      },
+      "reason": "样例通过原 submit、wait、events 查询各自宿主的任务，断言业务失败与成功终态在监察前后相等。新增消费者和退回事件契约归 EVENT-006，原任务执行规范的生命周期及返回值均适用。"
+    },
+    {
+      "rule": "workflow-runtime",
+      "base": "baab13e0c22ed9804b1e51d8c84137e4e084ae9e",
+      "sources": {
+        "tests/workflows/test_15_inspections.py": "59834c1ac47c878bb373449cfda3d5dc37630c6561e9186bf92649b4c873978a",
+        "workflow_runtime/evaluation_receipt.py": "5edf9fe22439816843bf5c79fd2504660dca4de16c4a6c2560b29e3f927a87eb",
+        "workflow_runtime/evidence.py": "075ae0b5f6fa76e8dc6a56380b406ef8423d20eb70ec6992baaa5ab65a61cf56",
+        "workflow_runtime/inspection.py": "4a30c58487e37816e46978dccd1d1f77cd6204e341a4fa24ba4c006d29c89230",
+        "workflow_runtime/inspection_events.py": "28f72e15baf2b66e972e6def127d19b3c895cdd98ee4369850ee6224f400fb58"
+      },
+      "documents": {
+        "docs/architecture/task-runtime.md": "59336a2734fbbf450a1514420b1a2ba4c6cf0778e02d12733c1c21be7835647d",
+        "docs/domains/workflow.md": "cddb573d455dde3ed0db95432c6940c0ee0e388ceb76b989ef537f03297ae80c",
+        "docs/specs/task-execution.md": "033a110071ab8cc55648afae682a7f88224ce93f8e7a5cfa4b1f700ad3ab36a0"
+      },
+      "reason": "已核对实际模型调用、源运行证据与调查存储。公开投影在异常摘要截取前和监察消息组装前执行，当前业务错误、历史诊断及工作区配置隔离均走原有受理/节点/终态接口。调查受理触发身份与结论一致，公开坐标字段按现有运行规范选择；原领域对象、工作流输入输出和宿主层次适用。"
+    },
+    {
+      "rule": "workflow-runtime",
+      "base": "3fb32c63a4cea1b2ca624feec52f9e7e0bc83b46",
+      "sources": {
+        "tests/workflows/test_15_inspections.py": "59834c1ac47c878bb373449cfda3d5dc37630c6561e9186bf92649b4c873978a",
+        "workflow_runtime/evidence.py": "075ae0b5f6fa76e8dc6a56380b406ef8423d20eb70ec6992baaa5ab65a61cf56",
+        "workflow_runtime/inspection.py": "4a30c58487e37816e46978dccd1d1f77cd6204e341a4fa24ba4c006d29c89230",
+        "workflow_runtime/inspection_events.py": "28f72e15baf2b66e972e6def127d19b3c895cdd98ee4369850ee6224f400fb58"
+      },
+      "documents": {
+        "docs/architecture/task-runtime.md": "59336a2734fbbf450a1514420b1a2ba4c6cf0778e02d12733c1c21be7835647d",
+        "docs/domains/workflow.md": "cddb573d455dde3ed0db95432c6940c0ee0e388ceb76b989ef537f03297ae80c",
+        "docs/specs/task-execution.md": "033a110071ab8cc55648afae682a7f88224ce93f8e7a5cfa4b1f700ad3ab36a0"
+      },
+      "reason": "已核对实际模型调用、源运行证据与调查存储。公开投影在异常摘要截取前和监察消息组装前执行，当前业务错误、历史诊断及工作区配置隔离均走原有受理/节点/终态接口。调查受理触发身份与结论一致，公开坐标字段按现有运行规范选择；原领域对象、工作流输入输出和宿主层次适用。"
+    }
+  ]
 }

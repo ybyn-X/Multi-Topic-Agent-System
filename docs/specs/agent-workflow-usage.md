@@ -2,6 +2,8 @@
 
 本文提供配置与操作路径。Agent 的参数和组件规则见[组装规范](agent-contract.md)，任务状态和错误见[任务执行规范](task-execution.md)，并发容量见[资源限制](resource-limits.md)，日志查询见[事件规范](event-query.md)。所有命令从仓库根目录执行。
 
+节点失败和显式质量退回可触发无工具监察 Agent。运行 `python -m examples.inspect_failures` 可复核一次断开重连及调查结论。生产消费者及证据查询见[事件监察](event-query.md#event-006-失败与质量退回的监察)。
+
 ## 1. 准备环境
 
 按[项目 README](../../README.md)创建并激活 Python 3.12+ 虚拟环境，使用 constraints.txt 安装依赖。离线示例不需要模型密钥。

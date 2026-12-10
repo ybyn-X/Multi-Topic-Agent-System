@@ -755,3 +755,30 @@ def test_global_stream_disconnect_storage_error_and_shutdown_cleanup(service, mo
             assert not app[observability.STREAM_TASKS]
             response.close()
     asyncio.run(scenario())
+
+
+def test_quality_rejection_http_commits_once_after_success(service):
+    async def scenario():
+        async with service() as (app, client, _):
+            task = await (await client.post('/tasks', headers=AUTH, json={'text': 'neutral sample'})).json()
+            task_id = task['task_id']
+            record = await app[RUNTIME].wait(task_id)
+            assert record.status == 'succeeded'
+            path = f'/tasks/{task_id}/rejections'
+            terminal = (await app[RUNTIME].events(task_id, view='program')).events[-1]
+            body = dict(request_id='review', origin='human', criterion='Return two items',
+                        observation='Only one item was present.', evidence_seqs=[terminal.seq])
+            assert (await client.post(path, json=body)).status == 401
+            assert (await client.post(path, headers=AUTH, json={})).status == 400
+            response = await client.post(path, headers=AUTH, json=body)
+            assert response.status == 200
+            receipt = await response.json()
+            assert await (await client.post(path, headers=AUTH, json=body)).json() == receipt
+            changed = dict(body, origin='validator')
+            assert (await client.post(path, headers=AUTH, json=changed)).status == 409
+            assert (await client.post('/tasks/missing/rejections', headers=AUTH, json=body)).status == 404
+            assert await app[RUNTIME].get(task_id) == record
+            page = await app[RUNTIME].events(task_id, view='program', after_seq=terminal.seq)
+            event, = page.events
+            assert (event.kind, event.seq) == ('quality.rejected', receipt['seq'])
+    asyncio.run(scenario())

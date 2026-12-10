@@ -1,0 +1,4 @@
+[model]
+ref = "langchain_openai:ChatOpenAI"
+model = "gpt-4.1-mini"
+temperature = 0
