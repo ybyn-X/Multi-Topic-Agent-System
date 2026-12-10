@@ -11,6 +11,7 @@ from task_service.__main__ import RUNTIME, application
 from tests.test_service_topics import AUTH, topic_config
 from task_service.diagnostics import node_diagnostics
 from task_service.observability import _activity_summary
+from workflow_runtime.cpu_tools import cpu_tool
 from workflow_runtime import EdgeSpec, InputBinding, ProgramNode, RuntimeLimits, RuntimePolicies, WorkflowDefinition, open_runtime
 
 
@@ -209,6 +210,41 @@ def test_worker_result_is_frozen_before_executor_returns_to_loop(tmp_path, monke
                 release.set()
             task = await runtime.wait(first.task_id)
             assert task.result == task.nodes[0].output == {'items': ['A']}
+
+    asyncio.run(scenario())
+
+
+def return_sample(text: str) -> dict:
+    if text == 'raise':
+        raise ValueError('private sample detail')
+    if text == 'nan':
+        return {'items': [float('nan')]}
+    if text == 'missing':
+        return {}
+    return {'items': [text], 'private': object()}
+
+
+@pytest.mark.parametrize('resource', ['io', 'cpu'])
+def test_program_return_contract_has_same_failure_scope_on_both_lanes(tmp_path, resource):
+    async def scenario():
+        program = cpu_tool(f'{__name__}:return_sample') if resource == 'cpu' else return_sample
+        async with open_runtime([program_topic(program)], tmp_path, RuntimeLimits(2, 1)) as runtime:
+            for text, stage, reason in [('nan', 'output', 'ValueError'), ('missing', 'output', 'LookupError'),
+                                        ('raise', 'program', 'ValueError')]:
+                task = await runtime.wait((await runtime.submit('sample', {'text': text})).task_id)
+                node, = task.nodes
+                assert task.failure == {'code': 'PROGRAM_FAILED', 'stage': stage, 'reason': reason,
+                                        'node_key': node.node_key, 'node_run_id': node.node_run_id}
+                summary = await _activity_summary(runtime, task)
+                assert summary['workflow_healthy'] is (stage == 'program')
+                assert summary['nodes'][0]['failure']['impact'] == ('task' if stage == 'program' else 'workflow')
+                finished, = [e for e in (await runtime.events(task.task_id, view='program')).events
+                             if e.kind == 'work.finished']
+                assert finished.payload['status'] == 'failed'
+                if resource == 'cpu':
+                    assert finished.payload['failure_phase'] == ('kernel' if stage == 'program' else 'encode_result')
+            task = await runtime.wait((await runtime.submit('sample', {'text': 'valid'})).task_id)
+            assert task.status == 'succeeded' and task.result == {'items': ['valid']}
 
     asyncio.run(scenario())
 

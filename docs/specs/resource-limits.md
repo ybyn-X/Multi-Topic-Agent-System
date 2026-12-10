@@ -31,6 +31,8 @@ CPU 工具通过配置指定 `workflow_runtime.cpu_tools:cpu_tool` 和受信 ker
 
 kernel 必须是可导入的同步顶层函数，参数有名称和类型注解，接受并返回 JSON 值。禁止保留参数名 runtime；额外字段、类型不匹配以及不能生成完整参数 schema 的声明应被拒绝。工具在宿主完成准入后才进入 spawn 进程池。
 
+CPU 程序节点在子进程内只编码声明的输出字段，成功后由宿主解码。返回值缺字段或含非有限数值时，完成事件记录 `failure_phase=encode_result`，节点记录输出契约失败。核函数抛错记录 `failure_phase=kernel`。Agent 调用 CPU 工具时继续编码完整工具结果。
+
 进程失联时保留结构化失败和 failure_phase，不自动重放工作；宿主需关闭并重新打开才能使用新的进程池。无法确认核函数执行时长时，execution_ns 为 null，并给出 execution_missing_reason。进程池执行的是受信代码，不提供安全沙箱隔离。
 
 ## RESOURCE-004 可观察计时

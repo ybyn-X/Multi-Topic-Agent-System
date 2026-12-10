@@ -45,6 +45,15 @@ AGENT_FAILURE_REASONS = (
 )
 
 
+def public_exception_reason(error: BaseException | str) -> str:
+    """Map a local exception or a remote category back onto the fixed public allowlist."""
+    categories = (TimeoutError, OSError, ValueError, TypeError, LookupError, RuntimeError)
+    for kind in categories:
+        if isinstance(error, kind) or (type(error) is str and error == kind.__name__):
+            return kind.__name__
+    return 'UnhandledException'
+
+
 def classify_failure(
     code: str | None = None,
     *,

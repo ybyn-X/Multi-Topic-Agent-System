@@ -14,7 +14,7 @@ from agent_factory.work import StepLimitError
 from .agent_binding import AgentExecutionFailure, invoke_agent, load_node_definitions, needs_workspace
 from .bindings import BindingError, ProgramOutputError, declared_output
 from .compiler import GraphContext, compile_workflow
-from .contracts import StoreUnavailable, TaskHandle, TaskRecord, WorkflowError
+from .contracts import StoreUnavailable, TaskHandle, TaskRecord, WorkflowError, public_exception_reason
 from .definition import ProgramNode, RuntimePolicies, WorkflowDefinition, encode_json, prepare_inputs
 from .dispatch import CPUDispatch, DispatchFailure, DispatchStoreUnavailable, IODispatch, RuntimeLimits
 from .evaluation import evaluate_terminal, recover_evaluations
@@ -243,14 +243,9 @@ class WorkflowRuntime(WorkflowReader):
                 if isinstance(exc, ProgramDependencyCancelled):
                     raise NodeFailure(node, 'PROGRAM_FAILED', stage='program', reason='dependency_cancelled') from exc
                 if isinstance(exc, ProgramOutputError):
-                    stage = 'output'
-                origin = exc.__cause__ if isinstance(exc, ProgramOutputError) else exc
-                # Plugin exception messages, arguments and even class names can contain inputs.
-                reason = next((kind.__name__ for kind in (TimeoutError, OSError, ValueError, TypeError,
-                                                          LookupError, RuntimeError) if isinstance(origin, kind)),
-                              'UnhandledException')
+                    raise NodeFailure(node, 'PROGRAM_FAILED', stage='output', reason=public_exception_reason(exc.reason)) from exc
                 code = 'PROGRAM_FAILED' if isinstance(spec, ProgramNode) else 'NODE_FAILED'
-                raise NodeFailure(node, code, stage=stage, reason=reason) from exc
+                raise NodeFailure(node, code, stage=stage, reason=public_exception_reason(exc)) from exc
             await self.lifecycle.end_node(node, 'succeeded', output)
             return node.node_run_id, output
 

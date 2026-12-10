@@ -45,9 +45,8 @@ async def invoke_program(spec, program, arguments, context, io, cpu, guard, pend
         async def before_submit():
             check()
 
-        value = await cpu.run(context, None, program, arguments, stage='program', on_start=before_submit)
-        # The CPU worker already serialized its result across the process boundary.
-        return snapshot_program_output(spec, value)
+        return await cpu.run(context, None, program, arguments, program_fields=spec.output_fields,
+                             on_start=before_submit)
 
     blocking = not (iscoroutinefunction(program) or iscoroutinefunction(getattr(program, '__call__', None)))
 

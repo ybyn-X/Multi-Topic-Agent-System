@@ -2,6 +2,7 @@
 from copy import deepcopy
 import json
 
+from .contracts import public_exception_reason
 from .definition import InputBinding, NodeSpec, ProgramNode, WorkflowDefinition, WorkflowNode, encode_json
 
 
@@ -61,14 +62,22 @@ def bind_inputs(node: WorkflowNode, inputs: dict, outputs: dict[str, dict]) -> d
 class ProgramOutputError(Exception):
     """Projection or JSON validation failed after the program returned."""
 
+    def __init__(self, reason: str):
+        self.reason = reason
+        super().__init__(reason)
+
+
+def encode_program_output(fields: tuple[str, ...], state: dict) -> str:
+    if not isinstance(state, dict):
+        raise ValueError('program output must be a JSON object')
+    return encode_json({key: state[key] for key in fields})
+
 
 def snapshot_program_output(node: ProgramNode, state: dict) -> dict:
     try:
-        if not isinstance(state, dict):
-            raise ValueError('program output must be a JSON object')
-        return json.loads(encode_json({key: state[key] for key in node.output_fields}))
+        return json.loads(encode_program_output(node.output_fields, state))
     except Exception as error:
-        raise ProgramOutputError from error
+        raise ProgramOutputError(public_exception_reason(error)) from error
 
 
 def declared_output(node: NodeSpec, state: dict) -> dict:
