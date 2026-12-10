@@ -25,6 +25,7 @@
 
 ## 方案与历史归档
 
-- 活跃专题方案：[阶段五执行方案（V1.1 本机 Topic / Session 工作台与实时链路）](proposals/stage5-local-daemon-ux.md)（同源零鉴权、常驻终端双层恢复、一键重载、托管会话精确关联与金融监控式几何链路） · [变更方案模板](proposals/TEMPLATE.md)
+- 下一阶段方案：[阶段六执行方案（通用工作流与受控迭代）](proposals/stage6-workflow-iteration.md)。依赖和任务契约见方案，认领状态以 GitHub Issues 为准。
+- 工作台专题方案：[阶段五执行方案（V1.1 本机 Topic / Session 工作台与实时链路）](proposals/stage5-local-daemon-ux.md)（同源零鉴权、常驻终端双层恢复、一键重载、托管会话精确关联与金融监控式几何链路） · [变更方案模板](proposals/TEMPLATE.md)
 - 已合入专题方案：[阶段四执行方案（V1 单人成品版）](proposals/stage4-whitebox-panoramic-v1.md)（`V1-01`～`V1-08` 均已合入 `main`）
 - 历史归档（已冻结）：[阶段二执行方案（已结项）](archive/stage2-flow-observability.md) · [阶段三执行方案（已废弃）](archive/stage3-performance-resilience.md) · [2026-12 已完成归档](archive/completed-2026-12.md) · [归档索引](archive/README.md) · [计划规则](README.md)

@@ -6,7 +6,8 @@
 | --- | --- |
 | [任务看板入口](current.md) | 指向 GitHub Issues 动态看板、标签约定与 `gh issue list` 接手入口（不再在 Git 中维护动态状态表） |
 | [变更方案模板](proposals/TEMPLATE.md) | 跨模块与复杂任务的通用方案模板（契约、依赖、写域与验收门禁） |
-| [阶段五执行方案（V1.1 本机 Topic / Session 工作台与实时链路）](proposals/stage5-local-daemon-ux.md) | 当前活跃专题：单机同源零鉴权、常驻终端热/冷恢复与原生 `pi` Resume、URL 状态保持、一键重载、托管会话精确关联与金融监控式几何链路（`V1.1-01`～`V1.1-04`，含 `V1.1-02A`） |
+| [阶段六执行方案（通用工作流与受控迭代）](proposals/stage6-workflow-iteration.md) | 混合程序与 Agent 节点、可追溯版本、事件监察、候选回放与一次人工确认后的生效；七项独立交付及其依赖 |
+| [阶段五执行方案（V1.1 本机 Topic / Session 工作台与实时链路）](proposals/stage5-local-daemon-ux.md) | 单机同源零鉴权、常驻终端热/冷恢复与原生 `pi` Resume、URL 状态保持、一键重载、托管会话精确关联与金融监控式几何链路（`V1.1-01`～`V1.1-04`，含 `V1.1-02A`） |
 | [阶段四执行方案（V1 单人成品版）](proposals/stage4-whitebox-panoramic-v1.md) | 已全量合入 `main`：白盒步进底座、四级全景观测、外部 Harness（`pi`）对接与零配置内嵌终端工作台（`V1-01`～`V1-08`） |
 | [历史资料索引](archive/README.md) | 已结束工作的复现依据、结项/废弃方案（含[阶段一](archive/stage1-service-upgrade.md)、[阶段二](archive/stage2-flow-observability.md)与已废弃的[阶段三](archive/stage3-performance-resilience.md)）、冻结的 2026-12 归档与旧任务卡 |
 
