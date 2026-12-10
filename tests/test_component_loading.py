@@ -1,4 +1,5 @@
 import logging
+import asyncio
 
 import pytest
 
@@ -10,6 +11,26 @@ def test_tool_alias_is_bound_to_callable():
     tool = load_tool("quote", "tools.shipping:shipping_fee")
     assert tool.name == "quote"
     assert tool.invoke({"subtotal_yuan": 120}) == "0 元"
+
+
+def test_async_function_tool_executes_under_configured_alias(monkeypatch):
+    import sys
+    from agent_factory.work import WorkExecutor
+
+    calls = []
+
+    async def quote(amount: int) -> str:
+        calls.append(amount)
+        return f"quote {amount}"
+
+    monkeypatch.setattr(sys.modules[__name__], "async_quote", quote, raising=False)
+    tool = load_tool("quote", f"{__name__}:async_quote")
+    executor = WorkExecutor(tools=[tool])
+    result = asyncio.run(executor.execute({"kind": "tool", "request": {
+        "name": "quote", "arguments": {"amount": 5}, "call_id": "call-1",
+    }}))
+    assert calls == [5]
+    assert (result.content, result.tool_call_id) == ("quote 5", "call-1")
 
 
 def test_configured_logging_hook_runs_for_each_model_call(caplog, build_agent):
@@ -100,6 +121,8 @@ def local_model_endpoint():
     paths = []
 
     class Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
         def do_POST(self):
             self.rfile.read(int(self.headers["Content-Length"]))
             paths.append(self.path)
@@ -154,6 +177,8 @@ def test_configured_agent_invokes_sync_and_async_without_environment_proxy(
     agent = AgentFactory(config_dir=tmp_path).create("network")
     try:
         assert agent.invoke({"messages": [("user", "hello")]})["messages"][-1].content == "configured-network-ok"
+        chunks = list(agent.stream({"messages": [("user", "again")]}))
+        assert chunks[-1]["model"]["messages"][-1].content == "configured-network-ok"
         async def invoke_and_close():
             try:
                 return await agent.ainvoke({"messages": [("user", "hello")]})
@@ -162,6 +187,6 @@ def test_configured_agent_invokes_sync_and_async_without_environment_proxy(
         result = asyncio.run(invoke_and_close())
         assert result["messages"][-1].content == "configured-network-ok"
         expected_path = "http://model.invalid/v1/chat/completions" if use_proxy else "/v1/chat/completions"
-        assert paths == [expected_path, expected_path]
+        assert paths == [expected_path] * 3
     finally:
         agent.model.http_client.close()

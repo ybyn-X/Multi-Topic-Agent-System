@@ -7,6 +7,7 @@ import type { TaskSummary } from '../api/types';
 import { describeError, usePolling } from '../hooks/useService';
 import { formatDuration, STATUS_TEXT } from '../model/format';
 import { durationMs, type TopologySource } from '../model/graph';
+import { admittedTopology } from '../model/topology';
 import {
   findWorkbenchSession, nativeKey, terminalKey, TerminalConnection, workbenchSessions,
   type TerminalState, type WorkbenchSelection, type WorkbenchSession,
@@ -318,7 +319,8 @@ function TurnProgress({ row, turn, now, topologySource, onTurn }: {
   const topology = usePolling(topologyFetcher, null);
   const nodes = new Map((turn?.nodes ?? []).map(node => [node.node_key, node.status]));
   for (const key of turn?.active_node_keys ?? []) if (!nodes.has(key)) nodes.set(key, 'running');
-  const order = new Set([...(topology.data?.topic === topic ? topology.data?.nodes ?? [] : []).map(node => node.node_key), ...nodes.keys()]);
+  const skeleton = admittedTopology(topology.data, topic, turn?.snapshot_id);
+  const order = new Set([...(skeleton?.nodes ?? []).map(node => node.node_key), ...nodes.keys()]);
   return <div className="turn-progress">
     {turn && row ? <>
       <label className="turn-picker">当前任务

@@ -239,8 +239,10 @@ describe('V1-06 explicit Topic empty state', () => {
     expect(renderToStaticMarkup(createElement(Panorama, { ...props, configuredTopics: [] }))).toContain('当前尚未配置 Topic 主题');
     expect(renderToStaticMarkup(createElement(Panorama, props))).not.toContain('尚未配置');
     expect(renderToStaticMarkup(createElement(Panorama, { ...props, configuredTopics: ['shipping'] }))).toContain('暂无任务或匹配的主题');
-    const lanes = groupByTopic([], ['shipping']);
+    const lanes = groupByTopic([], ['shipping'], { shipping: { succeeded: 0 } });
     expect(renderToStaticMarkup(createElement(Panorama, { ...props, lanes, configuredTopics: ['shipping'] }))).toContain('该主题暂无任务');
+    const historical = groupByTopic([], ['shipping'], { shipping: { succeeded: 2 } });
+    expect(renderToStaticMarkup(createElement(Panorama, { ...props, lanes: historical }))).toContain('当前页未加载该主题的任务');
   });
 
   it('preserves historical chains when the last configured Topic is removed', () => {

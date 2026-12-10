@@ -14,7 +14,7 @@ import { describeError, useGlobalStream, usePolling, useNow, useTaskStream } fro
 import { mergeTaskSummaries, pickStatus } from './model/globalStream';
 import { buildTaskGraph, durationMs, type StaticTopology, type TopologySource } from './model/graph';
 import { groupByTopic, isAlarm } from './model/overview';
-import { httpTopologySource } from './model/topology';
+import { admittedTopology, httpTopologySource } from './model/topology';
 import { formatDuration, STATUS_TEXT } from './model/format';
 import { createOverviewFetcher, workflowHealthy } from './model/taskOverview';
 import { readRoute, routeHash, type ObservatoryRoute } from './model/navigation';
@@ -159,7 +159,9 @@ function TaskDetail({ client, taskId, initialNode, summary, topologySource, now,
     }, () => { if (!controller.signal.aborted) setTopologyLoaded(true); });
     return () => controller.abort();
   }, [topic, topologySource]);
-  const graph = useMemo(() => task ? buildTaskGraph(task, stream.events, topology, now) : null, [task, stream.events, topology, now]);
+  const snapshotId = summary?.snapshot_id ?? stream.events.find(event => event.kind === 'task.accepted')?.payload.snapshot_id;
+  const skeleton = admittedTopology(topology, topic, snapshotId);
+  const graph = useMemo(() => task ? buildTaskGraph(task, stream.events, skeleton, now) : null, [task, stream.events, skeleton, now]);
   const node = graph?.nodes.find((n) => n.key === selectedNode);
   const healthy = (summary?.status === task?.status ? summary?.workflow_healthy : undefined) ?? (task ? workflowHealthy(task) : undefined);
   return <section className="task-detail" aria-label="L2 主题链路详情">
@@ -169,7 +171,7 @@ function TaskDetail({ client, taskId, initialNode, summary, topologySource, now,
       <span className={`stream-state st-${stream.connection.state}`}>链路流 {stream.connection.state}</span>
     </div>
     {task && <WorkflowHealth healthy={healthy} agentFailed={healthy === true && task.status === 'failed' && task.failure?.stage === 'agent'} />}
-    {topologyLoaded && !topology && <p className="feed-notice">静态拓扑暂不可用，仅显示已观察到的节点；未执行的下游范围待确认。</p>}
+    {topologyLoaded && !skeleton && <p className="feed-notice">缺少与本轮匹配的静态拓扑，仅显示已观察到的节点。</p>}
     {graph ? <div className={`detail-body ${node?.nodeRunId ? 'with-diagnostics' : ''}`}>
       <div className="dag-wrap"><TaskDag model={graph} selectedKey={selectedNode} onSelect={setSelectedNode} />
         {node && !node.nodeRunId && <p className="feed-notice">{node.key} · {STATUS_TEXT[node.status]}，尚未执行，无节点诊断证据。</p>}

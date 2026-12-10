@@ -1,4 +1,18 @@
 {
   "schema_version": 1,
-  "reviews": []
+  "reviews": [
+    {
+      "rule": "workflow-runtime",
+      "base": "9053fbfe31db06cad0f653e12a9efae1dd1a4109",
+      "sources": {
+        "tests/test_deployment.py": "9d504ee671f75a35ee34d264f8a86255cf63742ba1da21a490557bf24a154adc"
+      },
+      "documents": {
+        "docs/architecture/task-runtime.md": "900d3a15767e2e92452e30b8c2b2531664619035d635c3d22a5f4f975dc87a98",
+        "docs/domains/workflow.md": "aef1901c18ce102bc0b88bffece88beea95a8d5f409ea305396bc4d30841ac66",
+        "docs/specs/task-execution.md": "98a425b70425707fe58491981a6a8c99076e7f30f785c7d3dfc1ffe7de6ee1f0"
+      },
+      "reason": "本次部署测试增加就绪回执前锁探测、发布目录静态资源的校验。核对 TASK-001 和领域定义，工作进程继续独占数据目录，任务受理、执行、终态与恢复的接口和存储归属均沿用现有约定。"
+    }
+  ]
 }

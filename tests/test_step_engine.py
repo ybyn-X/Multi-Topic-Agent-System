@@ -309,6 +309,46 @@ def test_cache_preserves_normalized_content_metadata_and_generation_evidence(mod
 
     asyncio.run(scenario())
 
+def test_sync_entries_preserve_native_async_only_model():
+    class AsyncOnly(EchoModel):
+        def _generate(self, messages, **kwargs):
+            raise AssertionError("This model has no synchronous backend")
+
+        async def _agenerate(self, messages, **kwargs):
+            return ChatResult(generations=[ChatGeneration(message=AIMessage(content="async"))])
+
+    engine = StepEngine(name="async-only", model=AsyncOnly(), prompt="system")
+    inputs = {"messages": [("user", "hello")]}
+    assert engine.invoke(inputs)["messages"][-1].content == "async"
+    assert list(engine.stream(inputs))[-1]["model"]["messages"][-1].content == "async"
+
+
+def test_nested_sync_wrappers_and_blocking_model_progress_with_one_default_worker():
+    from concurrent.futures import ThreadPoolExecutor
+
+    workers = []
+
+    class Forward(AgentMiddleware):
+        def wrap_model_call(self, request, handler):
+            workers.append(current_thread())
+            return handler(request)
+
+    async def scenario():
+        asyncio.get_running_loop().set_default_executor(ThreadPoolExecutor(max_workers=1))
+        model = EchoModel()
+        engine = StepEngine(name="nested", model=model, prompt="system", middleware=[Forward(), Forward()])
+        calls = [engine.ainvoke({"messages": [("user", "hello")]}) for _ in range(2)]
+        results = await asyncio.wait_for(asyncio.gather(*calls), 3)
+        assert [result["messages"][-1].content for result in results] == ["done", "done"]
+        assert len(model.calls) == 2
+
+    asyncio.run(scenario())
+    assert len(workers) == 4
+    for worker in set(workers):
+        worker.join(timeout=2)
+        assert not worker.is_alive()
+
+
 def test_cancelled_sync_wrapper_rejects_late_handler_and_keeps_real_worker_tracked():
     from threading import Event
 

@@ -4,7 +4,7 @@ import type { GlobalTaskUpdate, StatusOverview, TaskSummary, TopicGraph } from '
 import { MAX_TRACKED_UPDATES, initialGlobalState, mergeTaskSummaries, pickStatus, reduceGlobal } from '../model/globalStream';
 import { buildTaskGraph } from '../model/graph';
 import { groupByTopic } from '../model/overview';
-import { httpTopologySource, toStaticTopology } from '../model/topology';
+import { admittedTopology, httpTopologySource, toStaticTopology } from '../model/topology';
 import { task } from './fixtures';
 
 const status = (patch: Partial<StatusOverview> = {}): StatusOverview => ({
@@ -41,6 +41,7 @@ describe('reduceGlobal (GET /stream)', () => {
     expect(s.status?.revision).toBe(2);
 
     // 重连快照只含活跃任务：已知终态摘要保留
+    s = reduceGlobal(s, { event: 'task_update', data: update({ task_id: 'ended-offline' }) });
     s = reduceGlobal(s, { event: 'snapshot', data: { tasks: [update({ task_id: 't2' })], status: status() } }, 500);
     expect(Object.keys(s.updates).sort()).toEqual(['t1', 't2']);
     expect(s.lastError).toBeNull();
@@ -57,6 +58,11 @@ describe('reduceGlobal (GET /stream)', () => {
 });
 
 describe('mergeTaskSummaries', () => {
+  it('keeps the running poll when an older accepted frame remains cached', () => {
+    const running = summary({ status: 'running' });
+    expect(mergeTaskSummaries([running], { t1: update({ status: 'accepted' }) })).toEqual([running]);
+  });
+
   it('overlays live updates, keeps terminal list entries and appends unseen tasks', () => {
     const merged = mergeTaskSummaries(
       [summary(), summary({ task_id: 'done', status: 'succeeded', ended_at: '2026-12-07T10:00:05Z' })],
@@ -138,7 +144,13 @@ describe('httpTopologySource (GET /topics/{topic}/graph)', () => {
         { task_id: 't', node_run_id: 'r2', node_key: 'express', parent_run_ids: ['r1'], status: 'succeeded', started_at: '2026-12-07T10:00:01Z', ended_at: '2026-12-07T10:00:02Z' },
       ],
     });
-    const model = buildTaskGraph(record, [], toStaticTopology(graph), Date.parse('2026-12-07T10:00:03Z'));
+    const topology = toStaticTopology({ ...graph, snapshot_id: 'revision-4' });
+    for (const id of ['revision-3', undefined]) {
+      const historical = buildTaskGraph(record, [], admittedTopology(topology, record.topic, id));
+      expect(historical.nodes.map(node => node.key)).toEqual(['triage', 'express']);
+      expect(historical.nodes.every(node => node.agentSummary === null)).toBe(true);
+    }
+    const model = buildTaskGraph(record, [], admittedTopology(topology, record.topic, 'revision-4'), Date.parse('2026-12-07T10:00:03Z'));
     const byKey = Object.fromEntries(model.nodes.map((n) => [n.key, n]));
     expect(byKey.manual.status).toBe('skipped');
     expect(byKey.express.agentName).toBe('shipping');

@@ -126,7 +126,7 @@ openai_proxy = "http://127.0.0.1:11081"
 
 Origin 存在时必须是精确的 `http(s)://127.0.0.1:<port>`，协议取实际连接；不接受其他端口、`localhost`、`null`、用户信息、路径、查询串或重复头。Sec-Fetch-Site 存在时只能是单个 `same-origin`，两种信号冲突时拒绝。跨站 Origin、伪造 Host、无浏览器信号的普通无令牌请求均返回 `401 UNAUTHORIZED`，响应保留 `WWW-Authenticate: Bearer`。
 
-该通道适用于直接访问服务同源地址。不同端口的 Vite 开发代理仍使用既有 Bearer 与终端票据方式。当前前端仍发送 Bearer；页面自动免令牌连接属于后续前端任务，本节描述服务端已支持的能力。[鉴权契约测试](../../tests/test_service_auth.py)覆盖真实 HTTP/SSE、无令牌提交与重载、跨站与伪造请求拒绝、传输层约束及 Bearer 兼容性。
+该通道适用于直接访问服务同源地址。不同端口的 Vite 开发代理仍使用既有 Bearer 与终端票据方式。通过服务同源地址打开观测台时，页面直接连接；显式填写令牌后才发送 Bearer。[鉴权契约测试](../../tests/test_service_auth.py)覆盖真实 HTTP/SSE、无令牌提交与重载、跨站与伪造请求拒绝、传输层约束及 Bearer 兼容性。
 
 ## DEPLOY-008 内嵌 pi 终端
 
@@ -160,7 +160,7 @@ WebSocket 只接受 JSON `{"type":"input","data":"..."}` 或 `{"type":"resize","
 
 WebSocket 断开不终止进程；运行期间始终缓冲最近 256 Ki 字符输出，换票重连或接管时回放，缓冲在冷恢复或服务重启后重新开始。连接处理器被取消时仍须清除自身的连接归属，旧连接的迟到清理不得影响已经接管的新连接。输入、输出、尺寸调整与新连接更新活跃时间，心跳不更新；空闲超过 24 小时停止进程，计时按约一秒周期检查。用户显式停止、容量淘汰、进程自行退出或服务关闭同样将记录转为 `stopped`。服务退出先关闭终端 WebSocket，再排空运行库；强制杀死整个服务不属于正常关闭保障。进程终止不代表后台任务已取消，须在全景观测台核对在途任务。持久化只使用 JSON 清单，不增加 SQLite 表，保持 `PRAGMA user_version = 1`。
 
-上述列表、恢复和停止均为后端能力；当前前端仍提供原有创建、换票和删除面板入口，卸载仍会发出删除请求。刷新保活、历史管理与接管提示的界面适配由 V1.1-03 交付，不能将单纯断开 WebSocket 与当前页面卸载行为等同。
+工作台提供会话列表、精确恢复、停止和移除操作。刷新或关闭页面仅断开 WebSocket，托管进程继续运行。页面重连与标签页接管见[观测台规范](observatory-ui.md)。
 
 [终端契约测试](../../tests/test_service_terminal.py)用真实 PTY 验证连接、生命周期和清单，并用锁定版本 pi 1.7.0 与服务内本地模型替身验证同目录双会话交错提交、跨隔离目录分叉后恢复、长 Topic 关联及原文件缺失。安装桥接目录的 npm 依赖后可运行 `python -m pytest -q tests/test_service_terminal.py -k real_pi_pty`。完整使用入口见[pi 多轮工作流](agent-workflow-usage.md#6-通过-pi-运行多轮工作流)。
 
@@ -347,7 +347,7 @@ SSE 使用 UTF-8，每帧以空行分隔，JSON 位于单行 `data:`。它是已
 
 `task_service` 可通过 [static_ui.py](../../task_service/static_ui.py) 在根路径 `/` 及非 API 的 SPA 路由上托管预构建的观测台静态产物（含 `index.html`）。仅托管和查看观测台无需 Node.js；使用内嵌终端时需要上述 pi 宿主运行环境：
 
-- **产物发现顺序**：依次检查 `service.toml` 的可选 `ui_dist_dir`（相对配置文件目录解析，仅启动时生效）、环境变量 `TASK_UI_DIST_DIR`，以及发布目录同级的 `ui_dist/`（通过 `deploy/install.py --ui-dist <目录>` 复制，或安装时自动复制源码检出目录中已存在的 `frontend/dist/`）。
+- **产物发现顺序**：依次检查 `service.toml` 的可选 `ui_dist_dir`（相对配置文件目录解析，仅启动时生效）、环境变量 `TASK_UI_DIST_DIR`，以及已安装发布目录内与 `venv/` 同级的 `ui_dist/`。启动器、前台和 systemd 使用相同的发现顺序。安装器从 `--ui-dist <目录>` 或源码检出目录已有的 `frontend/dist/` 复制产物。
 - **纯 API 回退**：未配置且未找到含 `index.html` 的静态目录时，服务正常以纯 API 模式启动，不影响既有部署与接口行为。
 - **鉴权与路由隔离**：仅在静态托管启用时对非保留 API 前缀（`/health`、`/tasks`、`/agents`、`/topics`、`/status`、`/stream`、`/admin`、`/terminal`、`/ws`）的 `GET` / `HEAD` 请求开放静态资源与 SPA 回退；`/health` 保持公开，指定终端 WebSocket 握手使用一次性票据，其余 API 路径及非 `GET` / `HEAD` 请求使用[统一鉴权](#deploy-009-本机同源访问与鉴权)与既有错误码，已鉴权的未知 API 子路径返回 404，绝不回退至 `index.html`；静态文件读取校验规范路径归属 `ui_dist` 根目录以阻止路径穿越。[部署回归测试](../../tests/test_deployment.py)覆盖静态托管、SPA 回退、路径穿越防护、API 鉴权隔离及缺失产物纯 API 回退。
 

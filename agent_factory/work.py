@@ -51,8 +51,9 @@ def make_work(kind, request, step_index, config) -> WorkSpec:
 class WorkExecutor:
     """Own live clients separately from the JSON transport boundary."""
 
-    def __init__(self, *, model=None, tools=(), config=None, state=None, model_settings=None):
+    def __init__(self, *, model=None, tools=(), config=None, state=None, model_settings=None, sync_model=False):
         self.model = model
+        self.sync_model = sync_model
         self.tools = list(tools)
         self.config = dict(config or {})
         self.state = state if state is not None else {}
@@ -78,7 +79,21 @@ class WorkExecutor:
 
     def is_blocking(self, spec: WorkSpec) -> bool:
         if spec["kind"] == "model":
-            return type(self.model)._agenerate in (BaseChatModel._agenerate, SimpleChatModel._agenerate)
+            model_type = type(self.model)
+            if model_type._agenerate in (BaseChatModel._agenerate, SimpleChatModel._agenerate):
+                return True
+            if self.sync_model:
+                # The supported OpenAI adapter owns separate reusable HTTP clients.
+                # Custom models may implement only the async side in practice.
+                try:
+                    from langchain_openai import ChatOpenAI
+                except ModuleNotFoundError as exc:
+                    if exc.name != "langchain_openai":
+                        raise
+                else:
+                    return (model_type._generate is ChatOpenAI._generate
+                            and model_type._agenerate is ChatOpenAI._agenerate)
+            return False
         tool = self.get_tool(spec["request"]["name"])
         if tool is None:
             return False

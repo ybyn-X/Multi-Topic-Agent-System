@@ -9,6 +9,10 @@ export interface TopicGraphReader {
   getTopicGraph(topic: string, signal?: AbortSignal): Promise<TopicGraph>;
 }
 
+export function admittedTopology(topology: StaticTopology | null | undefined, topic: string | undefined, snapshotId: unknown) {
+  return topology?.snapshot_id && topology.topic === topic && topology.snapshot_id === snapshotId ? topology : null;
+}
+
 export function toStaticTopology(graph: TopicGraph): StaticTopology {
   return {
     topic: graph.topic,

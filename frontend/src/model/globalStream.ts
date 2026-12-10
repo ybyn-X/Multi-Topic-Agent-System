@@ -27,7 +27,7 @@ export function reduceGlobal(state: GlobalStreamState, frame: GlobalStreamFrame,
   switch (frame.event) {
     case 'snapshot': {
       // 重连后的快照只含活跃任务：保留此前已知的终态摘要，覆盖活跃项
-      const updates = { ...state.updates };
+      const updates = Object.fromEntries(Object.entries(state.updates).filter(([, task]) => isTerminal(task.status)));
       for (const task of frame.data.tasks ?? []) updates[task.task_id] = task;
       return { status: frame.data.status ?? state.status, statusAt: frame.data.status ? now : state.statusAt, updates: prune(updates), lastError: null };
     }
@@ -53,7 +53,7 @@ export function mergeTaskSummaries(page: TaskSummary[], updates: Record<string, 
   const merged = page.map((task) => {
     seen.add(task.task_id);
     const update = updates[task.task_id];
-    if (!update) return task;
+    if (!update || (task.status === 'running' && update.status === 'accepted')) return task;
     // A terminal list record must not lose its final node evidence to polling,
     // nor inherit an older running snapshot's health or node states.
     if (isTerminal(task.status)) return isTerminal(update.status) && update.status === task.status

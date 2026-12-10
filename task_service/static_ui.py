@@ -1,6 +1,7 @@
 """Optional static asset hosting for the prebuilt observatory frontend."""
 import os
 from pathlib import Path
+import sys
 
 from aiohttp import web
 
@@ -20,6 +21,9 @@ def is_api_path(path: str) -> bool:
 def resolve_ui_dist(configured: Path | None = None, *, default_ui_dist: Path | None = None) -> Path | None:
     """Resolve an existing prebuilt frontend dist directory containing index.html, or None."""
     env_dir = os.environ.get("TASK_UI_DIST_DIR", "").strip()
+    environment = Path(sys.prefix)
+    if default_ui_dist is None and environment.name == "venv" and (environment.parent / "REVISION").is_file():
+        default_ui_dist = environment.parent / "ui_dist"
     candidates = [
         configured,
         Path(env_dir).expanduser().resolve() if env_dir else None,

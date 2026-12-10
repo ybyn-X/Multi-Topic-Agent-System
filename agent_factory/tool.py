@@ -1,6 +1,7 @@
 """Build the tools explicitly declared by an agent."""
 
 from collections.abc import Mapping
+from inspect import iscoroutinefunction
 from typing import Any, TypeAlias
 
 from langchain_core.tools import BaseTool, StructuredTool
@@ -36,8 +37,9 @@ def load_tool(name: str, spec: str | Mapping[str, Any]) -> ToolImplementation:
         return implementation.model_copy(update={"name": name, "tags": tags})
     if not callable(implementation):
         raise TypeError(f"tools.{name} must reference a callable, BaseTool or tool dict")
+    function = {"coroutine": implementation} if iscoroutinefunction(implementation) else {"func": implementation}
     return StructuredTool.from_function(
-        implementation,
+        **function,
         name=name,
         description=implementation.__doc__ or f"Tool {name}",
         tags=[CONFIGURED_TOOL_TAG],
