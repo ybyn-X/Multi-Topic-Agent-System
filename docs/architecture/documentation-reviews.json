@@ -53,35 +53,34 @@
       "rule": "workflow-runtime",
       "base": "baab13e0c22ed9804b1e51d8c84137e4e084ae9e",
       "sources": {
-        "tests/workflows/test_15_inspections.py": "6dab8ce1aa21fba27377f5e2bef863fff6cf381a50295b906a5719685ab60303",
+        "tests/workflows/test_15_inspections.py": "59834c1ac47c878bb373449cfda3d5dc37630c6561e9186bf92649b4c873978a",
         "workflow_runtime/evaluation_receipt.py": "5edf9fe22439816843bf5c79fd2504660dca4de16c4a6c2560b29e3f927a87eb",
-        "workflow_runtime/evidence.py": "069fb93182b6ad77b43d7d0dffdc0f641803b7f26f6ef7b72d6e8e2c587a64f2",
-        "workflow_runtime/inspection.py": "e7aebb2d0468357010d374df91b68ec36c0235ee97e8850eb66d0d1938a5429f",
-        "workflow_runtime/inspection_events.py": "ca1033692bacc77e60268f1ae37c055c6e6dcd0f2b6ec3c36da86d08cd8adc39"
+        "workflow_runtime/evidence.py": "075ae0b5f6fa76e8dc6a56380b406ef8423d20eb70ec6992baaa5ab65a61cf56",
+        "workflow_runtime/inspection.py": "4a30c58487e37816e46978dccd1d1f77cd6204e341a4fa24ba4c006d29c89230",
+        "workflow_runtime/inspection_events.py": "28f72e15baf2b66e972e6def127d19b3c895cdd98ee4369850ee6224f400fb58"
       },
       "documents": {
         "docs/architecture/task-runtime.md": "59336a2734fbbf450a1514420b1a2ba4c6cf0778e02d12733c1c21be7835647d",
         "docs/domains/workflow.md": "cddb573d455dde3ed0db95432c6940c0ee0e388ceb76b989ef537f03297ae80c",
         "docs/specs/task-execution.md": "033a110071ab8cc55648afae682a7f88224ce93f8e7a5cfa4b1f700ad3ab36a0"
       },
-      "reason": "核对终态转换、独占写宿主与 AgentFactory/StepEngine 组装仍使用原有接口；监察在独立宿主内固定配置副本，在归属本节点的任务失败提交后补读证据。复核公开回执函数复用及模型白盒文本投影均由事件层承担，不改变任务结果、资源准入和领域对象。专项覆盖实际模型输入输出、适配器失败时序及运行中配置替换。"
+      "reason": "已核对实际模型调用、源运行证据与调查存储。公开投影在异常摘要截取前和监察消息组装前执行，当前业务错误、历史诊断及工作区配置隔离均走原有受理/节点/终态接口。调查受理触发身份与结论一致，公开坐标字段按现有运行规范选择；原领域对象、工作流输入输出和宿主层次适用。"
     },
     {
       "rule": "workflow-runtime",
-      "base": "c2e63654904371ebbbb016ad1019810f3078ef94",
+      "base": "3fb32c63a4cea1b2ca624feec52f9e7e0bc83b46",
       "sources": {
-        "tests/workflows/test_15_inspections.py": "6dab8ce1aa21fba27377f5e2bef863fff6cf381a50295b906a5719685ab60303",
-        "workflow_runtime/evaluation_receipt.py": "5edf9fe22439816843bf5c79fd2504660dca4de16c4a6c2560b29e3f927a87eb",
-        "workflow_runtime/evidence.py": "069fb93182b6ad77b43d7d0dffdc0f641803b7f26f6ef7b72d6e8e2c587a64f2",
-        "workflow_runtime/inspection.py": "e7aebb2d0468357010d374df91b68ec36c0235ee97e8850eb66d0d1938a5429f",
-        "workflow_runtime/inspection_events.py": "ca1033692bacc77e60268f1ae37c055c6e6dcd0f2b6ec3c36da86d08cd8adc39"
+        "tests/workflows/test_15_inspections.py": "59834c1ac47c878bb373449cfda3d5dc37630c6561e9186bf92649b4c873978a",
+        "workflow_runtime/evidence.py": "075ae0b5f6fa76e8dc6a56380b406ef8423d20eb70ec6992baaa5ab65a61cf56",
+        "workflow_runtime/inspection.py": "4a30c58487e37816e46978dccd1d1f77cd6204e341a4fa24ba4c006d29c89230",
+        "workflow_runtime/inspection_events.py": "28f72e15baf2b66e972e6def127d19b3c895cdd98ee4369850ee6224f400fb58"
       },
       "documents": {
         "docs/architecture/task-runtime.md": "59336a2734fbbf450a1514420b1a2ba4c6cf0778e02d12733c1c21be7835647d",
         "docs/domains/workflow.md": "cddb573d455dde3ed0db95432c6940c0ee0e388ceb76b989ef537f03297ae80c",
         "docs/specs/task-execution.md": "033a110071ab8cc55648afae682a7f88224ce93f8e7a5cfa4b1f700ad3ab36a0"
       },
-      "reason": "核对终态转换、独占写宿主与 AgentFactory/StepEngine 组装仍使用原有接口；监察在独立宿主内固定配置副本，在归属本节点的任务失败提交后补读证据。复核公开回执函数复用及模型白盒文本投影均由事件层承担，不改变任务结果、资源准入和领域对象。专项覆盖实际模型输入输出、适配器失败时序及运行中配置替换。"
+      "reason": "已核对实际模型调用、源运行证据与调查存储。公开投影在异常摘要截取前和监察消息组装前执行，当前业务错误、历史诊断及工作区配置隔离均走原有受理/节点/终态接口。调查受理触发身份与结论一致，公开坐标字段按现有运行规范选择；原领域对象、工作流输入输出和宿主层次适用。"
     }
   ]
 }

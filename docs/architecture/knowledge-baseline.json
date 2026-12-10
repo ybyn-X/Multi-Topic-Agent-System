@@ -1,9 +1,9 @@
 {
   "schema_version": 1,
   "review": {
-    "at_utc": "2026-12-10T16:12:54+00:00",
-    "note": "在已合入混合节点的 main@baab13e 上重放监察提交 6350c0a。复核程序节点失败、受理快照、监察查询以及共用运行和部署说明。保留原变更与受审文档范围，按本提交的源文件绑定复核记录。",
-    "git_head_at_review": "c2e63654904371ebbbb016ad1019810f3078ef94"
+    "at_utc": "2026-12-10T16:13:02+00:00",
+    "note": "在已合入混合节点的 main@baab13e 上重放监察提交 a77a70f。复核程序节点失败、受理快照、监察查询以及共用运行和部署说明。保留原变更与受审文档范围，按本提交的源文件绑定复核记录。",
+    "git_head_at_review": "3fb32c63a4cea1b2ca624feec52f9e7e0bc83b46"
   },
   "files": {
     ".gitattributes": "d60f352d0db1404c70afb4bb8b2ca3fd1c610572aa40720e8a0b7baa7885418c",
@@ -51,7 +51,7 @@
     "docs/architecture/adr/README.md": "0bc6cdedb2dc4434cdf66a0384e2fedca1d4dd7cb34332f364c9228509847b9d",
     "docs/architecture/adr/template.md": "51a0ec85a406386cd0bf70977492273601838adba82e98feb4469b866e056825",
     "docs/architecture/documentation-map.json": "0325ad13189da91e2ce2eb0fa4e4ff532e0d734922787051f387c00c4d5a6224",
-    "docs/architecture/documentation-reviews.json": "59833ced6c18f2b4db7f95b982b651ade32cdeb3282f3814f8f59d3cf15bd599",
+    "docs/architecture/documentation-reviews.json": "c48d4b10586d9bf3b130733d41c01d8d9685673b8b0a9b59a228879d1e6e3bcd",
     "docs/architecture/documentation-sync.md": "b1776d79d1bfebf9ec8ce47226e2dc5314baf0f87c23f60f294e475fd339d00d",
     "docs/architecture/import-layers.toml": "fe45814bee206656565e24cafb137c33c92039b3ba61078984fedb4483b9739c",
     "docs/architecture/knowledge-lifecycle.md": "77c4393fecdc0d8679f4d2d15a824cf8c55e5f0f6ab310e6c5fa6e9c37f08537",
@@ -92,7 +92,7 @@
     "docs/specs/agent-contract.md": "65f99b86dbc2f6977a72e5c91e738b68eefe3a5463857a42f78f2b7b8edb2500",
     "docs/specs/agent-workflow-usage.md": "60b73dd5bbc59d3c83d5675c97f54ef60af1beb76f2aee276a9fc67ff9085ee2",
     "docs/specs/deployment.md": "12db1e31e5a2c04386a2c85df32f413be3f79e80f9b53c5c6ad83aaf0607905e",
-    "docs/specs/event-query.md": "6a34976ee306f630337cbbe7d3c83075af264d685a6a393b996b118aa1e076d3",
+    "docs/specs/event-query.md": "edefc6670f863a9614a2004a15b1d0cc7330586730f222abee598bde7f2aaa4e",
     "docs/specs/knowledge-cli.md": "eaf8ad0db33e8625ce2ea98376e810151fa4ef9c14c4d377c9c9f44b396fa34d",
     "docs/specs/observatory-ui.md": "9791c91f73d756d2242c59fb61bb868453c328725504ec3cf9f650acd46ab6c6",
     "docs/specs/resource-limits.md": "6a0a384979d5355c356d05b0b88dae002a03c7853a964fe4fbf0fa57093287c4",
@@ -229,7 +229,7 @@
     "tests/workflows/test_12_list_tasks.py": "dc8fa046e51642a232b5af99bd30670ce889978e3a35ee2b1982bdbe5f9baa2a",
     "tests/workflows/test_13_execution_protection.py": "b86462dc6fc302d879fd568974162ba59bbf51336494d0be8c3c91e3022d9227",
     "tests/workflows/test_14_whitebox_steps.py": "4277104568536cff8ef9f78eab58bb1691e41bf977a3ef495c330a5cb8f7f5a4",
-    "tests/workflows/test_15_inspections.py": "6dab8ce1aa21fba27377f5e2bef863fff6cf381a50295b906a5719685ab60303",
+    "tests/workflows/test_15_inspections.py": "59834c1ac47c878bb373449cfda3d5dc37630c6561e9186bf92649b4c873978a",
     "tools/__init__.py": "e5245198b5f6240680cd22bf26688dcc3b4bc36953695902d474cb1252d25ea6",
     "tools/filesystem.py": "24a842c9cb67c59c9e87bddcccf7204384b1b44be7e56bb184dbf09df940e590",
     "tools/shell.py": "46593103ddde9fb2983e5d2603544297cf26989e540a862e3692ab7d6b16cd46",
@@ -245,10 +245,10 @@
     "workflow_runtime/dispatch.py": "0f694f2d10357aab113a5c45cf72d1ecea318bc5f5c9fcec0899babfcb19f26e",
     "workflow_runtime/evaluation.py": "3beae3d1fd916b50674a960b9dc55820a1a38cdb7c2d4a068fb235ec9273b9ec",
     "workflow_runtime/evaluation_receipt.py": "5edf9fe22439816843bf5c79fd2504660dca4de16c4a6c2560b29e3f927a87eb",
-    "workflow_runtime/evidence.py": "069fb93182b6ad77b43d7d0dffdc0f641803b7f26f6ef7b72d6e8e2c587a64f2",
+    "workflow_runtime/evidence.py": "075ae0b5f6fa76e8dc6a56380b406ef8423d20eb70ec6992baaa5ab65a61cf56",
     "workflow_runtime/host.py": "efd220859865b3e3e0a0e46d09e439b1ace73d5d0cfdae26931f362ec3f988a3",
-    "workflow_runtime/inspection.py": "e7aebb2d0468357010d374df91b68ec36c0235ee97e8850eb66d0d1938a5429f",
-    "workflow_runtime/inspection_events.py": "ca1033692bacc77e60268f1ae37c055c6e6dcd0f2b6ec3c36da86d08cd8adc39",
+    "workflow_runtime/inspection.py": "4a30c58487e37816e46978dccd1d1f77cd6204e341a4fa24ba4c006d29c89230",
+    "workflow_runtime/inspection_events.py": "28f72e15baf2b66e972e6def127d19b3c895cdd98ee4369850ee6224f400fb58",
     "workflow_runtime/journal.py": "d324a855a567ff08579fe8290b49e6f0896b72d87c8514a416dce48f83b8e814",
     "workflow_runtime/lifecycle.py": "0b0391d6d9f76783be484edfc8d56654bc2f6ab08de9f26f2c774ba33d035180",
     "workflow_runtime/ownership.py": "9a0fedb2fbf4f9c610c965ffa02f17e1731680611287473ca2a38f53cac40d71",

@@ -14,6 +14,7 @@ from agent_factory.factory import DEFAULT_CONFIG_DIR
 from examples.inspect_failures import SampleModel, demonstrate
 from examples.single_node_workflow import echo_definition
 from workflow_runtime import RuntimePolicies, WorkflowError, open_runtime
+from workflow_runtime.evidence import EvidenceRedactor
 from workflow_runtime.inspection import open_inspector
 from workflow_runtime.inspection_events import InspectionReader, reject_quality
 from workflow_runtime.journal import Event, RunContext
@@ -269,4 +270,76 @@ def test_open_consumer_pins_the_validated_configuration(tmp_path, change):
         with pytest.raises(ValueError, match='only its model and prompt'):
             async with open_inspector(source, audit, policies=policies):
                 pytest.fail('restart admitted a configuration with additional capabilities')
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize('historical', [False, True], ids=['new-tool-failure', 'replayed-legacy-diagnostic'])
+def test_tool_failure_public_facts_reach_the_actual_inspector(tmp_path, monkeypatch, historical):
+    source, audit = tmp_path / 'source', tmp_path / 'audit'
+    baseline = '{"revision":1,"revision":2}' if historical else 'sample-v1'
+    secret = 'diagnostic-canary'
+    detail = 'visible failure from carrier ' + json.dumps({'token': ['first', secret], 'marker': 'public'})
+    delivered = []
+
+    def shipping_fee(subtotal_yuan: int) -> str:
+        """Look up a sample shipping rate."""
+        raise RuntimeError(detail)
+
+    class CallShipping(SampleModel):
+        def _generate(self, messages, **kwargs):
+            call = dict(name='shipping_fee', id='sample-call', args={'subtotal_yuan': 100})
+            return ChatResult(generations=[ChatGeneration(message=AIMessage(content='', tool_calls=[call]))])
+
+    def inspect(messages):
+        case = json.loads(messages[-1].content)
+        delivered.append(case)
+        fact, = [item for item in case['evidence'] if item['kind'] == 'node.diagnostic']
+        return dict(decision='needs_input', reason=fact['failure_locator']['human_reason'],
+                    expected_behavior='', evidence_seqs=[fact['seq']])
+
+    async def run():
+        if historical:
+            # Preserve the partial masking produced by the legacy diagnostic writer.
+            old_reason = 'visible failure from carrier: ' + EvidenceRedactor(()).text(detail)
+            assert secret in old_reason
+            task, node = RunContext('source-task'), RunContext('source-task', 'source-node', 'reply')
+            async with open_runtime([], source) as runtime:
+                await runtime.lifecycle.accept(task, 'echo', metadata={'snapshot_id': baseline})
+                await runtime.lifecycle.start_task(task)
+                await runtime.lifecycle.start_node(node, [], False)
+                diag = await runtime.journal.emit(node, Event('node.diagnostic',
+                    {'failure_locator': {'unit': 'tools', 'human_reason': old_reason, 'raw_context': 'private-context'}}))
+                await runtime.lifecycle.end_node(node, 'failed')
+                await runtime.lifecycle.end_task(task, 'failed', failure={'code': 'NODE_FAILED', 'node_run_id': node.node_run_id})
+            task_id, run_id = task.task_id, node.node_run_id
+        else:
+            monkeypatch.setattr('tools.shipping.shipping_fee', shipping_fee)
+            async with open_runtime([echo_definition()], source,
+                                    policies=RuntimePolicies(model_factory=lambda _: CallShipping())) as runtime:
+                handle = await runtime.submit('echo', {'text': 'shipping'}, admission_metadata={'snapshot_id': baseline})
+                task_id = handle.task_id
+                record = await runtime.wait(task_id)
+                assert record.status == 'failed' and record.failure['reason'] == 'tool_error'
+                run_id = record.nodes[0].node_run_id
+                events = (await runtime.events(task_id, view='program')).events
+                diagnosis, = [item for item in events if item.kind == 'node.diagnostic']
+                error, = [item for item in events if item.kind == 'tool.error']
+                assert secret not in repr((diagnosis.payload, error.payload))
+                diag = diagnosis.seq
+        policies = RuntimePolicies(model_factory=lambda _: InspectCase(inspect=inspect))
+        async with open_inspector(source, audit, policies=policies) as worker:
+            investigation, = await worker.consume()
+        case, = delivered
+        assert secret not in repr(case) and 'private-context' not in repr(case) and 'visible failure' in repr(case)
+        assert case['trigger']['task_id'] == task_id and case['trigger']['node_run_id'] == run_id
+        assert case['trigger']['snapshot_id'] == baseline
+        fact, = [item for item in case['evidence'] if item['seq'] == diag]
+        assert fact['node_run_id'] == run_id and fact['failure_locator']['unit'] == 'tools'
+        reader = InspectionReader(audit)
+        row, = await reader.investigations(task_id)
+        assert row['investigation_id'] == investigation and row['status'] == 'succeeded'
+        assert row['conclusion']['evidence_seqs'] == [diag]
+        assert row['trigger'] == row['conclusion']['trigger'] == case['trigger']
+        events = (await reader.events(investigation, view='program')).events
+        assert secret not in repr((row, events))
     asyncio.run(run())

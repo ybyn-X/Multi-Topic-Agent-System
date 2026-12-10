@@ -23,12 +23,15 @@ from .sqlite_store import DATABASE
 
 def inspection_definition(redactor):
     def prepare(inputs):
-        case = inputs['case']
-        # A reconnected consumer can replay a rejection from an older journal.
-        for fact in case['evidence']:
-            if fact['kind'] == 'quality.rejected':
-                for field in ('criterion', 'observation'):
-                    fact[field] = public_receipt(fact[field], redactor)
+        source = inputs['case']
+        # Keep opaque correlation fields in their admitted form. Project the
+        # payload of every fact, including records produced by older hosts.
+        evidence = [
+            {field: redactor.value(value, structured_text=field not in ('seq', 'kind', 'node_run_id'))
+             for field, value in fact.items()}
+            for fact in source['evidence']
+        ]
+        case = {'trigger': redactor.value(source['trigger']), 'evidence': evidence}
         return {'case': case, 'messages': [('user', json.dumps(case, ensure_ascii=False))]}
 
     def conclude(state):

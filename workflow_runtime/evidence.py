@@ -117,10 +117,13 @@ def _message_texts(message):
                 yield block['url']
 
 
+PUBLIC_LOCATOR_FIELDS = ('unit', 'arch_layer', 'code_location', 'human_reason', 'error_type', 'upstream_status')
+
+
 def failure_locator(error, *, unit, resource='io', redactor):
     """Stable source coordinates and a public explanation, never exception arguments."""
     code = getattr(error, 'code', None)
-    detail = redactor.text(str(error))
+    detail = redactor.public_text(str(error))
     lowered = detail.lower()
     status = getattr(error, 'status_code', None)
     if status is None:
@@ -158,8 +161,8 @@ def failure_locator(error, *, unit, resource='io', redactor):
         trace = trace.tb_next
     adapter = 'llm_adapter' if unit == 'model' else 'tool_adapter' if unit == 'tools' else unit
     layers = ['step_engine', resource + '_scheduler', adapter] if unit in ('model', 'tools') else ['agent_factory', adapter]
-    result = {'unit': unit, 'arch_layer': layers, 'code_location': redactor.text(location),
-              'human_reason': redactor.text(reason), 'error_type': redactor.text(type(error).__name__)}
+    result = {'unit': unit, 'arch_layer': layers, 'code_location': redactor.public_text(location),
+              'human_reason': redactor.public_text(reason), 'error_type': redactor.public_text(type(error).__name__)}
     if type(status) is int:
         result['upstream_status'] = status
     return result
@@ -318,7 +321,7 @@ class NodeEvidence:
             self._contexts[payload['work_id']] = payload
             return
         if kind == 'agent.failure':
-            self._agent_failure = self.redactor.value(payload)
+            self._agent_failure = self.redactor.value(payload, structured_text=True)
             self._units[payload.get('unit', 'middleware')] = 'failed'
             return
         step = payload.get('step_index')
@@ -328,7 +331,7 @@ class NodeEvidence:
             return
         call_ref = self.redactor.call_ref(payload.get('call_ref'))
         layer = 'tool' if kind.startswith('tool.') else 'model'
-        data = self.redactor.value(payload, structured_text=kind == 'model.output')
+        data = self.redactor.value(payload, structured_text=kind in ('model.output', 'model.error', 'tool.error'))
         if call_ref is not None:
             data['call_ref'] = call_ref
         if kind == 'tool.error':
@@ -349,8 +352,7 @@ class NodeEvidence:
         if error is not None:
             observed = self.failure_details(error) or {}
             locator = failure_locator(error, unit=unit or observed.get('unit', 'middleware'), redactor=self.redactor)
-            locator.update({key: observed[key] for key in ('unit', 'arch_layer', 'code_location', 'human_reason',
-                                                          'error_type', 'upstream_status') if key in observed})
+            locator.update({key: observed[key] for key in PUBLIC_LOCATOR_FIELDS if key in observed})
             self._units[locator['unit']] = 'failed'
         queue_ns = sum(item.get('queue_ns') or 0 for item in self._work.values())
         complete = all(item.get('execution_ns') is not None for item in self._work.values())

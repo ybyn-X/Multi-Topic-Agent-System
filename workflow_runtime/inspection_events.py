@@ -5,7 +5,7 @@ import re
 
 from .contracts import WorkflowError
 from .evaluation_receipt import public_receipt
-from .evidence import EvidenceRedactor
+from .evidence import PUBLIC_LOCATOR_FIELDS, EvidenceRedactor
 from .journal import Event, RunContext, prepare_event_write
 from .sqlite_store import WorkflowReader
 
@@ -115,6 +115,10 @@ class InspectionReader(WorkflowReader):
                     if keys := _PUBLIC_FIELDS.get(event['kind']):
                         details = json.loads(event['payload'])
                         facts.update({key: details[key] for key in keys if key in details})
+                        if 'failure_locator' in facts:
+                            locator = facts['failure_locator']
+                            facts['failure_locator'] = ({key: locator[key] for key in PUBLIC_LOCATOR_FIELDS if key in locator}
+                                                        if isinstance(locator, dict) else None)
                     if event['kind'] == 'evaluation.succeeded':
                         receipt, = db.execute('SELECT evaluation_receipt FROM tasks WHERE task_id=?',
                                               (row['task_id'],)).fetchone()
