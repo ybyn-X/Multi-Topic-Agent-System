@@ -1,9 +1,13 @@
 """Project credential values before an evaluator's public text leaves the host."""
+from __future__ import annotations
+
 import json
 import re
+from typing import TYPE_CHECKING
 
 from .definition import encode_json
-from .evidence import EvidenceRedactor
+if TYPE_CHECKING:
+    from .evidence import EvidenceRedactor
 
 
 _DECODER = json.JSONDecoder()

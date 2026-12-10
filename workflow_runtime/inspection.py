@@ -6,12 +6,15 @@ from dataclasses import replace
 import json
 import os
 from pathlib import Path
+from shutil import copyfile
+from tempfile import TemporaryDirectory
 
 from agent_factory import AgentFactory
 from agent_factory.factory import DEFAULT_CONFIG_DIR
 
 from .definition import NodeSpec, RuntimePolicies, WorkflowDefinition
 from .dispatch import RuntimeLimits
+from .evaluation_receipt import public_receipt
 from .evidence import EvidenceRedactor
 from .inspection_events import CASE_PAGE_SIZE, InspectionReader
 from .runtime import open_runtime
@@ -21,6 +24,11 @@ from .sqlite_store import DATABASE
 def inspection_definition(redactor):
     def prepare(inputs):
         case = inputs['case']
+        # A reconnected consumer can replay a rejection from an older journal.
+        for fact in case['evidence']:
+            if fact['kind'] == 'quality.rejected':
+                for field in ('criterion', 'observation'):
+                    fact[field] = public_receipt(fact[field], redactor)
         return {'case': case, 'messages': [('user', json.dumps(case, ensure_ascii=False))]}
 
     def conclude(state):
@@ -47,7 +55,8 @@ def inspection_definition(redactor):
         if decision == 'repairable' and case['trigger']['kind'] == 'node.failed':
             if not any(item.get('failure_locator') or item.get('code') for item in case['evidence']):
                 decision, reason = 'needs_input', 'Supply a diagnostic or attributed failure for this node.'
-        return {'decision': decision, 'reason': redactor.text(reason), 'expected_behavior': redactor.text(expected),
+        return {'decision': decision, 'reason': public_receipt(reason, redactor),
+                'expected_behavior': public_receipt(expected, redactor),
                 'evidence_seqs': sorted(set(cited)), 'trigger': case['trigger']}
 
     node = NodeSpec('inspect', 'inspector', prepare, conclude)
@@ -100,6 +109,19 @@ class InspectionConsumer:
             return created
 
 
+def _pin_inspector(source, snapshot):
+    """Validate the same private configuration files that every admission will use."""
+    agent = Path('agents', 'inspector')
+    (snapshot / agent).mkdir(parents=True)
+    for filename in ('config.toml', 'SOUL.md'):
+        copyfile(source / agent / filename, snapshot / agent / filename)
+    if (source / 'defaults.toml').is_file():
+        copyfile(source / 'defaults.toml', snapshot / 'defaults.toml')
+    inspector = AgentFactory(config_dir=snapshot).describe('inspector')
+    if inspector.tools or inspector.middleware or inspector.skills:
+        raise ValueError('inspector must use only its model and prompt')
+
+
 @asynccontextmanager
 async def open_inspector(source_dir, state_dir, *, policies=None):
     """Own one inspection ledger. The source runtime may be online or stopped."""
@@ -114,14 +136,13 @@ async def open_inspector(source_dir, state_dir, *, policies=None):
         await ledger.check_ledger()
     policies = policies or RuntimePolicies(task_timeout_seconds=60, recursion_limit=3,
                                           sensitive_values=tuple(filter(None, [os.getenv('OPENAI_API_KEY')])))
-    if policies.config_dir is None:
-        policies = replace(policies, config_dir=DEFAULT_CONFIG_DIR / 'inspection')
-    inspector = AgentFactory(config_dir=policies.config_dir).describe('inspector')
-    if inspector.tools or inspector.middleware or inspector.skills:
-        raise ValueError('inspector must use only its model and prompt')
     definition = inspection_definition(EvidenceRedactor(policies.sensitive_values))
-    async with open_runtime([definition], state_path, RuntimeLimits(1, 1), policies) as runtime:
-        yield InspectionConsumer(InspectionReader(source_path), runtime, await ledger.investigations())
+    with TemporaryDirectory(prefix='inspector-config-') as temporary:
+        snapshot = Path(temporary)
+        _pin_inspector(policies.config_dir or DEFAULT_CONFIG_DIR / 'inspection', snapshot)
+        async with open_runtime([definition], state_path, RuntimeLimits(1, 1),
+                                replace(policies, config_dir=snapshot)) as runtime:
+            yield InspectionConsumer(InspectionReader(source_path), runtime, await ledger.investigations())
 
 
 async def _run(args):

@@ -8,6 +8,7 @@ import re
 from langchain_core.messages import AIMessage, BaseMessage, ToolMessage
 
 from .contracts import StoreUnavailable
+from .evaluation_receipt import public_receipt
 from .journal import Event, Journal, RunContext
 
 
@@ -73,16 +74,25 @@ class EvidenceRedactor:
         return ref
 
 
-    def value(self, value):
+    def public_text(self, text):
+        """Project structured message text before persisting whitebox evidence."""
+        try:
+            return public_receipt(text, self)
+        except (RecursionError, ValueError):
+            return '[REDACTED]'
+
+    def value(self, value, *, structured_text=False):
         """Project JSON data recursively; credential labels and literal secrets stay private."""
         if isinstance(value, str):
-            return self.text(value)
+            return self.public_text(value) if structured_text else self.text(value)
         if isinstance(value, dict):
-            return {self.text(str(key)): ('[REDACTED]' if self.is_credential_key(str(key))
-                                          else self.value(item)) for key, item in value.items()
-                    if key not in ('reasoning_content', 'reasoning', 'thinking')}
+            return {
+                self.text(str(key)): ('[REDACTED]' if self.is_credential_key(str(key))
+                                      else self.value(item, structured_text=structured_text))
+                for key, item in value.items() if key not in ('reasoning_content', 'reasoning', 'thinking')
+            }
         if isinstance(value, (list, tuple)):
-            return [self.value(item) for item in value
+            return [self.value(item, structured_text=structured_text) for item in value
                     if not isinstance(item, dict) or item.get('type') not in ('reasoning', 'thinking', 'redacted_thinking')]
         if value is None or type(value) in (bool, int, float):
             return value
@@ -200,7 +210,7 @@ class NodeEvidence:
             context = {**spec['request'], 'step_index': spec['step_index'], 'work_id': spec['work_id']}
         step = spec['step_index']
         context['delivery'] = 'pending'
-        await self.journal.emit(self.context, Event('step.context', self.redactor.value(context),
+        await self.journal.emit(self.context, Event('step.context', self.redactor.value(context, structured_text=True),
                                                    source='step_engine', layer='model',
                                                    round_id=step, work_id=spec['work_id']))
 
@@ -242,7 +252,7 @@ class NodeEvidence:
                 await self.guard.record_usage(self.context, self.journal, result.usage_metadata, step)
             entries = []
             for text in _text_parts(result):
-                if match := _PLAN.search(self.redactor.text(text)):
+                if match := _PLAN.search(self.redactor.public_text(text)):
                     entries.append(Event('model.plan', {'phase': 'output', 'summary': match[1][:256]},
                                          source='step_engine', layer='model', program=False, model=True, round_id=step))
             for call in result.tool_calls:
@@ -318,7 +328,7 @@ class NodeEvidence:
             return
         call_ref = self.redactor.call_ref(payload.get('call_ref'))
         layer = 'tool' if kind.startswith('tool.') else 'model'
-        data = self.redactor.value(payload)
+        data = self.redactor.value(payload, structured_text=kind == 'model.output')
         if call_ref is not None:
             data['call_ref'] = call_ref
         if kind == 'tool.error':

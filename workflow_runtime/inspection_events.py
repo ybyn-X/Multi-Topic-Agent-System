@@ -4,6 +4,7 @@ import json
 import re
 
 from .contracts import WorkflowError
+from .evaluation_receipt import public_receipt
 from .evidence import EvidenceRedactor
 from .journal import Event, RunContext, prepare_event_write
 from .sqlite_store import WorkflowReader
@@ -24,8 +25,11 @@ async def reject_quality(runtime, task_id, *, request_id, origin, criterion, obs
             or any(type(seq) is not int or not 0 < seq < 2**63 for seq in evidence_seqs)):
         raise WorkflowError('INVALID_REJECTION')
     redactor = EvidenceRedactor(runtime.policies.sensitive_values)
-    payload = dict(request_id=redactor.call_ref(request_id), origin=origin, criterion=redactor.text(criterion),
-                   observation=redactor.text(observation), evidence_seqs=sorted(set(evidence_seqs)))
+    try:
+        payload = dict(request_id=redactor.call_ref(request_id), origin=origin, criterion=public_receipt(criterion, redactor),
+                       observation=public_receipt(observation, redactor), evidence_seqs=sorted(set(evidence_seqs)))
+    except (RecursionError, ValueError) as exc:
+        raise WorkflowError('INVALID_REJECTION') from exc
 
     def commit(db):
         status = db.execute('SELECT status FROM tasks WHERE task_id=?', (task_id,)).fetchone()
@@ -86,7 +90,9 @@ class InspectionReader(WorkflowReader):
                     refs.extend(payload['evidence_seqs'])
                 else:
                     diagnostic = db.execute("""SELECT seq FROM events WHERE task_id=? AND node_run_id=?
-                                           AND kind='node.diagnostic' AND seq<? ORDER BY seq DESC LIMIT 1""",
+                                           AND kind='node.diagnostic' AND seq<?
+                                           AND json_type(payload,'$.failure_locator.human_reason')='text'
+                                           ORDER BY seq DESC LIMIT 1""",
                                             (row['task_id'], row['node_run_id'], row['seq'])).fetchone()
                     if not diagnostic and row['status'] in ('accepted', 'running'):
                         # Node and task terminal events commit separately. Revisit this
