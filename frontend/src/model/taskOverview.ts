@@ -1,7 +1,12 @@
 import type { ServiceClient } from '../api/client';
 import { isTerminal, type TaskRecord, type TaskSummary } from '../api/types';
 
+function programFailed(task: TaskRecord): boolean {
+  return task.failure?.code === 'PROGRAM_FAILED' && task.failure.stage === 'program';
+}
+
 export function workflowHealthy(task: TaskRecord): boolean {
+  if (programFailed(task)) return true;
   return !['orchestration', 'storage_host'].includes(task.failure_category ?? '')
     && !['input', 'output'].includes(task.failure?.stage ?? '');
 }
@@ -27,10 +32,12 @@ export function createOverviewFetcher(client: Pick<ServiceClient, 'listTasks' | 
             workflow_healthy: healthy,
             nodes: task.nodes.map((node) => {
               const status = node.status === 'running' ? task.status : node.status;
+              const reason = programFailed(task) && task.failure?.node_run_id === node.node_run_id
+                ? '程序节点执行失败' : '节点执行失败，展开查看根因';
               return {
                 node_key: node.node_key, node_run_id: node.node_run_id, status,
                 started_at: node.started_at, ended_at: node.ended_at,
-                ...(status === 'failed' ? { failure: { unit: null, human_reason: '节点执行失败，展开查看根因', impact: healthy ? 'task' as const : 'workflow' as const } } : {}),
+                ...(status === 'failed' ? { failure: { unit: null, human_reason: reason, impact: healthy ? 'task' as const : 'workflow' as const } } : {}),
               };
             }),
           });

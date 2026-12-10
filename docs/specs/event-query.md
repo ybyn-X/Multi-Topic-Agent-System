@@ -36,7 +36,7 @@ HTTP 服务通过 `GET /tasks/{id}/events` 原样返回 EventPage，并通过 `G
 
 ## EVENT-003 两种视图的含义
 
-- 程序节点沿用 node.started 和节点终态事件；启用限额时按同一 node_run_id 查询 stage 为 program 的 work.* 调度记录，程序执行本身不产生模型轮次。
+- 程序节点沿用 node.started 和节点终态事件；启用限额时按同一 node_run_id 查询 stage 为 program 的 work.* 调度记录，程序执行本身不产生模型轮次。节点诊断按工作标识合计已测得的排队和执行时间，`steps` 保持空数组。
 - program 描述程序执行。tool.result 保存工具结果的类型或规模等信息，不承诺保存完整原始产物；tool.error 说明程序出错，不自动证明模型收到了错误。
 - model.feedback 记录实际进入模型客户端调用的文本工具反馈，经脱敏后保存；同一条反馈也属于 program，两个视图中的 seq 相同。
 - 反馈被中间件裁剪后，只记录实际投递文本，不用原工具输出代替；工具执行后未继续调用客户端时，不伪造投递证据。命中模型缓存的请求不产生客户端投递证据。

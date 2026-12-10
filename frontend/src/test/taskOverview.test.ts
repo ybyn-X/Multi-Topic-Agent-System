@@ -28,6 +28,19 @@ describe('terminal overview hydration', () => {
     await fetcher(signal); expect(reads).toBe(13);
   });
 
+  it('attributes a program exception to its task on terminal hydration', async () => {
+    const record = task({ status: 'failed', failure_category: 'orchestration',
+      failure: { code: 'PROGRAM_FAILED', stage: 'program', node_run_id: 'r1' }, nodes: [node('read', 'r1', 'failed')] });
+    const fetcher = createOverviewFetcher({
+      async listTasks() { return { tasks: [record], next_cursor: null }; },
+      async getTask() { return record; },
+    });
+    const result = await fetcher(new AbortController().signal);
+    expect(result.tasks[0]).toMatchObject({ workflow_healthy: true,
+      nodes: [{ failure: { impact: 'task', human_reason: '程序节点执行失败' } }] });
+    expect(workflowHealthy({ ...record, failure: { code: 'PROGRAM_FAILED', stage: 'output' } })).toBe(false);
+  });
+
   it('retries failed identity reads and respects aborted connections', async () => {
     let calls = 0;
     const summary = { ...task({ status: 'failed' }), nodes: undefined };

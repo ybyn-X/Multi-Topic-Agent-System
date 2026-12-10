@@ -44,6 +44,8 @@ kernel 必须是可导入的同步顶层函数，参数有名称和类型注解�
 | execution_ns | 实际客户端或工具入口至返回；CPU 工作为核函数入口至返回，无法测得时为 null |
 | step_index | 白盒模型步编号；同一步中的工具工作沿用该编号，并通过各自 work_id 区分 |
 
+程序节点的 `work.finished` 带独立工作标识，即使没有模型轮次也计入节点累计值。没有排队时 `queue_ns` 为 0，未启用限额且没有测量时返回 null。
+
 这些值不表示模型服务商内部推理耗时；每次模型或工具工作有独立 work_id。SQLite 写入不占用上述 I/O 名额，写入失败仍遵守任务规范中的持久化约定。
 
 调度器提供只读瞬时容量快照（`IODispatch.snapshot()`、`CPUDispatch.snapshot()` 及 `WorkflowRuntime.resource_snapshot()`），返回当前 `active`、`queued`、`active_limit`、`queue_limit`；读取仅访问宿主事件循环内的瞬时计数，不抢调度锁、不阻塞准入或执行推进。未启用限额时 `resource_snapshot()` 对应项为 `None`。

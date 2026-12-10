@@ -1,7 +1,7 @@
 """Exercise trusted program registration, admission, accounting and failure isolation."""
 import asyncio
 from dataclasses import replace
-from threading import Event
+from threading import Event, local
 
 import pytest
 from aiohttp.test_utils import TestClient, TestServer
@@ -9,7 +9,9 @@ from aiohttp.test_utils import TestClient, TestServer
 from examples.mixed_nodes import mixed_topic
 from task_service.__main__ import RUNTIME, application
 from tests.test_service_topics import AUTH, topic_config
-from workflow_runtime import InputBinding, ProgramNode, RuntimeLimits, WorkflowDefinition, open_runtime
+from task_service.diagnostics import node_diagnostics
+from task_service.observability import _activity_summary
+from workflow_runtime import EdgeSpec, InputBinding, ProgramNode, RuntimeLimits, RuntimePolicies, WorkflowDefinition, open_runtime
 
 
 def test_registered_mixed_graph_through_http(tmp_path, monkeypatch):
@@ -52,6 +54,12 @@ def test_registered_mixed_graph_through_http(tmp_path, monkeypatch):
                         ('read', 'program', 'thread'), ('process', 'model', 'thread'), ('check', 'program', 'process')]
             assert [by_id[e.node_run_id] for e in events if e.kind == 'step.context'] == ['process']
             assert all(e.task_id == good for e in events)
+            for event in events:
+                if event.kind == 'work.finished' and event.payload['stage'] == 'program':
+                    detail = await (await client.get(f'/tasks/{good}/nodes/{event.node_run_id}/diagnostics')).json()
+                    assert detail['steps'] == []
+                    assert (detail['queue_ns'], detail['execution_ns']) == (
+                        event.payload['queue_ns'], event.payload['execution_ns'])
 
             def invalid():
                 return replace(mixed_topic(), programs={})
@@ -110,5 +118,186 @@ def test_cancel_blocking_program_and_drain_worker(tmp_path, limited):
             finally:
                 release.set()
         assert finished.is_set() and seen == ['first']
+
+    asyncio.run(scenario())
+
+
+def program_topic(program):
+    node = ProgramNode('read', 'read', (InputBinding('text', 'text'),), ('items',))
+    return WorkflowDefinition('sample', {'text': str}, (node,), lambda results: results['read'],
+                              programs={'read': program})
+
+
+@pytest.mark.parametrize('limited', [True, False])
+@pytest.mark.parametrize('async_program', [True, False])
+def test_reused_program_buffer_is_snapshotted_before_downstream_reads(tmp_path, limited, async_program):
+    shared = {'items': []}
+
+    def read(text):
+        shared['items'][:] = [text]
+        return shared
+
+    async def read_async(text):
+        return read(text)
+
+    async def scenario():
+        first_committed, resume = asyncio.Event(), asyncio.Event()
+
+        async def pause(text):
+            if text == 'A':
+                first_committed.set()
+                await resume.wait()
+            return {}
+
+        topic = program_topic(read_async if async_program else read)
+        gate = ProgramNode('gate', 'pause', (InputBinding('text', 'text'),), ())
+        tail = ProgramNode('tail', 'copy', (InputBinding('items', 'items', 'read'),), ('items',))
+        topic = replace(topic, nodes=(*topic.nodes, gate, tail), edges=(EdgeSpec('read', 'gate'), EdgeSpec('gate', 'tail')),
+                        final_output=lambda results: results['tail'],
+                        programs={**topic.programs, 'pause': pause, 'copy': lambda items: {'items': items}})
+        async with open_runtime([topic], tmp_path, RuntimeLimits(3, 3) if limited else None) as runtime:
+            a = await runtime.submit('sample', {'text': 'A'})
+            try:
+                await asyncio.wait_for(first_committed.wait(), 5)
+                assert (await runtime.get(a.task_id)).nodes[0].output == {'items': ['A']}
+                b = await runtime.submit('sample', {'text': 'B'})
+                other = await runtime.wait(b.task_id)
+                assert other.result == {'items': ['B']} and shared['items'] == ['B']
+            finally:
+                resume.set()
+            first = await runtime.wait(a.task_id)
+            assert first.status == 'succeeded'
+            assert first.nodes[0].output == first.nodes[-1].output == first.result == {'items': ['A']}
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize('limited', [True, False])
+def test_worker_result_is_frozen_before_executor_returns_to_loop(tmp_path, monkeypatch, limited):
+    shared = []
+    marker, release = local(), Event()
+
+    def read(text):
+        shared[:] = [text]
+        marker.hold = text == 'A'
+        return {'items': shared}
+
+    async def scenario():
+        loop = asyncio.get_running_loop()
+        original = loop.run_in_executor
+        held = asyncio.Event()
+
+        def submit(pool, function, *args):
+            def worker():
+                result = function(*args)
+                if getattr(marker, 'hold', False):
+                    marker.hold = False
+                    loop.call_soon_threadsafe(held.set)
+                    assert release.wait(10)
+                return result
+            return original(pool, worker)
+
+        monkeypatch.setattr(loop, 'run_in_executor', submit)
+        limits = RuntimeLimits(2, 0) if limited else None
+        async with open_runtime([program_topic(read)], tmp_path, limits) as runtime:
+            first = await runtime.submit('sample', {'text': 'A'})
+            try:
+                await asyncio.wait_for(held.wait(), 5)
+                other = await runtime.wait((await runtime.submit('sample', {'text': 'B'})).task_id)
+                assert other.result == {'items': ['B']}
+            finally:
+                release.set()
+            task = await runtime.wait(first.task_id)
+            assert task.result == task.nodes[0].output == {'items': ['A']}
+
+    asyncio.run(scenario())
+
+
+def test_program_failure_summary_distinguishes_sample_and_output_contract(tmp_path):
+    def read(text):
+        if text == 'bad':
+            raise ValueError('private sample detail')
+        return {}
+
+    async def scenario():
+        async with open_runtime([program_topic(read)], tmp_path, RuntimeLimits(2, 1)) as runtime:
+            for text, stage, impact in [('bad', 'program', 'task'), ('missing field', 'output', 'workflow')]:
+                handle = await runtime.submit('sample', {'text': text})
+                task = await runtime.wait(handle.task_id)
+                summary = await _activity_summary(runtime, task)
+                assert task.failure['stage'] == stage
+                assert summary['workflow_healthy'] is (impact == 'task')
+                alarm = summary['nodes'][0]['failure']
+                assert alarm['impact'] == impact and alarm['unit'] is None
+                if stage == 'program':
+                    assert alarm['human_reason'] == '程序节点执行失败'
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize('limited', [True, False])
+def test_roundless_work_diagnostics_report_measured_totals(tmp_path, limited):
+    async def scenario():
+        topic = program_topic(lambda text: {'items': [text]})
+        async with open_runtime([topic], tmp_path, RuntimeLimits(2, 1) if limited else None) as runtime:
+            task = await runtime.wait((await runtime.submit('sample', {'text': 'ok'})).task_id)
+            node, = task.nodes
+            detail = await node_diagnostics(runtime, task.task_id, node.node_run_id)
+            assert detail['steps'] == []
+            if limited:
+                finished, = [e for e in (await runtime.events(task.task_id, view='program')).events
+                             if e.kind == 'work.finished']
+                assert finished.round_id is None and finished.payload['queue_ns'] == 0
+                assert detail['queue_ns'] == 0
+                assert detail['execution_ns'] == finished.payload['execution_ns']
+            else:
+                assert detail['queue_ns'] is detail['execution_ns'] is None
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize('limited', [True, False])
+def test_cancelled_dependency_is_a_program_failure(tmp_path, limited):
+    async def read(text):
+        dependency = asyncio.get_running_loop().create_future()
+        dependency.cancel()
+        return await dependency
+
+    async def scenario():
+        async with open_runtime([program_topic(read)], tmp_path, RuntimeLimits(2, 1) if limited else None) as runtime:
+            task = await runtime.wait((await runtime.submit('sample', {'text': 'A'})).task_id)
+            node, = task.nodes
+            assert task.status == node.status == 'failed'
+            assert task.failure == {'code': 'PROGRAM_FAILED', 'stage': 'program', 'reason': 'dependency_cancelled',
+                                    'node_key': node.node_key, 'node_run_id': node.node_run_id}
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize('limited', [True, False])
+@pytest.mark.parametrize('action', ['cancel', 'node_timeout', 'task_timeout'])
+def test_host_can_still_cancel_or_expire_async_program(tmp_path, limited, action):
+    async def scenario():
+        entered, stopped = asyncio.Event(), asyncio.Event()
+
+        async def read(text):
+            entered.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                stopped.set()
+
+        policies = RuntimePolicies(**({f'{action}_seconds': 1} if action != 'cancel' else {}))
+        async with open_runtime([program_topic(read)], tmp_path, RuntimeLimits(1, 0) if limited else None, policies) as runtime:
+            handle = await runtime.submit('sample', {'text': 'A'})
+            await asyncio.wait_for(entered.wait(), 5)
+            if action == 'cancel':
+                await runtime.cancel(handle.task_id)
+            task = await runtime.wait(handle.task_id)
+            assert stopped.is_set()
+            if action == 'cancel':
+                assert task.status == task.nodes[0].status == 'cancelled'
+            else:
+                assert task.status == 'failed' and task.failure['code'] == action.upper()
 
     asyncio.run(scenario())

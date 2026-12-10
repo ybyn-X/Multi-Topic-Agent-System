@@ -115,7 +115,7 @@ accepted | running → interrupted（宿主接管时）
 ## TASK-005 节点、分支与隔离
 
 - 支持单节点、顺序链与静态条件 DAG。主题声明节点、依赖及最终产物，不接受环形依赖。
-- 节点只接收任务字段及显式绑定的上游声明产物；不自动继承其他节点的完整聊天状态。Agent 的输入和输出由适配器转换。ProgramNode 按绑定名接收参数，返回含所有声明字段的 JSON 对象；缺字段记为该程序节点输出失败。
+- 节点只接收任务字段及显式绑定的上游声明产物；不自动继承其他节点的完整聊天状态。Agent 的输入和输出由适配器转换。ProgramNode 按绑定名接收参数，返回含所有声明字段的 JSON 对象；缺字段记为该程序节点输出失败。执行器在返回边界对声明字段取独立 JSON 快照。即使程序复用嵌套列表等缓冲区，每个任务的持久化节点产物、下游绑定和最终结果也只读取自己的快照。
 - 条件边返回 RouteDecision(selected, basis)。未选分支不执行，也不交付字段；已参与的上游缺少必需字段时，原任务失败并报告 BINDING_ERROR。
 - 已选分支可以并行；汇合应等待本次实际依赖完成，不能因为某个分支先完成就提前执行。
 - 同主题或不同主题的任务共享宿主资源时，消息、工具发现状态、产物和事件仍按任务隔离。一个任务失败不应使另一个任务失败。
@@ -152,6 +152,8 @@ accepted | running → interrupted（宿主接管时）
 | `framework_error` | Agent 图执行期除模型与工具调用之外的框架内部错误 |
 
 `stage=input` 与 `stage=output` 继续保留受限的内置异常类名映射（`TimeoutError`、`OSError`、`ValueError`、`TypeError`、`LookupError`、`RuntimeError` 或 `UnhandledException`）。BINDING_ERROR 提供绑定定位，资源错误提供对应工作信息；不要假定所有 failure 都有相同字段。
+
+程序等待已取消的上游 Future 时，回执记录 `PROGRAM_FAILED / program / dependency_cancelled` 和失败节点。宿主主动取消仍记录 cancelled，任务和节点截止仍按各自的超时代码处理。
 
 ### 5 层故障归因分类
 

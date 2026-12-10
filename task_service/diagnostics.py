@@ -16,8 +16,15 @@ STEP_FIELDS = {
 }
 
 
+def _program_failed(task):
+    failure = task.failure or {}
+    return failure.get('code') == 'PROGRAM_FAILED' and failure.get('stage') == 'program'
+
+
 def workflow_healthy(task):
-    # Describes this chain's orchestration and host, independently of Agent outcomes.
+    # A program can reject one sample while the scheduler and host remain healthy.
+    if _program_failed(task):
+        return True
     return (task.failure_category not in ('orchestration', 'storage_host')
             and (task.failure or {}).get('stage') not in ('input', 'output'))
 
@@ -53,6 +60,8 @@ async def hover_failure(runtime, task, node):
                       '模型 Token 预算已耗尽', '节点执行超时', '任务执行超时', '工具执行超时', '任务已取消'):
         reason = {'prompt': '提示词组装失败', 'tools': '工具调用失败', 'middleware': '中间件执行失败',
                   'model': '模型调用失败'}.get(locator.get('unit'), '节点执行失败')
+    if _program_failed(task) and task.failure.get('node_run_id') == node.node_run_id:
+        reason = '程序节点执行失败'
     unit = locator.get('unit')
     return {'unit': unit if unit in UNITS else None, 'human_reason': reason,
             'impact': 'task' if workflow_healthy(task) else 'workflow'}
@@ -75,13 +84,15 @@ async def node_diagnostics(runtime, task_id, node_run_id):
         kind, data, index = event.kind, event.payload, event.round_id
         if kind == 'node.diagnostic':
             final = data
-        if index is None or (kind not in STEP_FIELDS and not kind.startswith('work.')):
+        if kind not in STEP_FIELDS and not kind.startswith('work.'):
             continue
-        step = steps.setdefault(index, {'step_index': index, 'events': []})
         if event.work_id:
             times = work_times.setdefault(index, {}).setdefault(event.work_id, {})
             if kind in ('work.admitted', 'work.finished'):
                 times.update({k: data[k] for k in ('queue_ns', 'execution_ns') if k in data})
+        if index is None:
+            continue
+        step = steps.setdefault(index, {'step_index': index, 'events': []})
         if kind in STEP_FIELDS:
             step['events'].append({'seq': event.seq, 'kind': kind, 'work_id': event.work_id,
                                    'call_ref': event.call_ref,
@@ -99,12 +110,13 @@ async def node_diagnostics(runtime, task_id, node_run_id):
         for step in ordered:
             times = work_times.get(step['step_index'], {}).values()
             step[key] = _sum_known(t.get(key) for t in times)
-        totals[key] = final.get(key, _sum_known(s[key] for s in ordered))
+        unnumbered = [times.get(key) for times in work_times.get(None, {}).values()]
+        totals[key] = final.get(key, _sum_known([*unnumbered, *(s[key] for s in ordered)]))
         # A queue timeout can end before work.admitted. If just one step lacks
         # a measurement, its contribution is known from the final node total.
         missing = [s for s in ordered if s[key] is None]
-        if len(missing) == 1 and totals[key] is not None:
-            missing[0][key] = totals[key] - sum(s[key] for s in ordered if s[key] is not None)
+        if len(missing) == 1 and totals[key] is not None and None not in unnumbered:
+            missing[0][key] = totals[key] - sum(unnumbered) - sum(s[key] for s in ordered if s[key] is not None)
     failure = final.get('failure_locator')
     locator = {k: failure[k] for k in LOCATOR_FIELDS if k in failure} if failure else None
     units = {}

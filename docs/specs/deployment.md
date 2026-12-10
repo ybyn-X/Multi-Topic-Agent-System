@@ -315,7 +315,7 @@ SSE 使用 UTF-8，每帧以空行分隔，JSON 位于单行 `data:`。它是已
 - `GET /status` 在服务概览外提供 `tasks` 和 `next_cursor`：最近 100 条任务摘要（含终态、session_id），更多历史沿用 `GET /tasks?limit=100&cursor=...` 分页。它不是完整会话历史，任务页与统计分别读取当前快照。高频 SSE 的 status 对象只包含概览，Session 信息放在 snapshot.tasks 与 task_update 中。
 
 - `nodes[]` 按节点开始顺序列出实际启动的节点，每项含 `node_key`、`node_run_id`、`status`、`started_at`、`ended_at`。尚未执行的条件分支不计入进度。已中断任务中遗留的 running 节点随任务显示终态。
-- 失败节点另带 `failure`，其中 `unit` 指向故障组装单元，缺少该证据时为 null。`human_reason` 只给出固定类别摘要，例如「模型额度耗尽」。`impact=task` 表示故障限于该任务，`workflow` 表示观察到宿主或编排异常。其他任务的进度由它们各自的摘要给出。
+- 失败节点另带 `failure`，其中 `unit` 指向故障组装单元，缺少该证据时为 null。`human_reason` 只给出固定类别摘要，例如「模型额度耗尽」。`impact=task` 表示故障限于该任务，`workflow` 表示观察到宿主或编排异常。程序处理当前样本失败（`PROGRAM_FAILED`、`stage=program`）时，已失败的节点显示「程序节点执行失败」，影响范围为 `task`。程序输出字段缺失（`stage=output`）关联工作流契约，影响范围为 `workflow`。其他任务的进度由它们各自的摘要给出。
 - `workflow_healthy` 表示这条链路是否未观察到宿主、编排或节点输入输出适配故障。单个模型报 429 时该值为 true，链路仍可有失败节点。该字段不代替服务存活探针。
 
 服务每 0.25 秒检查新状态和事件，空闲 15 秒发送 `: heartbeat` 注释保活。客户端断开会结束该连接的轮询；服务关闭会取消所有活动流（含单任务流与全局摘要流），包括等慢客户端写出的请求，无悬挂协程泄漏。每个流直接读取持久事件或轻量任务活动快照，没有另建事件缓存或常驻订阅任务。单任务流客户端重连须保留任务、视图和最后收到的 workflow id；终态连接可以直接恢复读到 terminal。执行终态之后的可选评估不属于本流等待范围；声明式 TOML Topic 未配置评估器。

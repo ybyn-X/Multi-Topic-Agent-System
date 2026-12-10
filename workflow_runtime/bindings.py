@@ -1,7 +1,8 @@
 """Check static references and construct one Agent input from selected JSON fields."""
 from copy import deepcopy
+import json
 
-from .definition import InputBinding, ProgramNode, WorkflowDefinition, WorkflowNode
+from .definition import InputBinding, NodeSpec, ProgramNode, WorkflowDefinition, WorkflowNode, encode_json
 
 
 class BindingError(Exception):
@@ -57,11 +58,20 @@ def bind_inputs(node: WorkflowNode, inputs: dict, outputs: dict[str, dict]) -> d
     return selected if isinstance(node, ProgramNode) else node.input_adapter(selected)
 
 
-def declared_output(node: WorkflowNode, state: dict) -> dict:
-    if isinstance(node, ProgramNode):
+class ProgramOutputError(Exception):
+    """Projection or JSON validation failed after the program returned."""
+
+
+def snapshot_program_output(node: ProgramNode, state: dict) -> dict:
+    try:
         if not isinstance(state, dict):
             raise ValueError('program output must be a JSON object')
-        return {key: state[key] for key in node.output_fields}
+        return json.loads(encode_json({key: state[key] for key in node.output_fields}))
+    except Exception as error:
+        raise ProgramOutputError from error
+
+
+def declared_output(node: NodeSpec, state: dict) -> dict:
     output = node.output_adapter(state)
     if not isinstance(output, dict):
         raise ValueError('node output must be a JSON object')

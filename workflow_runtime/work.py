@@ -3,6 +3,7 @@ import asyncio
 from inspect import iscoroutinefunction
 from time import perf_counter_ns
 
+from .bindings import snapshot_program_output
 from .cpu_tools import CPUKernelTool
 from .protection import ProtectionFailure, time_limit
 
@@ -21,7 +22,11 @@ def track_background(task, pending):
     task.add_done_callback(settled)
 
 
-async def invoke_program(program, arguments, context, io, cpu, guard, pending, deadline, node_deadline):
+class ProgramDependencyCancelled(Exception):
+    """A program awaited a cancelled dependency while its invocation was live."""
+
+
+async def invoke_program(spec, program, arguments, context, io, cpu, guard, pending, deadline, node_deadline):
     """Run a registered program on the same FIFO lanes used by Agent work."""
     loop = asyncio.get_running_loop()
     expires, code = min(((t, code) for t, code in ((deadline, 'TASK_TIMEOUT'),
@@ -40,19 +45,31 @@ async def invoke_program(program, arguments, context, io, cpu, guard, pending, d
         async def before_submit():
             check()
 
-        return await cpu.run(context, None, program, arguments, stage='program', on_start=before_submit)
+        value = await cpu.run(context, None, program, arguments, stage='program', on_start=before_submit)
+        # The CPU worker already serialized its result across the process boundary.
+        return snapshot_program_output(spec, value)
 
     blocking = not (iscoroutinefunction(program) or iscoroutinefunction(getattr(program, '__call__', None)))
 
-    def start():
+    def run_sync():
         check()
-        return program(**arguments)
+        return snapshot_program_output(spec, program(**arguments))
+
+    async def run_async():
+        check()
+        try:
+            value = await program(**arguments)
+        except asyncio.CancelledError as error:
+            if asyncio.current_task().cancelling():
+                raise
+            raise ProgramDependencyCancelled from error
+        return snapshot_program_output(spec, value)
 
     if io is not None:
-        return await io.run(context, 'program', start, blocking=blocking)
+        return await io.run(context, 'program', run_sync if blocking else run_async, blocking=blocking)
     if not blocking:
-        return await start()
-    worker = asyncio.create_task(asyncio.to_thread(start))
+        return await run_async()
+    worker = asyncio.create_task(asyncio.to_thread(run_sync))
     track_background(worker, pending)
     return await asyncio.shield(worker)
 
