@@ -1,0 +1,4 @@
+[
+  {"case": "missing-sample", "topic": "sample-check", "inputs": {"text": "{}"}, "baseline_status": "failed"},
+  {"case": "valid-sample", "topic": "sample-check", "inputs": {"text": "{\"sample\":\"amber\"}"}, "baseline_status": "succeeded"}
+]
