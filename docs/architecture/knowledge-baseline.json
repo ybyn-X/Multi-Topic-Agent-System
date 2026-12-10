@@ -1,9 +1,9 @@
 {
   "schema_version": 1,
   "review": {
-    "at_utc": "2026-12-10T13:49:35+00:00",
-    "note": "PR #65 复审修复：对照独立 ChatOpenAI 步骤超时、取消后事件循环释放与任务快照/轮询进度，核验全量 Python、前端、跨页及重连浏览器实跑和离线端到端。",
-    "git_head_at_review": "b38c603d7eeb8d4d552092459a0ef607faffc89e"
+    "at_utc": "2026-12-10T14:04:15+00:00",
+    "note": "阶段六规划重放到 main@4d61e31：复核 #65 的历史拓扑身份与任务受理、重载契约，七项实施依赖仍成立，三份计划文档的 44 个相对链接与锚点已核验。",
+    "git_head_at_review": "4d61e3103dafcfd691d5b50fa3405e21cad0caa5"
   },
   "files": {
     ".gitattributes": "d60f352d0db1404c70afb4bb8b2ca3fd1c610572aa40720e8a0b7baa7885418c",
@@ -49,7 +49,7 @@
     "docs/architecture/adr/README.md": "0bc6cdedb2dc4434cdf66a0384e2fedca1d4dd7cb34332f364c9228509847b9d",
     "docs/architecture/adr/template.md": "51a0ec85a406386cd0bf70977492273601838adba82e98feb4469b866e056825",
     "docs/architecture/documentation-map.json": "9a08d6f2879dca3aa1cf8d9010ea1797b3b7c9d6c9a47dfe2979355858148e9b",
-    "docs/architecture/documentation-reviews.json": "ac22e4b11bc68a6658a448328898b3c6858038a0f1ec0a9daed209865a573dca",
+    "docs/architecture/documentation-reviews.json": "0603210bd7c5fc38fb772183d2d0a3ff41e11d66031dbc9e70f59b5727ea2679",
     "docs/architecture/documentation-sync.md": "b1776d79d1bfebf9ec8ce47226e2dc5314baf0f87c23f60f294e475fd339d00d",
     "docs/architecture/import-layers.toml": "fe45814bee206656565e24cafb137c33c92039b3ba61078984fedb4483b9739c",
     "docs/architecture/knowledge-lifecycle.md": "77c4393fecdc0d8679f4d2d15a824cf8c55e5f0f6ab310e6c5fa6e9c37f08537",
@@ -58,7 +58,7 @@
     "docs/domains/README.md": "f170cd0cf0c8667d5b0d96cc7343b5e0458577e1f5b784bb212b089a687e2768",
     "docs/domains/product-scenarios.md": "f04682229c9e2ca3c552c19abd2dd3118b569b62114d2eba4d1209a745b1e7bf",
     "docs/domains/workflow.md": "aef1901c18ce102bc0b88bffece88beea95a8d5f409ea305396bc4d30841ac66",
-    "docs/plans/README.md": "68f105b6ff28f660308b405048c1ecc5c1a13e8971b91730fea6f5b46293fb1a",
+    "docs/plans/README.md": "746598564801e5856b5ccf39be414eabafc5e6c5558e41d08224c09f670e8c9c",
     "docs/plans/archive/README.md": "0b587b82da9088c22c568a9f6bfcf77854d587493b4cdebcd0416b32e98d6a5f",
     "docs/plans/archive/architecture-boundaries-v1.md": "df67ae110f840c7cb85b67402abc2f482a38548291180137d633e467648b3084",
     "docs/plans/archive/completed-2026-12.md": "f80adb715d111c0f4ad8517cf111372b37085b2302eca56cb82aa8bfe1d11d94",
@@ -79,12 +79,13 @@
     "docs/plans/archive/stage1-service-upgrade.md": "e8384f06af7acb4d48db4a7896fcd59ce268d67de4d470bef5bfbb09ad57e1bd",
     "docs/plans/archive/stage2-flow-observability.md": "57dbbdbc861addb74b2b75d8f134bd42a90a6efb3836036d65f0eec31e50a261",
     "docs/plans/archive/stage3-performance-resilience.md": "4b200cac3f704f48040dc050031a9c7e94dc95cdcb477965c45afc6d6f572e09",
-    "docs/plans/current.md": "46f7b749fea1632e53444086cb09cf93bc96eed022beb766c0e00a8e564d92db",
+    "docs/plans/current.md": "0aee69ff9a22d0a4fbb7ec59346b439bb35f5fd00ad410c43b5da7f47c6d8e11",
     "docs/plans/proposals/TEMPLATE.md": "26a01cca3ebf87342fc4599d94ed791b2a03f23c63d3aa2626ab92020b2da635",
     "docs/plans/proposals/assets/stage5/execution-wire.gif": "f9ee3ae571a3b17310bc23bb749e1e26891255c355c83930804357cdddc35883",
     "docs/plans/proposals/assets/stage5/session-pi.png": "ab4d87d459b1ee68d943ca2a6e9ffe117dcb2343f879dbe80b8b37a988689f31",
     "docs/plans/proposals/stage4-whitebox-panoramic-v1.md": "2d1902e80a7b1ac18a4f77b2e9d9c13508cb622377fabfa7526652d43067cc80",
     "docs/plans/proposals/stage5-local-daemon-ux.md": "baf3191dd0e194a1ec23113ee62ed69c0cbac934ec0981bd66ca5df6d64196c4",
+    "docs/plans/proposals/stage6-workflow-iteration.md": "81b788a4bb3c398c608949be4598ad3b40916f35a7120c1c7afd706cb4d82180",
     "docs/specs/README.md": "f7a7e0d772d7e7ed90344b3662a91d9d492594eea5e15bf979f3834b2308d0c1",
     "docs/specs/agent-contract.md": "65f99b86dbc2f6977a72e5c91e738b68eefe3a5463857a42f78f2b7b8edb2500",
     "docs/specs/agent-workflow-usage.md": "1b1dbfca3ae643bb514c7e60461f256dd1f115f798987ca72aaa76585a303e88",
