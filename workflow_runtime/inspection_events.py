@@ -136,17 +136,19 @@ class InspectionReader(WorkflowReader):
     async def cases_after(self, after):
         return await asyncio.to_thread(self._cases, after)
 
-    def _check_ledger(self):
+    def _check_ledger(self, host_outages):
+        identity = '$.trigger.outage_id' if host_outages else '$.trigger.task_id'
         with self._snapshot() as db:
             business_task = db.execute("""SELECT 1 FROM tasks t LEFT JOIN events e
                        ON e.task_id=t.task_id AND e.seq=1 WHERE t.topic!='inspect-evidence'
-                       OR COALESCE(json_type(e.payload,'$.trigger.task_id'),'')!='text'
-                       OR COALESCE(json_type(e.payload,'$.trigger.seq'),'')!='integer' LIMIT 1""").fetchone()
+                       OR COALESCE(json_type(e.payload,?),'')!='text'
+                       OR COALESCE(json_type(e.payload,'$.trigger.seq'),'')!='integer' LIMIT 1""",
+                                       (identity,)).fetchone()
             if business_task:
                 raise ValueError('inspection state contains business tasks')
 
-    async def check_ledger(self):
-        await asyncio.to_thread(self._check_ledger)
+    async def check_ledger(self, *, host_outages=False):
+        await asyncio.to_thread(self._check_ledger, host_outages)
 
     def _admissions(self, source_task_id):
         with self._snapshot() as db:
@@ -156,10 +158,16 @@ class InspectionReader(WorkflowReader):
             if source_task_id is not None:
                 query += " AND json_extract(e.payload,'$.trigger.task_id')=?"
                 args = (source_task_id,)
-            return [{'investigation_id': row['task_id'], 'trigger': json.loads(row['payload'])['trigger'],
-                     'status': row['status'], 'conclusion': json.loads(row['result']) if row['result'] else None,
-                     'failure': json.loads(row['failure']) if row['failure'] else None}
-                    for row in db.execute(query + ' ORDER BY t.accepted_at,e.task_id', args)]
+            entries = []
+            for row in db.execute(query + ' ORDER BY t.accepted_at,e.task_id', args):
+                admission = json.loads(row['payload'])
+                entry = {'investigation_id': row['task_id'], 'trigger': admission['trigger'], 'status': row['status'],
+                         'conclusion': json.loads(row['result']) if row['result'] else None,
+                         'failure': json.loads(row['failure']) if row['failure'] else None}
+                if 'host_reproduction' in admission:
+                    entry['host_reproduction'] = admission['host_reproduction']
+                entries.append(entry)
+            return entries
 
     async def investigations(self, source_task_id=None):
         return await asyncio.to_thread(self._admissions, source_task_id)

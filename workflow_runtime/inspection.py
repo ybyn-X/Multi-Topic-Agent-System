@@ -52,9 +52,15 @@ def inspection_definition(redactor):
         if (type(cited) is not list or not 1 <= len(cited) <= len(supplied)
                 or any(type(seq) is not int or seq not in supplied for seq in cited)):
             raise ValueError('invalid evidence citation')
-        baseline = case['trigger']['snapshot_id']
+        host_outage = case['trigger']['kind'] == 'host.unavailable'
+        baseline = case['trigger']['release'] if host_outage else case['trigger']['snapshot_id']
         if decision == 'repairable' and (not isinstance(baseline, str) or not baseline.strip()):
-            decision, reason = 'needs_input', 'The accepted snapshot is missing. Supply the execution baseline.'
+            decision = 'needs_input'
+            reason = ('Supply the host release baseline.' if host_outage else
+                      'The accepted snapshot is missing. Supply the execution baseline.')
+        if decision == 'repairable' and host_outage and not any(
+                item['kind'] == 'host.reproduction' and item['seq'] in cited for item in case['evidence']):
+            decision, reason = 'needs_input', 'Supply and cite a public reproduction sample for this outage.'
         if decision == 'repairable' and case['trigger']['kind'] == 'node.failed':
             if not any(item.get('failure_locator') or item.get('code') for item in case['evidence']):
                 decision, reason = 'needs_input', 'Supply a diagnostic or attributed failure for this node.'
@@ -134,9 +140,17 @@ async def open_inspector(source_dir, state_dir, *, policies=None):
         raise ValueError('source workflow database does not exist')
     if state_db.exists() and state_db.samefile(source_db):
         raise ValueError('inspection state must be separate from the source')
-    ledger = InspectionReader(state_path)
-    if state_db.exists():
-        await ledger.check_ledger()
+    async with open_inspection_runtime(state_path, policies=policies) as runtime:
+        admissions = await InspectionReader(state_path).investigations()
+        yield InspectionConsumer(InspectionReader(source_path), runtime, admissions)
+
+
+@asynccontextmanager
+async def open_inspection_runtime(state_dir, *, host_outages=False, policies=None):
+    """Run the shared read-only evidence workflow against a dedicated investigation ledger."""
+    state_path = Path(state_dir)
+    if (state_path / DATABASE).exists():
+        await InspectionReader(state_path).check_ledger(host_outages=host_outages)
     policies = policies or RuntimePolicies(task_timeout_seconds=60, recursion_limit=3,
                                           sensitive_values=tuple(filter(None, [os.getenv('OPENAI_API_KEY')])))
     definition = inspection_definition(EvidenceRedactor(policies.sensitive_values))
@@ -145,7 +159,7 @@ async def open_inspector(source_dir, state_dir, *, policies=None):
         _pin_inspector(policies.config_dir or DEFAULT_CONFIG_DIR / 'inspection', snapshot)
         async with open_runtime([definition], state_path, RuntimeLimits(1, 1),
                                 replace(policies, config_dir=snapshot)) as runtime:
-            yield InspectionConsumer(InspectionReader(source_path), runtime, await ledger.investigations())
+            yield runtime
 
 
 async def _run(args):

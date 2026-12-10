@@ -427,3 +427,36 @@ curl --fail http://127.0.0.1:8765/health
 服务日志通过 `journalctl -u agent-workflow` 查看。监听范围为本机，令牌持有者可提交任务、列出已有任务并查询其状态与事件。对公网开放或按用户划分访问权限需要另设接入策略。
 
 升级时先将新提交安装到另一个发布目录，检查 `REVISION`，停旧服务后备份完整的 `state_dir` 与部署配置。切换启动路径（systemd 使用 `current`），用相同配置启动并查询升级前的一个成功任务。回退前确认新旧版本的数据兼容性；如需恢复备份，先停服务并保留切换后新产生的数据。任务记录和工作文件应按业务保留期处理。
+
+### 宿主停机时的进程外监察
+
+在宿主外启动探针，访问本机指定端口的公开 `GET /health`。探测之间等待一秒，每次连接与读取超时为两秒。为每个宿主使用专用的可写状态目录，安装 production 依赖。
+
+```sh
+python -m task_service.host_monitor probe --port 8765 --revision-file /opt/agent-workflow/current/REVISION --state ./host-watch --watch
+```
+
+首次非就绪探测在 `outages.json` 中生成 `outage_id`，保存 UTC 开始时间、端口、公开症状和当时读取的 Git 发行版本。连续失败沿用同一周期，首次恢复就绪时填入 `recovered_at`。只有实际探测到就绪才能分开两次故障。探针仅保存 HTTP 状态或固定症状。版本文件缺失或格式无效时 `release` 为 null。省略 `--watch` 只探测一次。
+
+从第二个终端受理调查。消费进程使用监察模型凭据及专用的 `host-watch/inspections` 目录，运行[只读监察工作流](event-query.md#event-006-失败与质量退回的监察)。宿主停机期间也可运行以下两条命令。常规值守可给 `inspect` 加上 `--watch`，持续接受已记录的故障。
+
+```sh
+python -m task_service.host_monitor inspect --state ./host-watch
+python -m task_service.host_monitor list --state ./host-watch
+```
+
+已受理调查以持久化的周期号去重，包括中断后状态为 `interrupted` 的调查。消费前就已恢复的周期也能调查。`list` 返回每个周期的证据、调查任务号、结论或失败信息、恢复时间；尚未受理时 `investigation` 为 null。
+
+**带样本的启动故障。** 复现期间让探针继续运行，将调查进程设为按需受理。准备可公开的最小 JSON 样本，将示例中的 `release` 替换为该周期记录的完整 Git 提交号。其他三项分别描述复现步骤、实际结果和期望行为。样本上限为 16 KiB，各字段最长 2048 字符。
+
+```json
+{"release":"<完整 Git 提交号>","steps":"在最小 service.toml 中加入 unknown_setting=true 后启动。","observed":"启动报 Unknown deployment settings。","expected":"移除过期设置后宿主应通过 /health 检查。"}
+```
+
+```sh
+python -m task_service.host_monitor list --state ./host-watch
+python -m task_service.host_monitor inspect --state ./host-watch --outage <上一步的周期号> --sample public-startup.json
+python -m task_service.host_monitor list --state ./host-watch
+```
+
+样本按周期和发行版本固定后再受理。已知凭据和结构化凭据字段经过投影。样本版本不同或已受理调查的证据有变更时，命令报错；使用相同样本重复提交会返回空的新增调查列表。调查引用周期内的证据序号，可修复结论须引用本次复现样本。[停机与恢复回归](../../tests/test_service_host_monitor.py)
