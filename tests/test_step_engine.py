@@ -309,6 +309,46 @@ def test_cache_preserves_normalized_content_metadata_and_generation_evidence(mod
 
     asyncio.run(scenario())
 
+def test_sync_entries_preserve_native_async_only_model():
+    class AsyncOnly(EchoModel):
+        def _generate(self, messages, **kwargs):
+            raise AssertionError("This model has no synchronous backend")
+
+        async def _agenerate(self, messages, **kwargs):
+            return ChatResult(generations=[ChatGeneration(message=AIMessage(content="async"))])
+
+    engine = StepEngine(name="async-only", model=AsyncOnly(), prompt="system")
+    inputs = {"messages": [("user", "hello")]}
+    assert engine.invoke(inputs)["messages"][-1].content == "async"
+    assert list(engine.stream(inputs))[-1]["model"]["messages"][-1].content == "async"
+
+
+def test_nested_sync_wrappers_and_blocking_model_progress_with_one_default_worker():
+    from concurrent.futures import ThreadPoolExecutor
+
+    workers = []
+
+    class Forward(AgentMiddleware):
+        def wrap_model_call(self, request, handler):
+            workers.append(current_thread())
+            return handler(request)
+
+    async def scenario():
+        asyncio.get_running_loop().set_default_executor(ThreadPoolExecutor(max_workers=1))
+        model = EchoModel()
+        engine = StepEngine(name="nested", model=model, prompt="system", middleware=[Forward(), Forward()])
+        calls = [engine.ainvoke({"messages": [("user", "hello")]}) for _ in range(2)]
+        results = await asyncio.wait_for(asyncio.gather(*calls), 3)
+        assert [result["messages"][-1].content for result in results] == ["done", "done"]
+        assert len(model.calls) == 2
+
+    asyncio.run(scenario())
+    assert len(workers) == 4
+    for worker in set(workers):
+        worker.join(timeout=2)
+        assert not worker.is_alive()
+
+
 def test_cancelled_sync_wrapper_rejects_late_handler_and_keeps_real_worker_tracked():
     from threading import Event
 
@@ -369,6 +409,47 @@ def test_cancelled_sync_wrapper_rejects_late_handler_and_keeps_real_worker_track
         assert observer.deliveries == []
 
     asyncio.run(scenario())
+
+
+def test_reused_engine_releases_cancelled_wrappers_after_their_loops_close():
+    import gc
+    import weakref
+    from threading import Event
+
+    entered, release = Event(), Event()
+    workers = []
+
+    class PausedWrapper(AgentMiddleware):
+        def wrap_model_call(self, request, handler):
+            workers.append(current_thread())
+            entered.set()
+            assert release.wait(5)
+            return handler(request)
+
+    engine = StepEngine(name="standalone", model=EchoModel(), prompt="system",
+                        middleware=[PausedWrapper()])
+
+    async def cancel_invocation():
+        task = asyncio.create_task(engine.ainvoke({"messages": [("user", "hello")]}))
+        assert await asyncio.to_thread(entered.wait, 2)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        return weakref.ref(asyncio.get_running_loop())
+
+    closed_loops = []
+    for _ in range(3):
+        entered.clear()
+        release.clear()
+        try:
+            closed_loops.append(asyncio.run(cancel_invocation()))
+        finally:
+            release.set()
+        workers[-1].join(timeout=2)
+        assert not workers[-1].is_alive()
+
+    gc.collect()
+    assert all(loop() is None for loop in closed_loops)
 
 
 def test_sync_wrapper_cancellation_waits_for_entered_handler_cleanup_before_drain():

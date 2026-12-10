@@ -84,11 +84,7 @@ async def serve(instance):
     from aiohttp import web
     from task_service.__main__ import application
 
-    release_ui = Path(__file__).with_name("ui_dist")
-    app, port = application(
-        instance / "service.toml",
-        default_ui_dist=release_ui if release_ui.is_dir() else None,
-    )
+    app, port = application(instance / "service.toml")
     runner = web.AppRunner(app, handle_signals=True)
     await runner.setup()
     try:
@@ -106,7 +102,9 @@ async def serve(instance):
 
 def ready(instance):
     receipt = instance / "ready.json"
-    if not running(instance) or not receipt.exists():
+    # The child publishes this receipt while holding worker.lock. Probing the
+    # lock before publication could win the race against that child's startup.
+    if not receipt.exists() or not running(instance):
         return None
     try:
         info = json.loads(receipt.read_text(encoding="utf-8"))

@@ -1,7 +1,8 @@
-import { useEffect, useReducer, useState } from 'react';
+import { useEffect, useMemo, useReducer, useState } from 'react';
 import { ApiError, ServiceClient, type StreamState } from '../api/client';
-import type { GlobalStreamFrame } from '../api/types';
-import { initialGlobalState, reduceGlobal, type GlobalStreamState } from '../model/globalStream';
+import type { GlobalStreamFrame, TaskSummary } from '../api/types';
+import { initialGlobalState, receiveTaskPage, reduceGlobal, type GlobalStreamState } from '../model/globalStream';
+import { createOverviewFetcher } from '../model/taskOverview';
 import { initialStreamState, reduceStream, type TaskStreamState } from '../model/taskStream';
 
 export function describeError(error: unknown): string {
@@ -16,15 +17,13 @@ export function describeError(error: unknown): string {
 }
 
 /** 低频轮询：组件卸载或依赖变化时中止在途请求。 */
-export function usePolling<T>(fetcher: ((signal: AbortSignal) => Promise<T>) | null, intervalMs: number | null, refresh = 0) {
-  const [data, setData] = useState<T | null>(null);
+export function usePolling<T>(fetcher: ((signal: AbortSignal, generation: number) => Promise<T>) | null, intervalMs: number | null, refresh = 0) {
+  const [result, setResult] = useState<{ data: T; updatedAt: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [updatedAt, setUpdatedAt] = useState<number | null>(null);
 
   useEffect(() => {
-    setData(null);
+    setResult(null);
     setError(null);
-    setUpdatedAt(null);
   }, [fetcher, intervalMs]);
 
   useEffect(() => {
@@ -35,11 +34,10 @@ export function usePolling<T>(fetcher: ((signal: AbortSignal) => Promise<T>) | n
     const tick = async () => {
       controller = new AbortController();
       try {
-        const value = await fetcher(controller.signal);
+        const value = await fetcher(controller.signal, refresh);
         if (!alive) return;
-        setData(value);
+        setResult({ data: value, updatedAt: Date.now() });
         setError(null);
-        setUpdatedAt(Date.now());
       } catch (err) {
         if (!alive) return;
         setError(describeError(err));
@@ -54,7 +52,7 @@ export function usePolling<T>(fetcher: ((signal: AbortSignal) => Promise<T>) | n
     };
   }, [fetcher, intervalMs, refresh]);
 
-  return { data, error, updatedAt };
+  return { data: result?.data ?? null, error, updatedAt: result?.updatedAt ?? null };
 }
 
 export function useTaskStream(client: ServiceClient | null, taskId: string | null) {
@@ -88,11 +86,16 @@ export function useTaskStream(client: ServiceClient | null, taskId: string | nul
   return { ...state, connection, lastBeat };
 }
 
-/** 订阅 GET /stream 全局摘要流；失败或重试耗尽时调用方回退到轮询数据。 */
+type OverviewAction = { type: 'reset' } | { type: 'frame'; frame: GlobalStreamFrame }
+  | { type: 'page'; tasks: TaskSummary[]; generation: number };
+
+/** 从全局流和任务轮询接收更新。两个来源共同维护各任务已确认的进度。 */
 export function useGlobalStream(client: ServiceClient | null) {
   const [state, dispatch] = useReducer(
-    (current: GlobalStreamState, action: { type: 'reset' } | { type: 'frame'; frame: GlobalStreamFrame }) =>
-      action.type === 'reset' ? initialGlobalState : reduceGlobal(current, action.frame),
+    (current: GlobalStreamState, action: OverviewAction) => {
+      if (action.type === 'page') return receiveTaskPage(current, action.tasks, action.generation);
+      return action.type === 'reset' ? initialGlobalState : reduceGlobal(current, action.frame);
+    },
     initialGlobalState,
   );
   const [connection, setConnection] = useState<{ state: StreamState; detail?: string }>({ state: 'closed' });
@@ -115,7 +118,16 @@ export function useGlobalStream(client: ServiceClient | null) {
     return () => controller.abort();
   }, [client]);
 
-  return { ...state, connection };
+  const fetchPage = useMemo(() => {
+    if (!client) return null;
+    const fetchOverview = createOverviewFetcher(client);
+    return async (signal: AbortSignal, generation: number) => {
+      const page = await fetchOverview(signal);
+      if (!signal.aborted) dispatch({ type: 'page', tasks: page.tasks, generation });
+    };
+  }, [client]);
+  const polling = usePolling(fetchPage, 3000, state.snapshotGeneration);
+  return { ...state, connection, pageError: polling.error };
 }
 
 /** 每秒刷新的时钟，用于进行中节点的耗时展示。 */

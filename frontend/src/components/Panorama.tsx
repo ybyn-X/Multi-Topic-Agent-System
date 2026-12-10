@@ -4,6 +4,7 @@ import type { StaticTopology, TopologySource } from '../model/graph';
 import type { ProgressNode, TaskSummary } from '../api/types';
 import { isAlarm, type TopicLane } from '../model/overview';
 import { durationMs } from '../model/graph';
+import { admittedTopology } from '../model/topology';
 import { formatDuration, STATUS_TEXT } from '../model/format';
 
 interface Props {
@@ -40,7 +41,8 @@ export function Panorama({ lanes, onSelect, now, live, configuredTopics, topolog
       <header><h2>{lane.topic}</h2><div className="lane-counts" title={lane.totals ? '全量任务计数' : '当前已加载任务计数'}>
         {Object.entries(lane.totals ?? lane.counts).map(([status, count]) => <span key={status} className={`pill s-${status}`}>{STATUS_TEXT[status] ?? status} {count}</span>)}
       </div></header>
-      {!lane.tasks.length && <p className="muted">该主题暂无任务</p>}
+      {!lane.tasks.length && <p className="muted">{lane.totals && Object.keys(lane.totals).length === 0
+        ? '该主题暂无任务' : '当前页未加载该主题的任务'}</p>}
       <LaneTopology topic={lane.topic} source={topologySource}>{lane.sessions.map((session, index) => <article key={session.key} className={`chain s-${session.latest.status} ${session.alarm ? 'alarm' : ''}`} aria-label={`${lane.topic} 会话链路 ${index + 1}`}>
         <div className="chain-head">
           <button className="chain-open" onClick={() => onSelect(session.latest.task_id)} aria-label={`展开 ${lane.topic} 链路 ${index + 1}`}>
@@ -127,7 +129,7 @@ function TurnDiagram({ task, live, now, updated }: {
   task: TaskSummary; live: boolean; now: number; updated?: string;
 }) {
   const layout = useContext(TopologyContext);
-  if (!layout || task.snapshot_id !== layout.topology.snapshot_id) return null;
+  if (!layout || !admittedTopology(layout.topology, task.topic, task.snapshot_id)) return null;
   const { graph, topology } = layout;
   const states = new Map(task.nodes?.map(node => [node.node_key, node]));
   const age = updated ? now - Date.parse(updated) : NaN;

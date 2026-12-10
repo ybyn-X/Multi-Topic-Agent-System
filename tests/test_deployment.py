@@ -326,6 +326,13 @@ def test_invalid_reload_keeps_executable_config(tmp_path, monkeypatch, broken):
     asyncio.run(scenario())
 
 
+def test_readiness_probe_leaves_worker_lock_free_until_receipt(tmp_path):
+    from deploy.start import ready
+
+    assert ready(tmp_path) is None
+    assert not (tmp_path / "worker.lock").exists()
+
+
 def test_start_command_keeps_an_installed_service_running(tmp_path):
     """The deployment command returns before any tasks and reuses the same live instance."""
     repository = Path(__file__).resolve().parents[1]
@@ -344,6 +351,8 @@ def test_start_command_keeps_an_installed_service_running(tmp_path):
     (site_packages / "test-dependencies.pth").write_text(
         f'import site; site.addsitedir({sysconfig.get_path("purelib")!r})\n', encoding="utf-8")
     (release / "REVISION").write_text(revision, encoding="ascii")
+    (release / "ui_dist").mkdir()
+    (release / "ui_dist" / "index.html").write_text("installed dashboard", encoding="utf-8")
     shutil.copyfile(entry, release / "start.py")
     sample = (repository / "deploy" / "service.example.toml").read_text(encoding="utf-8")
     with socket.socket() as probe:
@@ -352,6 +361,7 @@ def test_start_command_keeps_an_installed_service_running(tmp_path):
     (release / "service.example.toml").write_text(sample.replace("port = 8765", f"port = {port}"), encoding="utf-8")
     env = {**os.environ, "OPENAI_API_KEY": "test-only", "OPENAI_BASE_URL": "http://127.0.0.1:1/v1"}
     env.pop("TASK_API_TOKEN", None)
+    env.pop("TASK_UI_DIST_DIR", None)
 
     def launch(*args):
         return subprocess.check_output([sys.executable, "-IB", str(entry), *args, "--instance", str(instance)],
@@ -364,6 +374,7 @@ def test_start_command_keeps_an_installed_service_running(tmp_path):
         assert first["revision"] == revision and first["port"] == port
         with httpx.Client(base_url=f"http://127.0.0.1:{port}", trust_env=False) as client:
             assert client.get("/health").json() == {"status": "ready"}
+            assert client.get("/").text == "installed dashboard"
             secrets_file = instance / "private" / "credentials.json"
             token = json.loads(secrets_file.read_text(encoding="utf-8"))["TASK_API_TOKEN"]
             auth = {"Authorization": "Bearer " + token}
@@ -480,7 +491,8 @@ def test_installed_task_service_survives_restart(tmp_path):
             thread.join()
 
 
-def test_static_ui_hosting_and_api_auth_isolation(tmp_path, monkeypatch):
+@pytest.mark.parametrize("installed", [False, True], ids=["configured-ui", "release-ui"])
+def test_static_ui_hosting_and_api_auth_isolation(tmp_path, monkeypatch, installed):
     config = tmp_path / "config"
     write_agent_and_topic(config, "shipping")
     ui_dist = tmp_path / "ui_dist"
@@ -489,8 +501,12 @@ def test_static_ui_hosting_and_api_auth_isolation(tmp_path, monkeypatch):
     (ui_dist / "assets" / "app-abc123.js").write_text("console.log('ui');", encoding="utf-8")
     (tmp_path / "secret.txt").write_text("outside-ui-root", encoding="utf-8")
     settings = tmp_path / "service.toml"
+    if installed:
+        monkeypatch.setattr(sys, "prefix", str(tmp_path / "venv"))
+        (tmp_path / "REVISION").write_text("installed", encoding="ascii")
     settings.write_text(
-        'default_topic="shipping"\nstate_dir="state"\nconfig_dir="config"\nui_dist_dir="ui_dist"\n',
+        'default_topic="shipping"\nstate_dir="state"\nconfig_dir="config"\n'
+        + ('' if installed else 'ui_dist_dir="ui_dist"\n'),
         encoding="utf-8",
     )
     monkeypatch.setenv("TASK_API_TOKEN", "ui-test-token")

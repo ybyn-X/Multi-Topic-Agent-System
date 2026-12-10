@@ -1,5 +1,7 @@
 """Explicit agent state machine: one model step, its tools, then the next step."""
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
+from contextvars import ContextVar, copy_context
 from copy import deepcopy
 from threading import Lock
 from typing import Any
@@ -12,6 +14,38 @@ from pydantic import ValidationError
 from tools import ToolRuntime, ToolUpdate
 from .middleware import AgentMiddleware, ModelRequest, ModelResponse, ToolCallRequest
 from .work import ExecutionControlError, StepLimitError, WorkExecutor, WorkScheduler, make_work
+
+
+_wrapper_depth = ContextVar("wrapper_depth", default=0)
+_wrapper_pools = {}
+_pool_lock = Lock()
+
+
+def _submit_wrapper(method, request, handler):
+    # Parent wrappers block until their handlers return. Only peers at the same
+    # depth may share workers, including wrappers entered by another engine.
+    depth = _wrapper_depth.get()
+    key = asyncio.get_running_loop(), depth
+    context = copy_context()
+    context.run(_wrapper_depth.set, depth + 1)
+    with _pool_lock:
+        pool, users = _wrapper_pools.get(key, (None, 0))
+        if pool is None:
+            pool = ThreadPoolExecutor(thread_name_prefix=f"agent-wrapper-{depth}")
+        future = pool.submit(context.run, method, request, handler)
+        _wrapper_pools[key] = pool, users + 1
+
+    def release(done):
+        with _pool_lock:
+            _, users = _wrapper_pools[key]
+            if users > 1:
+                _wrapper_pools[key] = pool, users - 1
+                return
+            del _wrapper_pools[key]
+        pool.shutdown(wait=False)
+
+    future.add_done_callback(release)
+    return future
 
 
 class StepEngine:
@@ -27,7 +61,6 @@ class StepEngine:
         self._metadata = dict(metadata or {})
         self.scheduler = scheduler or WorkScheduler()
         self.observer = observer
-        self._background = set()
 
     @property
     def name(self):
@@ -113,11 +146,12 @@ class StepEngine:
             # mean the handler's async cleanup has actually finished.
             return future.result()
 
-        worker = asyncio.create_task(asyncio.to_thread(method, request, call))
-        self._background.add(worker)
+        pending = _submit_wrapper(method, request, call)
+        # The thread's future retains its asyncio bridge until completion; only
+        # a draining host needs to keep its own reference to that loop's future.
+        worker = asyncio.wrap_future(pending)
 
         def settled(done):
-            self._background.discard(done)
             if not done.cancelled():
                 done.exception()
 
@@ -131,6 +165,7 @@ class StepEngine:
             with gate:
                 closed = True
                 entered = tuple(active)
+            pending.cancel()  # Skip wrappers still queued; running threads remain tracked.
             # A node can time out immediately; the tracked real thread remains
             # owned by host drain until any entered handler finishes cleanup.
             for task in entered:
@@ -236,7 +271,7 @@ class StepEngine:
         return ToolMessage(content=str(content), status="error", name=request.tool_call["name"],
                            tool_call_id=request.tool_call["id"])
 
-    async def _steps(self, input, config):
+    async def _steps(self, input, config, *, sync_model=False):
         config = self._prepare_config(config)
         try:
             state = deepcopy(input)
@@ -264,7 +299,7 @@ class StepEngine:
                 system = current.system_message.content if current.system_message is not None else ""
                 try:
                     executor = WorkExecutor(model=current.model, tools=current.tools, config=config, state=state,
-                                            model_settings=current.model_settings)
+                                            model_settings=current.model_settings, sync_model=sync_model)
                 except Exception as exc:
                     await self._emit("agent.failure", {
                         "unit": "model", "step_index": step_index,
@@ -381,14 +416,17 @@ class StepEngine:
         result = await self._wrapped("tool", request, tool_call, step_index)
         return call, result
 
-    async def ainvoke(self, input: dict[str, Any], config=None):
+    async def _invoke(self, input, config, *, sync_model):
         final = None
-        async for _, state in self._steps(input, config):
+        async for _, state in self._steps(input, config, sync_model=sync_model):
             final = state
         return final
 
+    async def ainvoke(self, input: dict[str, Any], config=None):
+        return await self._invoke(input, config, sync_model=False)
+
     def invoke(self, input, config=None):
-        return asyncio.run(self.ainvoke(input, config))
+        return asyncio.run(self._invoke(input, config, sync_model=True))
 
     async def astream(self, input, config=None):
         async for chunk, _ in self._steps(input, config):
@@ -397,11 +435,12 @@ class StepEngine:
     def stream(self, input, config=None):
         # Advance one step at a time; closing the iterator closes the event loop.
         with asyncio.Runner() as runner:
-            iterator = self.astream(input, config)
+            iterator = self._steps(input, config, sync_model=True)
             try:
                 while True:
                     try:
-                        yield runner.run(anext(iterator))
+                        chunk, _ = runner.run(anext(iterator))
+                        yield chunk
                     except StopAsyncIteration:
                         return
             finally:

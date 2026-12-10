@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { ApiError } from '../api/client';
 import type { GlobalTaskUpdate, StatusOverview, TaskSummary, TopicGraph } from '../api/types';
-import { MAX_TRACKED_UPDATES, initialGlobalState, mergeTaskSummaries, pickStatus, reduceGlobal } from '../model/globalStream';
+import { MAX_TRACKED_UPDATES, initialGlobalState, mergeTaskSummaries, pickStatus, receiveTaskPage, reduceGlobal } from '../model/globalStream';
 import { buildTaskGraph } from '../model/graph';
 import { groupByTopic } from '../model/overview';
-import { httpTopologySource, toStaticTopology } from '../model/topology';
+import { admittedTopology, httpTopologySource, toStaticTopology } from '../model/topology';
 import { task } from './fixtures';
 
 const status = (patch: Partial<StatusOverview> = {}): StatusOverview => ({
@@ -41,6 +41,7 @@ describe('reduceGlobal (GET /stream)', () => {
     expect(s.status?.revision).toBe(2);
 
     // 重连快照只含活跃任务：已知终态摘要保留
+    s = reduceGlobal(s, { event: 'task_update', data: update({ task_id: 'ended-offline' }) });
     s = reduceGlobal(s, { event: 'snapshot', data: { tasks: [update({ task_id: 't2' })], status: status() } }, 500);
     expect(Object.keys(s.updates).sort()).toEqual(['t1', 't2']);
     expect(s.lastError).toBeNull();
@@ -54,9 +55,77 @@ describe('reduceGlobal (GET /stream)', () => {
     expect(Object.keys(s.updates)).toHaveLength(MAX_TRACKED_UPDATES);
     expect(s.updates.t0).toBeUndefined();
   });
+
+  it('keeps final evidence for a visible stale page while evicting off-page updates', () => {
+    let state = receiveTaskPage(initialGlobalState, [summary({ task_id: 'visible', status: 'accepted' })], 0);
+    state = reduceGlobal(state, { event: 'task_update', data: update({ task_id: 'visible', status: 'succeeded', updated_at: '2026-12-06T00:00:00Z' }) });
+    for (let i = 0; i < MAX_TRACKED_UPDATES; i++) {
+      state = reduceGlobal(state, { event: 'task_update', data: update({ task_id: String(i) }) });
+    }
+    expect(mergeTaskSummaries(state.page, state.updates)[0].status).toBe('succeeded');
+    expect(Object.keys(state.updates)).toHaveLength(MAX_TRACKED_UPDATES);
+  });
 });
 
 describe('mergeTaskSummaries', () => {
+  it('clears stale active rows on reconnect until a new task page supplies their final state', () => {
+    let stream = reduceGlobal(initialGlobalState, { event: 'snapshot', data: { tasks: [], status: status() } });
+    const pollGeneration = stream.snapshotGeneration;
+    const accepted = summary({ status: 'accepted' });
+    const historical = summary({ task_id: 'old', status: 'succeeded' });
+    stream = receiveTaskPage(stream, [accepted, historical], pollGeneration);
+    const visible = () => mergeTaskSummaries(stream.page, stream.updates);
+
+    stream = reduceGlobal(stream, { event: 'task_update', data: update() });
+    stream = reduceGlobal(stream, { event: 'task_update', data: update({ task_id: 'outside-page' }) });
+    expect(visible()[0].status).toBe('running');
+    stream = reduceGlobal(stream, { event: 'snapshot', data: { tasks: [], status: status({ active_tasks: 0 }) } });
+
+    expect(visible()).toEqual([historical]);
+    // A poll started before reconnect may deliver its active rows afterwards.
+    stream = receiveTaskPage(stream, [summary({ status: 'running' }), historical], pollGeneration);
+    expect(visible()).toEqual([historical]);
+    const finalPage = [summary({ status: 'failed' }), historical, summary({ task_id: 'new' })];
+    stream = receiveTaskPage(stream, finalPage, stream.snapshotGeneration);
+    expect(visible()).toEqual(finalPage);
+  });
+
+  it('carries polled progress across page turnover and resists delayed lower states', () => {
+    const accepted = update({ status: 'accepted', active_node_keys: [] });
+    let state = reduceGlobal(initialGlobalState, { event: 'snapshot', data: { tasks: [accepted], status: status() } });
+    const item = () => mergeTaskSummaries(state.page, state.updates).find(t => t.task_id === accepted.task_id);
+    for (const task of [summary({ status: 'running' }), summary({ status: 'succeeded', evaluation_status: 'succeeded', ended_at: '2026-12-07T10:01:00Z' })]) {
+      state = receiveTaskPage(state, [task], state.snapshotGeneration);
+      expect(item()).toMatchObject({ status: task.status, ended_at: task.ended_at });
+      state = receiveTaskPage(state, [summary({ task_id: 'newer' })], state.snapshotGeneration);
+      expect(item()).toMatchObject({ status: task.status, ended_at: task.ended_at, evaluation_status: task.evaluation_status });
+      state = reduceGlobal(state, { event: 'task_update', data: accepted });
+      state = receiveTaskPage(state, [summary({ status: 'accepted' })], state.snapshotGeneration);
+      expect(item()?.status).toBe(task.status);
+    }
+    expect(Object.keys(state.updates)).toEqual([accepted.task_id]);
+  });
+
+  it('retains polled terminal evidence off-page and prefers the matching SSE node detail', () => {
+    const node = { node_key: 'n1', node_run_id: 'r1', status: 'failed', started_at: null, ended_at: null };
+    const detail = { ...node, failure: { unit: 'model' as const, human_reason: 'quota', impact: 'task' as const } };
+    const terminal = update({ status: 'failed', active_node_keys: [] });
+    let state = reduceGlobal(initialGlobalState, { event: 'task_update', data: terminal });
+    const page = [summary({ status: 'failed', evaluation_status: 'succeeded', nodes: [node], workflow_healthy: true })];
+    state = receiveTaskPage(state, page, 0);
+    state = receiveTaskPage(state, [], 0);
+    expect(mergeTaskSummaries(state.page, state.updates)[0]).toMatchObject({ evaluation_status: 'succeeded', nodes: [node], workflow_healthy: true });
+    state = reduceGlobal(state, { event: 'task_update', data: { ...terminal, nodes: [detail], workflow_healthy: false } });
+    state = receiveTaskPage(state, page, 0);
+    state = receiveTaskPage(state, [], 0);
+    expect(mergeTaskSummaries(state.page, state.updates)[0]).toMatchObject({ evaluation_status: 'succeeded', nodes: [detail], workflow_healthy: false });
+  });
+
+  it('keeps the running poll when an older accepted frame remains cached', () => {
+    const running = summary({ status: 'running' });
+    expect(mergeTaskSummaries([running], { t1: update({ status: 'accepted' }) })).toEqual([running]);
+  });
+
   it('overlays live updates, keeps terminal list entries and appends unseen tasks', () => {
     const merged = mergeTaskSummaries(
       [summary(), summary({ task_id: 'done', status: 'succeeded', ended_at: '2026-12-07T10:00:05Z' })],
@@ -138,7 +207,13 @@ describe('httpTopologySource (GET /topics/{topic}/graph)', () => {
         { task_id: 't', node_run_id: 'r2', node_key: 'express', parent_run_ids: ['r1'], status: 'succeeded', started_at: '2026-12-07T10:00:01Z', ended_at: '2026-12-07T10:00:02Z' },
       ],
     });
-    const model = buildTaskGraph(record, [], toStaticTopology(graph), Date.parse('2026-12-07T10:00:03Z'));
+    const topology = toStaticTopology({ ...graph, snapshot_id: 'revision-4' });
+    for (const id of ['revision-3', undefined]) {
+      const historical = buildTaskGraph(record, [], admittedTopology(topology, record.topic, id));
+      expect(historical.nodes.map(node => node.key)).toEqual(['triage', 'express']);
+      expect(historical.nodes.every(node => node.agentSummary === null)).toBe(true);
+    }
+    const model = buildTaskGraph(record, [], admittedTopology(topology, record.topic, 'revision-4'), Date.parse('2026-12-07T10:00:03Z'));
     const byKey = Object.fromEntries(model.nodes.map((n) => [n.key, n]));
     expect(byKey.manual.status).toBe('skipped');
     expect(byKey.express.agentName).toBe('shipping');

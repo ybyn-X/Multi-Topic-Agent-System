@@ -14,9 +14,9 @@ import { describeError, useGlobalStream, usePolling, useNow, useTaskStream } fro
 import { mergeTaskSummaries, pickStatus } from './model/globalStream';
 import { buildTaskGraph, durationMs, type StaticTopology, type TopologySource } from './model/graph';
 import { groupByTopic, isAlarm } from './model/overview';
-import { httpTopologySource } from './model/topology';
+import { admittedTopology, httpTopologySource } from './model/topology';
 import { formatDuration, STATUS_TEXT } from './model/format';
-import { createOverviewFetcher, workflowHealthy } from './model/taskOverview';
+import { workflowHealthy } from './model/taskOverview';
 import { readRoute, routeHash, type ObservatoryRoute } from './model/navigation';
 import { readWorkbenchSelection, saveWorkbenchSelection, type WorkbenchSelection } from './model/terminal';
 
@@ -45,20 +45,18 @@ function Observatory({ config, onApply, topologyOverride }: {
   const [reloading, setReloading] = useState(false);
   const reload = useRef<AbortController | null>(null);
   const statusFetcher = useMemo(() => (s: AbortSignal) => client.getStatus(s), [client]);
-  const tasksFetcher = useMemo(() => createOverviewFetcher(client), [client]);
   const topicsFetcher = useMemo(() => (s: AbortSignal) => client.getTopics(s), [client]);
   const polledStatus = usePolling(statusFetcher, 5000, refresh);
-  const tasks = usePolling(tasksFetcher, 3000);
-  const topics = usePolling(topicsFetcher, 30000, refresh);
   const global = useGlobalStream(client);
+  const topics = usePolling(topicsFetcher, 30000, refresh);
   const now = useNow(true);
   const status = pickStatus(polledStatus.data, polledStatus.updatedAt, global.status, global.statusAt);
-  const merged = useMemo(() => mergeTaskSummaries(tasks.data?.tasks ?? [], global.updates), [tasks.data, global.updates]);
+  const merged = useMemo(() => mergeTaskSummaries(global.page, global.updates), [global.page, global.updates]);
   const lanes = useMemo(() => groupByTopic(merged, topics.data?.topics, status?.topics_summary)
     .filter((lane) => lane.topic.includes(topicFilter)), [merged, topics.data, status?.topics_summary, topicFilter]);
   const revision = status?.revision ?? topics.data?.revision;
   const topologySource = useMemo(() => topologyOverride ?? httpTopologySource(client), [topologyOverride, client, revision, status?.snapshot_id]);
-  const error = polledStatus.error ?? tasks.error;
+  const error = polledStatus.error ?? global.pageError;
   const connected = Boolean(status && !polledStatus.error);
   const terminalPage = route.page === 'terminal';
   useEffect(() => {
@@ -159,7 +157,9 @@ function TaskDetail({ client, taskId, initialNode, summary, topologySource, now,
     }, () => { if (!controller.signal.aborted) setTopologyLoaded(true); });
     return () => controller.abort();
   }, [topic, topologySource]);
-  const graph = useMemo(() => task ? buildTaskGraph(task, stream.events, topology, now) : null, [task, stream.events, topology, now]);
+  const snapshotId = summary?.snapshot_id ?? stream.events.find(event => event.kind === 'task.accepted')?.payload.snapshot_id;
+  const skeleton = admittedTopology(topology, topic, snapshotId);
+  const graph = useMemo(() => task ? buildTaskGraph(task, stream.events, skeleton, now) : null, [task, stream.events, skeleton, now]);
   const node = graph?.nodes.find((n) => n.key === selectedNode);
   const healthy = (summary?.status === task?.status ? summary?.workflow_healthy : undefined) ?? (task ? workflowHealthy(task) : undefined);
   return <section className="task-detail" aria-label="L2 主题链路详情">
@@ -169,7 +169,7 @@ function TaskDetail({ client, taskId, initialNode, summary, topologySource, now,
       <span className={`stream-state st-${stream.connection.state}`}>链路流 {stream.connection.state}</span>
     </div>
     {task && <WorkflowHealth healthy={healthy} agentFailed={healthy === true && task.status === 'failed' && task.failure?.stage === 'agent'} />}
-    {topologyLoaded && !topology && <p className="feed-notice">静态拓扑暂不可用，仅显示已观察到的节点；未执行的下游范围待确认。</p>}
+    {topologyLoaded && !skeleton && <p className="feed-notice">缺少与本轮匹配的静态拓扑，仅显示已观察到的节点。</p>}
     {graph ? <div className={`detail-body ${node?.nodeRunId ? 'with-diagnostics' : ''}`}>
       <div className="dag-wrap"><TaskDag model={graph} selectedKey={selectedNode} onSelect={setSelectedNode} />
         {node && !node.nodeRunId && <p className="feed-notice">{node.key} · {STATUS_TEXT[node.status]}，尚未执行，无节点诊断证据。</p>}

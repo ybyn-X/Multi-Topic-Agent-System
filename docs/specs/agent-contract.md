@@ -33,6 +33,10 @@
 | `agent.invoke(input, config=None)` / `ainvoke(...)` | 同步／异步执行，返回 Agent 状态字典，通常从 messages 取得回复；不是 TaskRecord |
 | `agent.stream(...)` / `astream(...)` | 同步／异步逐步返回模型和工具的状态更新；不等同于工作流持久化事件查询 |
 
+对内置支持的 ChatOpenAI 驱动，同步 invoke 和 stream 使用同步 HTTP 客户端，可连续复用连接；ainvoke 和 astream 使用异步客户端。自定义模型仍按其原生驱动执行。配置引用的异步工具函数经协程驱动执行，等待其完成后才产生工具反馈。
+
+独立调用 ChatOpenAI 时，`timeout_s` 到期后，`invoke` 或推进 `stream` 的调用方收到 `TimeoutError`。已发出的同步 HTTP 请求可以在后台收尾，其迟到响应不会成为该次调用的结果。
+
 创建只组装 Agent，调用才执行模型和工具。输入采用状态字典，常用 `messages`；自定义中间件可能增加状态字段。声明非法、组件构造失败、实际工具重名或延迟工具不存在时，创建失败并抛出 AgentConfigurationError。组件组装异常附带结构化 `unit`（prompt / tools / middleware / model）和 `stage`，不根据异常消息里的关键词推断失败单元；配置解析等未进入组件组装的错误可不带这两个字段。运行期异常不承诺统一转换为该配置错误。
 
 ## AGENT-003 合并、顺序与隔离
