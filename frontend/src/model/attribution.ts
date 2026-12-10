@@ -22,6 +22,7 @@ const CODE_LAYERS: Record<string, FailureLayer> = {
   CPU_WORKER_LOST: 'resource',
   CPU_UNAVAILABLE: 'resource',
   NODE_FAILED: 'agent_runtime',
+  PROGRAM_FAILED: 'orchestration',
   STORE_UNAVAILABLE: 'storage_host',
   TASK_TIMEOUT: 'guardrail_eval',
   NODE_TIMEOUT: 'guardrail_eval',

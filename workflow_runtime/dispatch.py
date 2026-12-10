@@ -14,6 +14,7 @@ from uuid import uuid4
 
 from agent_factory.work import ExecutionControlError
 
+from .bindings import ProgramOutputError
 from .contracts import StoreUnavailable, WorkflowError
 from .cpu_tools import CPUKernelTool, compute
 from .journal import Event, Journal, RunContext, require_committed_writes
@@ -214,10 +215,12 @@ class CPUDispatch(_BoundedDispatch):
         super().__init__(limits.cpu_active_limit, limits.cpu_queue_limit, journal)
         self._pool: ProcessPoolExecutor | None = None
 
-    async def run(self, ctx: RunContext, call_ref: str, tool: CPUKernelTool, arguments: dict, *, guard=None,
-                  work_id=None, step_index=None, measurement=None, on_result=None, on_start=None):
+    async def run(self, ctx: RunContext, call_ref: str | None, tool: CPUKernelTool, arguments: dict, *, guard=None,
+                  work_id=None, step_index=None, measurement=None, on_result=None, on_start=None,
+                  program_fields: tuple[str, ...] | None = None):
         arguments_json = tool.pack_arguments(arguments)
-        fields = {'resource': 'cpu', 'stage': 'tool', 'mode': 'process'}
+        stage = 'tool' if program_fields is None else 'program'
+        fields = {'resource': 'cpu', 'stage': stage, 'mode': 'process'}
         if step_index is not None:
             fields['step_index'] = step_index
 
@@ -230,7 +233,8 @@ class CPUDispatch(_BoundedDispatch):
             try:
                 if self._pool is None:
                     self._pool = ProcessPoolExecutor(self.active_limit, mp_context=get_context('spawn'))
-                result = asyncio.get_running_loop().run_in_executor(self._pool, compute, tool.kernel, arguments_json)
+                result = asyncio.get_running_loop().run_in_executor(self._pool, compute, tool.kernel,
+                                                                    arguments_json, program_fields)
                 phase = 'await_result'
                 status, elapsed, value = await result
             except (BrokenProcessPool, OSError, RuntimeError) as exc:
@@ -243,7 +247,9 @@ class CPUDispatch(_BoundedDispatch):
                 measurement['failure_phase'] = status
                 if elapsed is None:
                     measurement['execution_missing_reason'] = 'kernel_not_started'
-                raise ValueError(f'CPU tool failed at {status}')
+                if status == 'encode_result' and program_fields is not None:
+                    raise ProgramOutputError(value)
+                raise ValueError(f'CPU {stage} failed at {status}')
             decoded = json.loads(value)
             return await on_result(decoded) if on_result is not None else decoded
 

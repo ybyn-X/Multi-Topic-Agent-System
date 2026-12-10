@@ -17,6 +17,7 @@
 
 ## RESOURCE-002 准入、等待与过载
 
+- 程序节点复用相同的资源容量。同步函数在线程中执行，异步函数在事件循环执行，注册为 `cpu_tool` 的函数使用受信 CPU 进程池并要求 RuntimeLimits。
 - 模型和普通工具的实际调用共享宿主 I/O 容量，不在整个 Agent.ainvoke 外面占用一个名额。原生异步调用保持异步，标准同步回退使用共享线程池。
 - 无空闲执行位时按 FIFO 排队；等待容量为零表示不等待。执行位和等待位均满时，该工作在提交到执行器前被拒绝。
 - 过载发生在已受理任务内部：原 task_id 最终可查到 failed，failure.code 为 RESOURCE_BUSY，并包含资源、阶段和 work_id 等定位字段；不能把它改写成另一个任务或工具成功反馈。资源调度失败码（`RESOURCE_BUSY`、`CPU_WORKER_LOST`、`CPU_UNAVAILABLE`）统一归入 `resource` 归因层，见[5 层故障归因分类](task-execution.md#5-层故障归因分类)。
@@ -30,6 +31,8 @@ CPU 工具通过配置指定 `workflow_runtime.cpu_tools:cpu_tool` 和受信 ker
 
 kernel 必须是可导入的同步顶层函数，参数有名称和类型注解，接受并返回 JSON 值。禁止保留参数名 runtime；额外字段、类型不匹配以及不能生成完整参数 schema 的声明应被拒绝。工具在宿主完成准入后才进入 spawn 进程池。
 
+CPU 程序节点在子进程内只编码声明的输出字段，成功后由宿主解码。返回值缺字段或含非有限数值时，完成事件记录 `failure_phase=encode_result`，节点记录输出契约失败。核函数抛错记录 `failure_phase=kernel`。Agent 调用 CPU 工具时继续编码完整工具结果。
+
 进程失联时保留结构化失败和 failure_phase，不自动重放工作；宿主需关闭并重新打开才能使用新的进程池。无法确认核函数执行时长时，execution_ns 为 null，并给出 execution_missing_reason。进程池执行的是受信代码，不提供安全沙箱隔离。
 
 ## RESOURCE-004 可观察计时
@@ -42,6 +45,8 @@ kernel 必须是可导入的同步顶层函数，参数有名称和类型注解�
 | dispatch_ns | 取得执行位至宿主收回结果的时间，可能包含线程／进程调度及传输 |
 | execution_ns | 实际客户端或工具入口至返回；CPU 工作为核函数入口至返回，无法测得时为 null |
 | step_index | 白盒模型步编号；同一步中的工具工作沿用该编号，并通过各自 work_id 区分 |
+
+程序节点的 `work.finished` 带独立工作标识，即使没有模型轮次也计入节点累计值。没有排队时 `queue_ns` 为 0，未启用限额且没有测量时返回 null。
 
 这些值不表示模型服务商内部推理耗时；每次模型或工具工作有独立 work_id。SQLite 写入不占用上述 I/O 名额，写入失败仍遵守任务规范中的持久化约定。
 

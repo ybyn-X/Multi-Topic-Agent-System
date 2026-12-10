@@ -4,7 +4,7 @@ from dataclasses import asdict, is_dataclass
 from typing import Any
 
 from agent_factory import AgentFactory
-from workflow_runtime import WorkflowDefinition
+from workflow_runtime import ProgramNode, WorkflowDefinition
 
 
 SAFE_SUMMARY_FIELDS = ('model_ref', 'tools', 'deferred_tools', 'middleware', 'skills')
@@ -45,8 +45,9 @@ def describe_topic_graph(
     nodes = [
         {
             'node_key': node.node_key,
-            'agent_name': node.agent_name,
-            'agent_summary': resolve_summary(node.agent_name),
+            **({'program_name': node.program_name} if isinstance(node, ProgramNode) else {
+                'agent_name': node.agent_name, 'agent_summary': resolve_summary(node.agent_name),
+            }),
             'input_bindings': [
                 {
                     'name': binding.name,

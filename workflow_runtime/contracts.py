@@ -20,6 +20,7 @@ FAILURE_CODE_CATEGORIES: dict[str, str] = {
     'CPU_WORKER_LOST': 'resource',
     'CPU_UNAVAILABLE': 'resource',
     'NODE_FAILED': 'agent_runtime',
+    'PROGRAM_FAILED': 'orchestration',
     'STORE_UNAVAILABLE': 'storage_host',
     'STORE_IN_USE': 'storage_host',
     'UNSUPPORTED_STORE_VERSION': 'storage_host',
@@ -42,6 +43,15 @@ AGENT_FAILURE_REASONS = (
     'tool_error',
     'framework_error',
 )
+
+
+def public_exception_reason(error: BaseException | str) -> str:
+    """Map a local exception or a remote category back onto the fixed public allowlist."""
+    categories = (TimeoutError, OSError, ValueError, TypeError, LookupError, RuntimeError)
+    for kind in categories:
+        if isinstance(error, kind) or (type(error) is str and error == kind.__name__):
+            return kind.__name__
+    return 'UnhandledException'
 
 
 def classify_failure(

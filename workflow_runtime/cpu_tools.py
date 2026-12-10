@@ -8,6 +8,8 @@ from langchain_core.tools import StructuredTool
 from pydantic import ConfigDict, create_model
 
 from agent_factory._loading import load_symbol
+from .bindings import encode_program_output
+from .contracts import public_exception_reason
 from .definition import encode_json
 
 
@@ -52,7 +54,7 @@ def cpu_tool(kernel: str) -> CPUKernelTool:
                          args_schema=schema, coroutine=_unbound, kernel=kernel)
 
 
-def compute(kernel: str, arguments: str) -> tuple[str, int | None, str | None]:
+def compute(kernel: str, arguments: str, program_fields: tuple[str, ...] | None = None) -> tuple[str, int | None, str | None]:
     """Spawn entry. Never pickle a kernel result or transport a user exception."""
     try:
         function = load_symbol(kernel)
@@ -66,6 +68,8 @@ def compute(kernel: str, arguments: str) -> tuple[str, int | None, str | None]:
         return 'kernel', perf_counter_ns() - started, None
     elapsed = perf_counter_ns() - started
     try:
-        return 'ok', elapsed, encode_json(result)
-    except BaseException:
-        return 'encode_result', elapsed, None
+        encoded = encode_json(result) if program_fields is None else encode_program_output(program_fields, result)
+        return 'ok', elapsed, encoded
+    except BaseException as error:
+        reason = public_exception_reason(error) if program_fields is not None else None
+        return 'encode_result', elapsed, reason

@@ -174,7 +174,7 @@ def _load_workflow_definitions(references: Iterable[str], agent_names: Iterable[
             if definition.topic in seen_topics:
                 raise ValueError(f"Workflow topic conflicts with existing topic: {definition.topic}")
             for node in definition.nodes:
-                if node.agent_name not in known_agents:
+                if isinstance(node, NodeSpec) and node.agent_name not in known_agents:
                     raise ValueError(f"Workflow node references unknown agent: {node.agent_name}")
             compile_workflow(definition)
             seen_topics.add(definition.topic)
@@ -259,7 +259,7 @@ def prepare_snapshot(config_dir, default_topic, revision, lifetime, *, routes_fi
         if len(set(all_topics)) != len(all_topics):
             raise ValueError("Duplicate topic name")
         for workflow in workflows:
-            if any(node.agent_name not in names for node in workflow.nodes):
+            if any(node.agent_name not in names for node in workflow.nodes if isinstance(node, NodeSpec)):
                 raise ValueError("Topic references unknown Agent")
             compile_workflow(workflow)
         if default_topic is not None and default_topic not in all_topics:
