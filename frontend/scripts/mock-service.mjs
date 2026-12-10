@@ -5,13 +5,14 @@ const PORT = Number(process.env.MOCK_PORT || 8765);
 const TOKEN = process.env.TASK_API_TOKEN || 'dev-token';
 const terminal = (task) => ['failed', 'succeeded', 'cancelled', 'interrupted'].includes(task.status);
 const now = () => new Date().toISOString();
+const snapshotId = 'offline-demo';
 const topics = ['review', 'shipping'];
 const tasks = new Map();
 const listeners = new Set();
 let seq = 0;
 for (const [id, topic] of [['quota-demo', 'review'], ['peer-demo', 'review'], ['shipping-demo', 'shipping']]) {
   tasks.set(id, {
-    task_id: id, topic, status: 'running', accepted_at: now(), started_at: now(), ended_at: null,
+    snapshot_id: snapshotId, task_id: id, topic, status: 'running', accepted_at: now(), started_at: now(), ended_at: null,
     evaluation_status: 'not_configured', failure: null, failure_category: null,
     nodes: [
       { task_id: id, node_key: 'prepare', node_run_id: `${id}-prepare`, parent_run_ids: [], status: 'succeeded', started_at: now(), ended_at: now() },
@@ -22,7 +23,7 @@ for (const [id, topic] of [['quota-demo', 'review'], ['peer-demo', 'review'], ['
 const healthy = (task) => !['orchestration', 'storage_host'].includes(task.failure_category);
 const identity = (node) => Object.fromEntries(['node_key', 'node_run_id', 'status', 'started_at', 'ended_at'].map((key) => [key, node[key]]));
 const activity = (task) => ({
-  task_id: task.task_id, topic: task.topic, status: task.status, updated_at: task.ended_at || now(),
+  snapshot_id: snapshotId, task_id: task.task_id, topic: task.topic, status: task.status, updated_at: task.ended_at || now(),
   active_node_keys: task.nodes.filter((n) => n.status === 'running').map((n) => n.node_key),
   workflow_healthy: healthy(task), failure_code: task.failure?.code ?? null, failure_category: task.failure_category,
   nodes: task.nodes.map((n) => ({ ...identity(n), ...(n.status === 'failed' ? { failure: { unit: 'model', human_reason: '模型额度耗尽', impact: 'task' } } : {}) })),
@@ -31,7 +32,7 @@ function status() {
   const states = ['accepted', 'running', 'succeeded', 'failed', 'cancelled', 'interrupted'];
   return {
     active_tasks: [...tasks.values()].filter((t) => !terminal(t)).length, agent_count: 3, topic_count: topics.length,
-    revision: 1, reload_at: null, last_reload: { at: null, status: 'not_requested' }, io_limits: { active: 4, queued: 8 },
+    snapshot_id: snapshotId, revision: 1, reload_at: null, last_reload: { at: null, status: 'not_requested' }, io_limits: { active: 4, queued: 8 },
     resources: { io: { active: 2, queued: 0, active_limit: 4, queue_limit: 8 }, cpu: { active: 0, queued: 0, active_limit: 2, queue_limit: 4 } },
     topics_summary: Object.fromEntries(topics.map((topic) => [topic, Object.fromEntries(states.map((s) => [s, [...tasks.values()].filter((t) => t.topic === topic && t.status === s).length]))])),
   };
@@ -82,7 +83,7 @@ http.createServer((req, res) => {
   if (graph) {
     const topic = decodeURIComponent(graph[1]);
     if (!topics.includes(topic)) return json(res, 404, { error: 'UNKNOWN_TOPIC' });
-    return json(res, 200, { topic, revision: 1, nodes: ['prepare', 'model', 'publish'].map((node_key) => ({ node_key, agent_name: node_key })), edges: [{ source: 'prepare', target: 'model', conditional: false }, { source: 'model', target: 'publish', conditional: false }] });
+    return json(res, 200, { topic, snapshot_id: snapshotId, revision: 1, nodes: ['prepare', 'model', 'publish'].map((node_key) => ({ node_key, agent_name: node_key })), edges: [{ source: 'prepare', target: 'model', conditional: false }, { source: 'model', target: 'publish', conditional: false }] });
   }
   if (url.pathname === '/stream') {
     const send = sse(req, res);

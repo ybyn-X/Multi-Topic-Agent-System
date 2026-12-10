@@ -222,3 +222,30 @@ dl { margin: 12px 0 0; } dt { color: var(--muted); font-size: 12px; } dd { margi
   .unit-grid { grid-template-columns: 1fr; } .gauges { width: 100%; }
   .progress-stage { max-width: none; } .failure-hover { left: 0; right: auto; }
 }
+.turn-diagram { overflow-x: auto; padding: 4px 0 10px; }
+.turn-diagram svg { display: block; }
+.dependency, .flow-pulse { fill: none; stroke: var(--line); stroke-width: 2px; }
+.flow-pulse { stroke: #66ecc0; stroke-dasharray: 6 32; animation: evidence-flow 1.2s linear infinite; }
+@keyframes evidence-flow { to { stroke-dashoffset: -38; } }
+.diagram-node { fill: var(--panel); stroke: var(--skip); }
+.diagram-node.n-running, .diagram-node.n-succeeded { stroke: #66ecc0; }
+.diagram-node.n-failed, .diagram-node.n-interrupted { stroke: var(--bad); }
+.diagram-node text { text-anchor: middle; fill: var(--text); stroke: none; font: 11px Consolas, monospace; }
+.progress-stage.n-queued > button { background: repeating-linear-gradient(125deg, transparent 0 7px, #fbbf2422 7px 9px); border-color: var(--amber); }
+.past-turn summary { color: var(--muted); padding: 6px 0; cursor: pointer; }
+.metric b, .gauge-num, .turn-duration { font-family: Consolas, monospace; font-variant-numeric: tabular-nums; }
+@media (prefers-reduced-motion: reduce) {
+  .flow-pulse, .react-flow__edge.animated path { animation: none; }
+}
+.panorama { gap: 12px; }
+.topic-lane { background: #10171d; border-color: #29383f; border-radius: 2px; padding: 12px 16px; }
+.topic-lane > header, .chain-head { margin-bottom: 8px; }
+.chain { padding: 10px 0; }
+.chain-open { border-radius: 2px; background: #0e151a; }
+.status-strip { padding: 6px 16px; gap: 4px; background: #10171d; }
+.metric, .gauge { border-radius: 2px; }
+.chain:nth-of-type(3n+1) .flow-pulse { animation-delay: -.4s; }
+.chain:nth-of-type(3n+2) .flow-pulse { animation-delay: -.8s; }
+.turn-events { margin: 6px 0; color: var(--muted); }
+.turn-events summary { cursor: pointer; }
+.turn-events time { font-family: Consolas, monospace; }

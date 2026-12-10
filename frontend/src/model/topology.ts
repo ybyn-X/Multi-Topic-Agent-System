@@ -12,6 +12,7 @@ export interface TopicGraphReader {
 export function toStaticTopology(graph: TopicGraph): StaticTopology {
   return {
     topic: graph.topic,
+    snapshot_id: graph.snapshot_id,
     revision: graph.revision,
     nodes: (graph.nodes ?? []).map((node) => ({
       node_key: node.node_key,

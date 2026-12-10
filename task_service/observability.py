@@ -63,7 +63,7 @@ async def _activity_summary(runtime, activity):
         nodes.append(item)
     summary = {
         'task_id': task.task_id, 'topic': task.topic, 'status': task.status,
-        'session_id': await _session_id(runtime, task.task_id),
+        **await _admission_ids(runtime, task.task_id),
         'accepted_at': task.accepted_at, 'started_at': task.started_at, 'ended_at': task.ended_at,
         'active_node_keys': sorted(n['node_key'] for n in nodes if n['status'] == 'running'),
         'failure_code': (task.failure or {}).get('code'), 'failure_category': task.failure_category,
@@ -72,15 +72,18 @@ async def _activity_summary(runtime, activity):
     return EvidenceRedactor(runtime.policies.sensitive_values).value(summary)
 
 
-async def _session_id(runtime, task_id):
+async def _admission_ids(runtime, task_id):
     # Acceptance is the first program event and is immutable. Old tasks have no ID.
     page = await runtime.events(task_id, view='program', limit=1)
-    value = page.events[0].payload.get('session_id') if page.events and page.events[0].kind == 'task.accepted' else None
-    return EvidenceRedactor(runtime.policies.sensitive_values).value(value) if isinstance(value, str) else None
+    payload = page.events[0].payload if page.events and page.events[0].kind == 'task.accepted' else {}
+    return EvidenceRedactor(runtime.policies.sensitive_values).value({
+        key: payload[key] if isinstance(payload.get(key), str) else None
+        for key in ('session_id', 'snapshot_id')
+    })
 
 
 async def _task_summary(runtime, task):
-    return {**asdict(task), 'session_id': await _session_id(runtime, task.task_id)}
+    return {**asdict(task), **await _admission_ids(runtime, task.task_id)}
 
 
 def install_observability(app, runtime_key, status_details, snapshot_provider):
@@ -139,7 +142,7 @@ def install_observability(app, runtime_key, status_details, snapshot_provider):
             agent_summaries=agent_summaries,
             factory=AgentFactory(config_dir=current_snapshot.config_dir),
         )
-        return web.json_response(graph)
+        return web.json_response({**graph, 'snapshot_id': current_snapshot.snapshot_id})
 
     async def status(request):
         _parameters(request, set())

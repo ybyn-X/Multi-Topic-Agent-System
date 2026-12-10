@@ -104,7 +104,9 @@ def test_two_turns_share_files_history_and_panorama(tmp_path, monkeypatch, topic
         app, _ = application(settings)
         async with TestClient(TestServer(app)) as client:
             panorama = await client.get("/stream", headers=AUTH)
-            assert (await read_frame(panorama))[0] == "snapshot"
+            kind, initial = await read_frame(panorama)
+            assert kind == "snapshot"
+            admitted_snapshot = initial["status"]["snapshot_id"]
             history = []
             ids = []
             for text, expected in (("write pear", "saved pear"), ("read it", "read pear with previous conversation")):
@@ -135,6 +137,7 @@ def test_two_turns_share_files_history_and_panorama(tmp_path, monkeypatch, topic
                 if kind == "task_update" and data["task_id"] in ids:
                     assert data["topic"] == topic and "nodes" in data
                     assert data["session_id"] == "pi-session-stable"
+                    assert data["snapshot_id"] == admitted_snapshot
                     assert data["accepted_at"] <= data["updated_at"]
                     observed.add(data["task_id"])
             panorama.close()
@@ -150,9 +153,12 @@ def test_two_turns_share_files_history_and_panorama(tmp_path, monkeypatch, topic
         async with TestClient(TestServer(app)) as client:
             status = await (await client.get('/status', headers=AUTH)).json()
             listing = await (await client.get('/tasks', headers=AUTH)).json()
+            assert status['revision'] == initial['status']['revision']
+            assert status['snapshot_id'] != admitted_snapshot
             for summaries in (status['tasks'], listing['tasks']):
                 assert {t['task_id'] for t in summaries} == set(ids)
                 assert all(t['session_id'] == 'pi-session-stable' for t in summaries)
+                assert all(t['snapshot_id'] == admitted_snapshot for t in summaries)
             for task_id in ids:
                 events = await (await client.get(f'/tasks/{task_id}/events?limit=1', headers=AUTH)).json()
                 assert events['events'][0]['kind'] == 'task.accepted'
@@ -205,6 +211,24 @@ def test_session_projection_accepts_ascii_boundaries_and_redacts_credentials(tmp
     asyncio.run(scenario())
 
 
+def test_short_credential_preserves_snapshot_identity(tmp_path, monkeypatch):
+    settings = setup_service(tmp_path, monkeypatch)
+    monkeypatch.setenv('OPENAI_API_KEY', '42')
+
+    async def scenario():
+        app, _ = application(settings)
+        async with TestClient(TestServer(app)) as client:
+            graph = await (await client.get('/topics/conversation/graph', headers=AUTH)).json()
+            assert '4' not in graph['snapshot_id']
+            response = await client.post('/tasks', headers=AUTH, json={'text': 'write pear'})
+            assert response.status == 202
+            await app[RUNTIME].wait((await response.json())['task_id'])
+            listing = await (await client.get('/tasks', headers=AUTH)).json()
+            assert listing['tasks'][0]['snapshot_id'] == graph['snapshot_id']
+
+    asyncio.run(scenario())
+
+
 def test_live_snapshot_keeps_concurrent_session_associations(tmp_path, monkeypatch):
     settings = setup_service(tmp_path, monkeypatch)
 
@@ -221,16 +245,30 @@ def test_live_snapshot_keeps_concurrent_session_associations(tmp_path, monkeypat
         async with TestClient(TestServer(app)) as client:
             expected = {}
             try:
+                before = await (await client.get('/topics/conversation/graph', headers=AUTH)).json()
+                expected_snapshot = {}
+                snapshot_id = before['snapshot_id']
                 for session_id in ('same', 'same', 'other', None):
+                    if session_id == 'other':
+                        assert (await client.post('/admin/reload', headers=AUTH)).status == 200
+                        after = await (await client.get('/topics/conversation/graph', headers=AUTH)).json()
+                        snapshot_id = after['snapshot_id']
+                        assert snapshot_id and snapshot_id != before['snapshot_id']
                     response = await client.post('/tasks', headers=AUTH, json={'text': 'write pear',
                         **({'session_id': session_id} if session_id else {})})
                     assert response.status == 202
-                    expected[(await response.json())['task_id']] = session_id
+                    task_id = (await response.json())['task_id']
+                    expected[task_id] = session_id
+                    expected_snapshot[task_id] = snapshot_id
+                listing = await (await client.get('/tasks', headers=AUTH)).json()
+                assert {t['task_id']: t['snapshot_id'] for t in listing['tasks']} == expected_snapshot
                 stream = await client.get('/stream', headers=AUTH)
                 try:
                     kind, snapshot = await read_frame(stream)
                     assert kind == 'snapshot'
                     assert {t['task_id']: t['session_id'] for t in snapshot['tasks']} == expected
+                    assert snapshot['status']['snapshot_id'] == snapshot_id
+                    assert {t['task_id']: t['snapshot_id'] for t in snapshot['tasks']} == expected_snapshot
                 finally:
                     stream.close()
             finally:

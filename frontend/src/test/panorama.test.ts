@@ -1,10 +1,11 @@
 import { createElement, isValidElement, type ReactElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import dagre from '@dagrejs/dagre';
+import { describe, expect, it, vi } from 'vitest';
 import { ServiceClient } from '../api/client';
 import type { GlobalTaskUpdate, NodeDiagnostics, ProgressNode, TopicGraph } from '../api/types';
 import { DiagnosticsContent, Timing } from '../components/DiagnosticsPanel';
-import { FailureHover, Panorama } from '../components/Panorama';
+import { FailureHover, Panorama, TopicDiagramLayout } from '../components/Panorama';
 import { WorkflowHealth } from '../components/WorkflowHealth';
 import { buildTaskGraph } from '../model/graph';
 import { initialGlobalState, mergeTaskSummaries, reduceGlobal } from '../model/globalStream';
@@ -76,6 +77,51 @@ describe('V1-03 four-level drilldown', () => {
     expect(renderToStaticMarkup(separate).match(/<article/g)).toHaveLength(2);
   });
 
+  it('shares one layout across turns and draws dependencies only for the admitted snapshot', () => {
+    const now = Date.parse(update.updated_at);
+    const turns = ['prior', undefined, 'current', 'current'].map((snapshot_id, i) => ({
+      ...update, snapshot_id, task_id: String(i), status: 'running',
+      nodes: [update.nodes![0], { ...failedNode, status: 'running', failure: undefined }],
+    }));
+    const summaries = mergeTaskSummaries([], Object.fromEntries(turns.map(t => [t.task_id, t])));
+    const tree = Panorama({ lanes: groupByTopic(summaries), now, live: true, onSelect: () => {},
+      updatedAt: Object.fromEntries(turns.map(t => [t.task_id, t.updated_at])) });
+    const lane = elements(tree).find(el => el.props.topic === 'review')!;
+    const topology = toStaticTopology({ ...graph, snapshot_id: 'current' });
+    const render = (id: string | undefined) => renderToStaticMarkup(createElement(TopicDiagramLayout, {
+      topology: { ...topology, snapshot_id: id }, children: lane.props.children as ReactNode,
+    }));
+    const layout = vi.spyOn(dagre, 'layout');
+    try {
+      const html = render('current');
+      const sections = html.split(/<section aria-label="第 [0-9]+ 轮">/).slice(1);
+      expect(sections).toHaveLength(4);
+      for (const [i, section] of sections.entries()) {
+        expect(section).toContain('node-progress');
+        expect(section.includes('class="dependency"')).toBe(i >= 2);
+        expect(section.includes('class="flow-pulse"')).toBe(i >= 2);
+      }
+      expect(layout).toHaveBeenCalledTimes(1);
+      expect(render(undefined)).not.toContain('class="dependency"');
+      expect(layout).toHaveBeenCalledTimes(1);
+    } finally {
+      layout.mockRestore();
+    }
+  });
+
+  it('collapses completed history while preserving interrupted and latest turns during stream loss', () => {
+    const turns = ['succeeded', 'interrupted', 'running'].map((status, i) => ({
+      ...task({ task_id: String(i), accepted_at: new Date(i * 1000).toISOString(),
+        ended_at: i < 2 ? new Date(i * 1000 + 500).toISOString() : null }),
+      status, session_id: 'one-session',
+    }));
+    const html = renderToStaticMarkup(createElement(Panorama, { lanes: groupByTopic(turns), now: 3000,
+      live: false, updatedAt: { '2': new Date(2000).toISOString() }, onSelect: () => {} }));
+    expect(html.match(/<details/g)).toHaveLength(1);
+    expect(html).toContain('历史 · 第 1 轮');
+    expect(html).toContain('含异常轮次');
+    expect(html).toContain('最近更新');
+  });
   it('keeps Session identity and acceptance ordering across stream updates and list polls', () => {
     const first = { ...update, status: 'running', updated_at: '2026-12-09T10:00:00Z' };
     const later = { ...first, updated_at: '2026-12-09T10:01:00Z' };

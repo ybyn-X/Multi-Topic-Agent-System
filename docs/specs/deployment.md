@@ -280,13 +280,13 @@ regex = '订单[0-9]+'
 
 | 接口 | 参数与响应 |
 | --- | --- |
-| `GET /tasks` | 可选 status、topic、limit（默认 50，1..200）、cursor。返回 `{tasks: [...], next_cursor: string或null}`。在运行库摘要上增加 `session_id` 投影；其余摘要字段、倒序、筛选和游标约束见[任务列表](task-execution.md#任务列表) |
+| `GET /tasks` | 可选 status、topic、limit（默认 50，1..200）、cursor。返回 `{tasks: [...], next_cursor: string或null}`。在运行库摘要上增加 `session_id` 和 `snapshot_id` 投影；其余摘要字段、倒序、筛选和游标约束见[任务列表](task-execution.md#任务列表) |
 | `GET /tasks/{id}/events` | 可选 view（默认 program，可选 model）、after_seq（默认 0）、limit（默认 100，1..500）。直接返回读取器的 `{events: [...], next_after_seq: 整数}`，不改变事件内容及序号；[事件分页约束](event-query.md#event-001-查询与分页) |
 | `GET /tasks/{id}/stream` | 接受与 events 相同的查询参数，以 `text/event-stream` 推送下表事件。未传 after_seq 时可用 Last-Event-ID 请求头恢复；显式 after_seq 优先 |
 | `GET /tasks/{id}/nodes/{node_run_id}/diagnostics` | 无查询参数。返回该任务中一次节点运行的脱敏诊断，结构见下文。任务不存在返回 404 `TASK_NOT_FOUND`，节点运行号不属于该任务返回 404 `NODE_NOT_FOUND` |
-| `GET /topics/{topic}/graph` | 无查询参数。未知主题返回 404 `UNKNOWN_TOPIC`；非法或多余查询参数返回 400 `INVALID_PAGE`。返回静态拓扑与节点身份摘要 `{topic, revision, requires_workspace, input_fields, nodes, edges}`，含义见下文 |
+| `GET /topics/{topic}/graph` | 无查询参数。未知主题返回 404 `UNKNOWN_TOPIC`；非法或多余查询参数返回 400 `INVALID_PAGE`。返回静态拓扑与节点身份摘要 `{topic, revision, snapshot_id, requires_workspace, input_fields, nodes, edges}`，含义见下文 |
 | `GET /stream` | 无查询参数，统一鉴权，以 `text/event-stream` 推送服务级全局任务摘要与概览变化（见下文）；不推送完整事件正文、输入文本、提示词或大体积产物 |
-| `GET /status` | 无查询参数。返回 active_tasks、agent_count、topic_count、revision、reload_at、last_reload、io_limits、resources、topics_summary，以及带 session_id 的最近 100 条任务摘要 tasks 和 next_cursor，含义见下文 |
+| `GET /status` | 无查询参数。返回 active_tasks、agent_count、topic_count、revision、snapshot_id、reload_at、last_reload、io_limits、resources、topics_summary，以及带 session_id 的最近 100 条任务摘要 tasks 和 next_cursor，含义见下文 |
 
 SSE 使用 UTF-8，每帧以空行分隔，JSON 位于单行 `data:`。它是已提交事件的增量流；需要逐 Token 内容时不能据此假定模型支持该能力。
 
@@ -310,6 +310,7 @@ SSE 使用 UTF-8，每帧以空行分隔，JSON 位于单行 `data:`。它是已
 
 全景任务摘要保留 `task_id`、`topic`、`status`、`active_node_keys`、`failure_code`、`failure_category` 和 `updated_at`，并提供下列信息。
 
+- `snapshot_id` 标识任务受理时选定的配置快照，由服务生成并随 `task.accepted` 持久化。任务列表、状态页任务摘要及全景流均投影该标识，旧任务缺失时返回 null。状态概览和主题拓扑返回当前配置的标识；每次启动或成功重载都会生成新标识。
 - `session_id` 为持久化会话标识或 null；`accepted_at`、`started_at`、`ended_at` 为原始生命周期时间，前端以受理时间固定轮次顺序，不用会随进度变化的 updated_at 排轮次。
 - `GET /status` 在服务概览外提供 `tasks` 和 `next_cursor`：最近 100 条任务摘要（含终态、session_id），更多历史沿用 `GET /tasks?limit=100&cursor=...` 分页。它不是完整会话历史，任务页与统计分别读取当前快照。高频 SSE 的 status 对象只包含概览，Session 信息放在 snapshot.tasks 与 task_update 中。
 

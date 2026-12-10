@@ -57,7 +57,7 @@ function Observatory({ config, onApply, topologyOverride }: {
   const lanes = useMemo(() => groupByTopic(merged, topics.data?.topics, status?.topics_summary)
     .filter((lane) => lane.topic.includes(topicFilter)), [merged, topics.data, status?.topics_summary, topicFilter]);
   const revision = status?.revision ?? topics.data?.revision;
-  const topologySource = useMemo(() => topologyOverride ?? httpTopologySource(client), [topologyOverride, client, revision]);
+  const topologySource = useMemo(() => topologyOverride ?? httpTopologySource(client), [topologyOverride, client, revision, status?.snapshot_id]);
   const error = polledStatus.error ?? tasks.error;
   const connected = Boolean(status && !polledStatus.error);
   const terminalPage = route.page === 'terminal';
@@ -131,7 +131,7 @@ function Observatory({ config, onApply, topologyOverride }: {
           <label>筛选 Topic <input value={topicFilter} onChange={(e) => setTopicFilter(e.target.value)} placeholder="全部主题" /></label>
         </div>
         {global.connection.state !== 'open' && <p className="feed-notice" role="status">全景流{global.connection.state === 'failed' ? '不可用' : '连接中'}，任务状态继续轮询；节点摘要可能滞后。</p>}
-        <Panorama lanes={lanes} configuredTopics={topics.error ? undefined : topics.data?.topics} now={now}
+        <Panorama topologySource={topologySource} updatedAt={Object.fromEntries(Object.values(global.updates).map(update => [update.task_id, update.updated_at]))} lanes={lanes} configuredTopics={topics.error ? undefined : topics.data?.topics} now={now}
           live={global.connection.state === 'open'} onSelect={(taskId, nodeKey) => navigate({ page: 'task', taskId, nodeKey })} />
       </>}
     </main>

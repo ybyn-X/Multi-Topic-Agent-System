@@ -57,6 +57,7 @@ def application(settings_path, *, default_ui_dist=None):
             snapshot = prepare_snapshot(
                 settings.config_dir, settings.default_topic, 1, lifetime,
                 routes_file=settings.routes_file, workflow_modules=settings.workflow_modules,
+                sensitive_values=policies.sensitive_values,
             )
             async with open_runtime([], state_dir / "data", limits, policies) as runtime:
                 runtime.sync_topics(
@@ -138,10 +139,12 @@ def application(settings_path, *, default_ui_dist=None):
                     raise ValueError
             except (OSError, ValueError, RuntimeError):
                 return web.json_response({"error": "INVALID_WORKSPACE"}, status=400)
+        metadata = {"snapshot_id": selected_snapshot.snapshot_id}
+        if session_id is not None:
+            metadata["session_id"] = EvidenceRedactor(policies.sensitive_values).call_ref(session_id)
         try:
             handle = await request.app[RUNTIME].submit(route["topic"], inputs, workspace_root=workspace,
-                admission_metadata={"session_id": EvidenceRedactor(policies.sensitive_values).call_ref(session_id)}
-                if session_id is not None else None)
+                admission_metadata=metadata)
         except WorkflowError:
             if owned_workspace:
                 workspace.rmdir()  # Never remove a caller-owned workspace on failed admission.
@@ -186,6 +189,7 @@ def application(settings_path, *, default_ui_dist=None):
                     snapshot.revision + 1, candidate_lifetime,
                     routes_file=candidate_settings.routes_file,
                     workflow_modules=candidate_settings.workflow_modules,
+                    sensitive_values=policies.sensitive_values,
                 )
                 request.app[RUNTIME].sync_topics(
                     candidate.workflows,
@@ -206,7 +210,7 @@ def application(settings_path, *, default_ui_dist=None):
 
     def status_details():
         return {"agent_count": len(snapshot.agents), "topic_count": len(snapshot.topics),
-                "revision": snapshot.revision, "reload_at": snapshot.reload_at,
+                "revision": snapshot.revision, "reload_at": snapshot.reload_at, "snapshot_id": snapshot.snapshot_id,
                 "last_reload": last_reload,
                 "io_limits": {"active": settings.io_active_limit, "queued": settings.io_queue_limit}}
 
