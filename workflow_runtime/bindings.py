@@ -1,7 +1,7 @@
 """Check static references and construct one Agent input from selected JSON fields."""
 from copy import deepcopy
 
-from .definition import InputBinding, NodeSpec, WorkflowDefinition
+from .definition import InputBinding, ProgramNode, WorkflowDefinition, WorkflowNode
 
 
 class BindingError(Exception):
@@ -41,7 +41,7 @@ def validate_bindings(definition: WorkflowDefinition, ancestors: dict[str, set[s
             raise ValueError(f'{node.node_key}.{name}: merge rule without duplicate input')
 
 
-def bind_inputs(node: NodeSpec, inputs: dict, outputs: dict[str, dict]) -> dict:
+def bind_inputs(node: WorkflowNode, inputs: dict, outputs: dict[str, dict]) -> dict:
     if node.input_bindings is None:  # Legacy single-node definition: task fields only.
         return node.input_adapter(deepcopy(inputs))
     groups = {}
@@ -54,10 +54,14 @@ def bind_inputs(node: NodeSpec, inputs: dict, outputs: dict[str, dict]) -> dict:
         groups.setdefault(binding.name, []).append(deepcopy(source[binding.field]))
     selected = {name: node.merge_rules[name](tuple(values)) if name in node.merge_rules else values[0]
                 for name, values in groups.items()}
-    return node.input_adapter(selected)
+    return selected if isinstance(node, ProgramNode) else node.input_adapter(selected)
 
 
-def declared_output(node: NodeSpec, state: dict) -> dict:
+def declared_output(node: WorkflowNode, state: dict) -> dict:
+    if isinstance(node, ProgramNode):
+        if not isinstance(state, dict):
+            raise ValueError('program output must be a JSON object')
+        return {key: state[key] for key in node.output_fields}
     output = node.output_adapter(state)
     if not isinstance(output, dict):
         raise ValueError('node output must be a JSON object')

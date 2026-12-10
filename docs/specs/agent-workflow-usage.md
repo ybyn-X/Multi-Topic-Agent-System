@@ -96,6 +96,10 @@ print(result["messages"][-1].content)
 | 工具纠错、节点失败及同伴任务隔离 | `python -m examples.contain_node_failures` | 任务规范 TASK-006 |
 | 独立的终点评估与接管 | `python -m examples.terminal_evaluation` | 任务规范 TASK-007、008 |
 
+受信 Python 主题可组合确定性程序与 Agent。运行 `python -m examples.mixed_nodes` 可查看 `read → process → check` 各节点的持久化输出。第一次读取样本 `amber`，第二次将同名读取函数替换成大写转换，验收程序分别收到 `amber` 与 `AMBER`。示例使用离线回声模型，验收函数在子进程中执行。[完整示例](../../examples/mixed_nodes.py)
+
+用 `ProgramNode(node_key, program_name, input_bindings, output_fields)` 声明程序节点。在 `WorkflowDefinition.programs` 中将该名称绑定到受信同步函数、异步函数，或 `cpu_tool("模块:顶层函数")`。绑定按名称作为关键字参数传入；函数返回含声明字段的 JSON 对象。可将产物引用作为普通 JSON 字段交给下一节点。图编译时拒绝未知程序。服务从 `workflow_modules` 加载这类主题。例如在仓库检出运行服务时配置 `workflow_modules = ["examples.mixed_nodes:mixed_topic"]`，提供 `shipping` Agent 后向 `POST /tasks` 提交 `{"topic":"sample-check","text":"{\"sample\":\"amber\"}"}`。HTTP 调用使用配置的 Agent 模型，客户端只提交样本数据。
+
 通过 HTTP 服务新增主题时，可先复制并修改 [TOML 多节点样例](../../config/topics/shipping.toml)，再重载服务；字段契约以[部署规范](deployment.md#声明式-topic-文件)为准。直接使用 Python 运行库时，参考[单节点示例](../../examples/single_node_workflow.py)声明 WorkflowDefinition、NodeSpec、输入输出适配器，再通过 open_runtime 注册。执行顺序和模块职责见[任务运行架构](../architecture/task-runtime.md)。自定义启动脚本使用 CPU 进程池时，以 `if __name__ == '__main__':` 保护入口。
 
 接入查询界面时，先用 task_id 调 get 取得当前快照，需要等待完成时用 wait；读取事件时按事件规范 EVENT-001 传入视图和游标。字段、错误以及 pending 评估的含义以规范为准。

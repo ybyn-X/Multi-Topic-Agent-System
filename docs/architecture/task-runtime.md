@@ -11,7 +11,7 @@
 | 管理资源 | 启用限额后的模型或工具调用 → 获准执行、排队或拒绝。I/O 与 CPU 分别计量。 | 容量耗尽按约定报告过载。新工具接入相应调用路径，受信 CPU 核使用进程池。[调度](../../workflow_runtime/dispatch.py) · [白盒工作描述](../../agent_factory/work.py) · [CPU 工具](../../workflow_runtime/cpu_tools.py) |
 | 保存与查询 | 状态变化、节点产物与调用事件 → 按任务号查询已提交状态和关联证据。 | 受理写入失败时调用方拿不到任务号。新增证据沿用任务、节点和调用标识，只读查询与宿主接管各有入口。[存储](../../workflow_runtime/sqlite_store.py) · [日志](../../workflow_runtime/journal.py) · [证据采集](../../workflow_runtime/evidence.py) · [写宿主所有权](../../workflow_runtime/ownership.py) |
 
-工作流在节点执行处调用 AgentFactory。工作流专用的资源与证据组件通过 scheduler、observer 注入接口接入，工厂也可独立用于单个 Agent。同步中间件等待下一层处理器时使用按嵌套位置分开的线程池，模型、工具和 SQLite 读取仍可获得自己的执行线程。取消会关闭中间件的后续调用入口。宿主持有仍在运行的工作，关闭前等待其结束。独立调用在后台线程退出后可释放本轮事件循环，复用同一 Agent 不会累积已关闭的循环。[节点执行注入](../../workflow_runtime/agent_binding.py)
+Agent 节点在执行处调用 AgentFactory。程序节点按当前主题注册的名称取得函数，直接把绑定字段作为关键字参数交给 I/O 或 CPU 执行器；两类节点共用图调度、节点状态与产物记录。工作流专用的资源与证据组件通过 scheduler、observer 注入接口接入，工厂也可独立用于单个 Agent。同步中间件等待下一层处理器时使用按嵌套位置分开的线程池，模型、工具和 SQLite 读取仍可获得自己的执行线程。取消会关闭中间件的后续调用入口。宿主持有仍在运行的工作，关闭前等待其结束。独立调用在后台线程退出后可释放本轮事件循环，复用同一 Agent 不会累积已关闭的循环。[节点执行注入](../../workflow_runtime/agent_binding.py)
 
 公共接口和行为承诺见[任务执行规范](../specs/task-execution.md)，安装、配置和调用示例见[使用指南](../specs/agent-workflow-usage.md)。
 
@@ -26,16 +26,16 @@
   → 校验输入，创建并保存任务，返回 task_id
   → 按 WorkflowDefinition 的依赖调度节点
   → 根据显式绑定构造节点输入
-  → AgentFactory 加载模型、提示词、工具、中间件和技能
-  → AgentFactory 直接创建 StepEngine
-  → StepEngine.ainvoke 生成每步模型 / 工具调用的 WorkSpec
-  → 独立调度器准入，执行器调用模型或工具，观察器记录上下文与结果
-  → 将工具反馈写入下一步模型消息，直到完成
+  → 程序节点：取受信注册的实现，进入 I/O 调用或 CPU 进程池
+    Agent 节点：AgentFactory 加载组件并创建 StepEngine
+              → StepEngine.ainvoke 生成模型 / 工具调用的 WorkSpec
+              → 调度器准入，执行器调用模型或工具，观察器记录上下文与结果
+              → 将工具反馈写入下一步模型消息，直到完成
   → 提取并保存节点产物，调度已选分支及汇合节点
   → 保存任务终态，执行可选终点评估
 ```
 
-工厂只完成组装，`ainvoke` 才开始执行。每次模型和工具调用构造可直接 JSON 序列化的 WorkSpec；模型实例、工具对象和可调用函数留在执行器中，不进入工作描述。节点默认重新组装组件，输入适配器和输出提取器决定节点收到什么、保存什么。例如[报告主题](../../examples/release_topic.py)先确认标签，再并行写文件与计算 SHA-256 校验值，最后汇合结果。
+工厂只完成组装，`ainvoke` 才开始执行。每次模型和工具调用构造可直接 JSON 序列化的 WorkSpec；模型实例、工具对象和可调用函数留在执行器中，不进入工作描述。Agent 节点默认重新组装组件，输入适配器和输出提取器决定节点收到什么、保存什么。例如[报告主题](../../examples/release_topic.py)先确认标签，再并行写文件与计算 SHA-256 校验值，最后汇合结果。
 
 ## 数据与状态
 
@@ -69,7 +69,7 @@
 
 1. 新增顶层生产包或根模块须登记所属层。结构检查在 Git 检出中枚举已跟踪和未忽略的新 Python 源码，覆盖尚未加入打包配置的目录，以及独立部署脚本。普通子模块继承顶层归属。在当前平铺布局中，开发用的 docs、examples、scripts 和 tests 目录默认排除。删除或改名时，清单中失去源码的登记也会报错。
 2. 同层可以直接导入。跨层仅允许清单列出的方向，许可不会沿调用链传递。例如服务层可以直接调用运行库；运行库反向导入服务层会报出文件、行号及两端层名。新增方向前，先给开发者说明原边界、替代方案及影响。决定复用已有层时登记归属即可；决定新增一层时还需写出该层的许可，空列表表示没有对外直接导入。[决策依据](adr/0006-explicit-layer-dependencies.md)
-3. 全仓库生产代码禁止调用 `create_agent`，不再为 Builder 保留例外。节点通过 AgentFactory 创建 StepEngine；组装层仅声明调度、执行和观察协议，工作流层注入具体实现。
+3. 全仓库生产代码禁止调用 `create_agent`，不再为 Builder 保留例外。Agent 节点通过 AgentFactory 创建 StepEngine；组装层仅声明调度、执行和观察协议，工作流层注入具体实现。
 4. 生产代码不得直接导入开发用目录。示例与测试可以导入生产组件。
 
 结构测试识别 Python 的静态导入，以及通过导入名、别名或模块属性直接调用组装函数的代码。配置中的 `workflow_runtime.cpu_tools:cpu_tool` 由插件加载器解释，沿用现有扩展机制。动态加载、包内职责变化及修改许可的理由由开发者审查。任务隔离、资源准入和反馈证据通过运行任务验证。[结构测试](../../tests/test_architecture_boundaries.py) · [并发隔离](../../tests/workflows/test_03_isolate_concurrent_sessions.py) · [资源准入](../../tests/workflows/test_06_handle_io_overload.py) · [反馈证据](../../tests/workflows/test_08_compare_program_model_views.py)

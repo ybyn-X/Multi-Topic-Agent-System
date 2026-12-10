@@ -4,7 +4,11 @@ from dataclasses import dataclass, field
 import json
 from pathlib import Path
 import sys
-from typing import Any
+from types import MappingProxyType
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from .cpu_tools import CPUKernelTool
 
 from langchain_core.language_models import BaseChatModel
 
@@ -46,14 +50,32 @@ class NodeSpec:
 
 
 @dataclass(frozen=True)
+class ProgramNode:
+    """Bind declared JSON fields to a trusted program registered on this topic."""
+    node_key: str
+    program_name: str
+    input_bindings: tuple[InputBinding, ...]
+    output_fields: tuple[str, ...]
+    merge_rules: Mapping[str, Callable[[tuple], Any]] = field(default_factory=dict)
+
+
+WorkflowNode = NodeSpec | ProgramNode
+
+
+@dataclass(frozen=True)
 class WorkflowDefinition:
     topic: str
     input_fields: Mapping[str, type]
-    nodes: tuple[NodeSpec, ...]
+    nodes: tuple[WorkflowNode, ...]
     final_output: Callable[[dict[str, dict]], Any]
     requires_workspace: bool = False
     edges: tuple[EdgeSpec, ...] = ()
     evaluator: Callable[[TaskRecord], Awaitable[str]] | None = None
+    programs: Mapping[str, 'Callable | CPUKernelTool'] = field(default_factory=dict)
+
+    def __post_init__(self):
+        # Each admission retains the same bindings even across a registry reload.
+        object.__setattr__(self, 'programs', MappingProxyType(dict(self.programs)))
 
 
 @dataclass(frozen=True)

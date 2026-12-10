@@ -10,7 +10,7 @@ from agent_factory.configuration import load_definition
 from agent_factory.factory import DEFAULT_CONFIG_DIR
 
 from .contracts import StoreUnavailable
-from .definition import RuntimePolicies, WorkflowDefinition
+from .definition import NodeSpec, RuntimePolicies, WorkflowDefinition
 from .evidence import EvidenceRedactor, NodeEvidence
 from .work import WorkScheduler
 from .protection import ProtectionFailure
@@ -26,7 +26,8 @@ class AgentExecutionFailure(Exception):
 
 def load_node_definitions(workflow: WorkflowDefinition, policies: RuntimePolicies) -> dict[str, AgentDefinition]:
     directory = policies.config_dir or DEFAULT_CONFIG_DIR
-    return {node.node_key: load_definition(directory, node.agent_name) for node in workflow.nodes}
+    return {node.node_key: load_definition(directory, node.agent_name) for node in workflow.nodes
+            if isinstance(node, NodeSpec)}
 
 
 def needs_workspace(agent: AgentDefinition) -> bool:

@@ -214,10 +214,10 @@ class CPUDispatch(_BoundedDispatch):
         super().__init__(limits.cpu_active_limit, limits.cpu_queue_limit, journal)
         self._pool: ProcessPoolExecutor | None = None
 
-    async def run(self, ctx: RunContext, call_ref: str, tool: CPUKernelTool, arguments: dict, *, guard=None,
-                  work_id=None, step_index=None, measurement=None, on_result=None, on_start=None):
+    async def run(self, ctx: RunContext, call_ref: str | None, tool: CPUKernelTool, arguments: dict, *, guard=None,
+                  work_id=None, step_index=None, measurement=None, on_result=None, on_start=None, stage='tool'):
         arguments_json = tool.pack_arguments(arguments)
-        fields = {'resource': 'cpu', 'stage': 'tool', 'mode': 'process'}
+        fields = {'resource': 'cpu', 'stage': stage, 'mode': 'process'}
         if step_index is not None:
             fields['step_index'] = step_index
 

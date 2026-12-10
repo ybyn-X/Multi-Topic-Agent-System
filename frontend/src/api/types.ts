@@ -136,7 +136,8 @@ export interface TopicsResponse {
 /** GET /topics/{topic}/graph（OBS-01，DEPLOY-006） */
 export interface TopicGraphNode {
   node_key: string;
-  agent_name: string;
+  agent_name?: string;
+  program_name?: string;
   agent_summary?: AgentSummary | null;
   input_bindings?: Array<{ name: string; field: string; source_node: string | null }>;
   output_fields?: string[];

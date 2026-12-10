@@ -1,9 +1,60 @@
 """Schedule pure WorkSpec descriptors through separate, bounded execution drivers."""
 import asyncio
+from inspect import iscoroutinefunction
 from time import perf_counter_ns
 
 from .cpu_tools import CPUKernelTool
 from .protection import ProtectionFailure, time_limit
+
+
+def track_background(task, pending):
+    """Retain real worker lifetimes across cancellation of their callers."""
+    if task in pending:
+        return
+    pending.add(task)
+
+    def settled(done):
+        pending.discard(done)
+        if not done.cancelled():
+            done.exception()
+
+    task.add_done_callback(settled)
+
+
+async def invoke_program(program, arguments, context, io, cpu, guard, pending, deadline, node_deadline):
+    """Run a registered program on the same FIFO lanes used by Agent work."""
+    loop = asyncio.get_running_loop()
+    expires, code = min(((t, code) for t, code in ((deadline, 'TASK_TIMEOUT'),
+                                                    (node_deadline, 'NODE_TIMEOUT')) if t is not None),
+                        default=(None, None))
+
+    def check():
+        guard.check()
+        if expires is not None and loop.time() >= expires:
+            raise ProtectionFailure(code)
+
+    if isinstance(program, CPUKernelTool):
+        if cpu is None:
+            raise ValueError('CPU programs require RuntimeLimits')
+
+        async def before_submit():
+            check()
+
+        return await cpu.run(context, None, program, arguments, stage='program', on_start=before_submit)
+
+    blocking = not (iscoroutinefunction(program) or iscoroutinefunction(getattr(program, '__call__', None)))
+
+    def start():
+        check()
+        return program(**arguments)
+
+    if io is not None:
+        return await io.run(context, 'program', start, blocking=blocking)
+    if not blocking:
+        return await start()
+    worker = asyncio.create_task(asyncio.to_thread(start))
+    track_background(worker, pending)
+    return await asyncio.shield(worker)
 
 
 class WorkScheduler:
@@ -27,16 +78,7 @@ class WorkScheduler:
 
     def track_background(self, task):
         """Keep real synchronous wrapper/driver work alive until host shutdown drains it."""
-        if task in self.pending:
-            return
-        self.pending.add(task)
-
-        def settled(done):
-            self.pending.discard(done)
-            if not done.cancelled():
-                done.exception()
-
-        task.add_done_callback(settled)
+        track_background(task, self.pending)
 
     async def run(self, spec, executor):
         # The transport carries the remaining shared budget, never a reset node budget.

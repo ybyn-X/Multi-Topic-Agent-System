@@ -20,6 +20,7 @@ FAILURE_CODE_CATEGORIES: dict[str, str] = {
     'CPU_WORKER_LOST': 'resource',
     'CPU_UNAVAILABLE': 'resource',
     'NODE_FAILED': 'agent_runtime',
+    'PROGRAM_FAILED': 'orchestration',
     'STORE_UNAVAILABLE': 'storage_host',
     'STORE_IN_USE': 'storage_host',
     'UNSUPPORTED_STORE_VERSION': 'storage_host',

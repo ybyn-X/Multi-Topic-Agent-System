@@ -17,6 +17,7 @@
 
 ## RESOURCE-002 准入、等待与过载
 
+- 程序节点复用相同的资源容量。同步函数在线程中执行，异步函数在事件循环执行，注册为 `cpu_tool` 的函数使用受信 CPU 进程池并要求 RuntimeLimits。
 - 模型和普通工具的实际调用共享宿主 I/O 容量，不在整个 Agent.ainvoke 外面占用一个名额。原生异步调用保持异步，标准同步回退使用共享线程池。
 - 无空闲执行位时按 FIFO 排队；等待容量为零表示不等待。执行位和等待位均满时，该工作在提交到执行器前被拒绝。
 - 过载发生在已受理任务内部：原 task_id 最终可查到 failed，failure.code 为 RESOURCE_BUSY，并包含资源、阶段和 work_id 等定位字段；不能把它改写成另一个任务或工具成功反馈。资源调度失败码（`RESOURCE_BUSY`、`CPU_WORKER_LOST`、`CPU_UNAVAILABLE`）统一归入 `resource` 归因层，见[5 层故障归因分类](task-execution.md#5-层故障归因分类)。

@@ -7,7 +7,7 @@
 | 接口或参数 | 前提与行为 |
 | --- | --- |
 | `async with open_runtime(definitions, data_dir, limits=None, policies=None)` | 打开可提交任务的宿主，退出上下文时正常关闭 |
-| definitions | WorkflowDefinition 集合；主题名称不重复，节点、边、输入绑定及 Agent 声明需有效；无效注册在接受新任务前失败 |
+| definitions | WorkflowDefinition 集合；主题名称不重复，节点、边、输入绑定、Agent 声明及程序引用需有效；无效注册在接受新任务前失败 |
 | data_dir | 本地数据目录，必要时由宿主创建；同一目录同时只允许一个写宿主 |
 | limits | None 或 RuntimeLimits，省略时不启用该资源限额配置 |
 | policies | None 或 RuntimePolicies，可提供 config_dir、model_factory、sensitive_values 及 TASK-004 的执行保护参数 |
@@ -19,7 +19,7 @@
 
 `runtime.sync_topics(definitions, *, config_dir=None)` 同步校验并替换整个主题集合，`runtime.topics` 返回当前名称的有序元组。先完成全部图编译与 Agent 声明校验，再在锁内一次发布；重复主题、无效图或 Agent 声明使整个调用失败，旧集合保持不变。空集合表示暂停所有主题的新受理。关闭后的刷新抛出 `RUNTIME_CLOSED`。
 
-刷新可从其他线程调用，提交与执行仍在宿主所属事件循环进行。一次提交捕获完整的主题版本；已经进入受理的任务及在途节点保留原图和 Agent 声明，不受替换或删除影响。删除的主题对后续提交返回 `UNKNOWN_TOPIC`，原任务仍可正常查询和等待。
+刷新可从其他线程调用，提交与执行仍在宿主所属事件循环进行。一次提交捕获完整的主题版本；已经进入受理的任务及在途节点保留原图、Agent 声明和程序名称对应的实现，不受替换或删除影响。删除的主题对后续提交返回 `UNKNOWN_TOPIC`，原任务仍可正常查询和等待。
 
 默认沿用宿主的 config_dir，并保留每次提交加载 Agent 声明的行为；可选 config_dir 只绑定本次注册集合的配置读取位置，不更改宿主资源限额、存储和其他策略。需要提示词与技能的完整版本隔离时，调用方须提供不可变目录，并将文件保留至所有已受理任务排空。服务层在此基础上完成完整组装校验、文件快照和原子重载，见[部署规范](deployment.md#deploy-004-agent-查询与热重载)。运行库自身的刷新不会调用远端模型或重新打开写存储。
 
@@ -115,7 +115,7 @@ accepted | running → interrupted（宿主接管时）
 ## TASK-005 节点、分支与隔离
 
 - 支持单节点、顺序链与静态条件 DAG。主题声明节点、依赖及最终产物，不接受环形依赖。
-- 节点只接收任务字段及显式绑定的上游声明产物；不自动继承其他节点的完整聊天状态。输入适配器生成 Agent 输入，输出适配器生成 JSON 对象。
+- 节点只接收任务字段及显式绑定的上游声明产物；不自动继承其他节点的完整聊天状态。Agent 的输入和输出由适配器转换。ProgramNode 按绑定名接收参数，返回含所有声明字段的 JSON 对象；缺字段记为该程序节点输出失败。
 - 条件边返回 RouteDecision(selected, basis)。未选分支不执行，也不交付字段；已参与的上游缺少必需字段时，原任务失败并报告 BINDING_ERROR。
 - 已选分支可以并行；汇合应等待本次实际依赖完成，不能因为某个分支先完成就提前执行。
 - 同主题或不同主题的任务共享宿主资源时，消息、工具发现状态、产物和事件仍按任务隔离。一个任务失败不应使另一个任务失败。
@@ -135,6 +135,7 @@ accepted | running → interrupted（宿主接管时）
 | 提交、执行收尾或查询抛错 | STORE_UNAVAILABLE | 存储操作未可靠完成，不确认未提交的受理或终态 |
 | failure.code | RESOURCE_BUSY | 已受理任务的具体工作被资源调度拒绝 |
 | failure.code | BINDING_ERROR | 节点所需的声明产物或绑定不满足要求 |
+| failure.code | PROGRAM_FAILED | 程序节点运行或输入输出处理失败，包含 node_key、node_run_id、stage（input、program 或 output）与公开的异常类别 |
 | failure.code | NODE_FAILED | 节点输入适配、Agent 执行或输出提取发生未处理异常 |
 | failure.code | WORKFLOW_FAILED | 条件选路、最终产物生成等工作流执行失败 |
 | failure.code | CPU_WORKER_LOST / CPU_UNAVAILABLE | CPU 执行基础设施不可用，细节见资源限制规范 |
@@ -158,7 +159,7 @@ accepted | running → interrupted（宿主接管时）
 
 | `failure_category` | 覆盖的失败码与终态 |
 | --- | --- |
-| `orchestration` | `BINDING_ERROR`、`WORKFLOW_FAILED` |
+| `orchestration` | `BINDING_ERROR`、`PROGRAM_FAILED`、`WORKFLOW_FAILED` |
 | `resource` | `RESOURCE_BUSY`、`CPU_WORKER_LOST`、`CPU_UNAVAILABLE` |
 | `agent_runtime` | `NODE_FAILED` |
 | `storage_host` | `STORE_UNAVAILABLE`、`STORE_IN_USE`、`UNSUPPORTED_STORE_VERSION`、宿主接管终态 `interrupted` |

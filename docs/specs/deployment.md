@@ -76,7 +76,7 @@ target = "review"
 
 可选 `history_binding` 显式指定一个来自任务 `list` 字段的绑定，按原 user/assistant 角色组成历史消息，再追加模板格式化后的 user 消息。未指定时节点仅接收该模板消息，系统提示词仍来自 Agent。`output_fields` 必须是非空、无重复的字段名数组：单字段保存最后一条模型消息正文；多字段要求正文是 JSON 对象且键集合恰好匹配，解析或键不符按既有节点输出适配失败处理。`result_node` 必须引用已声明节点，最终结果是该节点的输出字典。
 
-边只接受显式 `source`、`target`，不补边；未知 Agent、重复节点/主题、坏绑定、断开的图或环均由加载器和现有 DAG 编译器拒绝。条件分支、合并规则、评估器等复杂声明继续通过受信 `workflow_modules` 提供，不增加另一套 DAG 内核。TOML 与模块之间的同名 Topic 也会拒绝。
+边只接受显式 `source`、`target`，不补边；未知 Agent、重复节点/主题、坏绑定、断开的图或环均由加载器和现有 DAG 编译器拒绝。绑定受信程序的节点、条件分支、合并规则、评估器等声明继续通过受信 `workflow_modules` 提供，不增加另一套 DAG 内核。TOML 与模块之间的同名 Topic 也会拒绝。
 
 保存新增/修改的 Topic 后调用 `POST /admin/reload`，成功后通过 `GET /topics` 与 `GET /topics/{topic}/graph` 查看注册和图结构。删除被引用的 Agent 时须同时更新相关 Topic；删除默认 Topic 时须同步更改或移除 `default_topic` 和相关路由。采集期间 Topic 文件新增、删除或内容变化均拒绝候选版本，旧任务和旧配置继续工作。[声明式契约测试](../../tests/test_service_topics.py)验证两节点实际输出、热重载、拒绝坏配置、空态与文件集合竞态。
 
@@ -184,7 +184,7 @@ WebSocket 断开不终止进程；运行期间始终缓冲最近 256 Ki 字符�
 | task_timeout_seconds、node_timeout_seconds、recursion_limit、max_tokens | 可选，仅启动时生效。两项超时填写有限正秒数，步数和 Token 上限填写正整数。省略时使用框架默认步数，关闭自定义时限和预算。成功重载会在 restart_required 中列出发生变化的字段 |
 | 写宿主锁与 SQLite 路径 | 由启动时的 state_dir 派生，不在重载中迁移或重开 |
 | config_dir/routes.toml 或 service.toml 的 routes_file 指定文件 | 成功重载后切换规则；routes_file 本身可热重载，省略时仍使用启动 config_dir 下的 routes.toml |
-| service.toml 的 workflow_modules | 可选受信模块数组（`["pkg.module:export_name", ...]`），导出 `WorkflowDefinition` 或返回 `WorkflowDefinition`（及其可迭代对象）的无参工厂；支持热重载，主题冲突、模块缺失、节点引用未知 Agent 或图编译失败时拒绝启动或重载并保留旧快照 |
+| service.toml 的 workflow_modules | 可选受信模块数组（`["pkg.module:export_name", ...]`），导出 `WorkflowDefinition` 或返回 `WorkflowDefinition`（及其可迭代对象）的无参工厂；支持热重载，主题冲突、模块缺失、节点引用未知 Agent／程序或图编译失败时拒绝启动或重载并保留旧快照 |
 
 边界登记位于 [reload_boundary.py](../../task_service/reload_boundary.py)，测试要求每个服务设置字段都有归属。接口不会修改 service.toml。出现 startup-only 字段变更时，重启服务才会应用这些值；非法值仍会使整次重载失败。
 
@@ -322,7 +322,7 @@ SSE 使用 UTF-8，每帧以空行分隔，JSON 位于单行 `data:`。它是已
 
 `active_tasks` 是某次只读快照中 accepted/running 的任务总数；不计终态后的评估。`agent_count`、`topic_count`、`revision` 来自当前生效配置；`reload_at` 为最近成功快照的 UTC 时间（含启动快照）。`last_reload` 为 `{at, status}`：启动时是 `{at: null, status: "not_requested"}`，每次管理重载后记录尝试时间和 succeeded/failed；失败不改变 revision、reload_at 或注册表。`io_limits` 为 `{active, queued}`，报告启动时实际采用的 I/O 配置，重载中修改这两项仍需重启。`resources` 为 `{io, cpu}` 只读瞬时容量水位，每项含 `active`、`queued`、`active_limit`、`queue_limit`，读取不抢调度锁、不阻塞任务推进。`topics_summary` 在同一次 SQLite 只读快照中按 `topic` 聚合当前状态计数（含 `accepted`、`running`、`succeeded`、`failed`、`interrupted`、`cancelled`，已注册但尚无任务的主题计为全 0）。概览不返回配置路径、提示词、输入正文或凭据。
 
-`GET /topics/{topic}/graph` 返回已注册主题的静态拓扑与节点身份摘要：`input_fields` 为输入字段名到类型名字符串的映射；`nodes` 每项含 `node_key`、`agent_name`、`agent_summary`（复用 `AgentFactory.describe()` 的安全白名单字段：`model_ref`、`tools`、`deferred_tools`、`middleware`、`skills`）、`input_bindings`（`[{name, field, source_node}]`）与 `output_fields`；`edges` 每项含 `source`、`target` 与布尔值 `conditional`。接口由 [topology.py](../../task_service/topology.py) 序列化，不返回 Python 可调用对象、提示词正文、原始 metadata 或凭据；热重载后 `revision` 与摘要同步更新。
+`GET /topics/{topic}/graph` 返回已注册主题的静态拓扑与节点身份摘要：`input_fields` 为输入字段名到类型名字符串的映射；`nodes` 每项含 `node_key`、`input_bindings`（`[{name, field, source_node}]`）与 `output_fields`。程序节点另含 `program_name`。Agent 节点另含 `agent_name` 和 `agent_summary`，摘要仅公开 `model_ref`、`tools`、`deferred_tools`、`middleware`、`skills`。`edges` 每项含 `source`、`target` 与布尔值 `conditional`。接口由 [topology.py](../../task_service/topology.py) 序列化，不返回 Python 可调用对象、提示词正文、原始 metadata 或凭据；热重载后 `revision` 与摘要同步更新。
 
 沿用上文的 `$base` 与 `$headers`，列表调用可用 `Invoke-RestMethod "$base/tasks?status=running&limit=20" -Headers $headers`；事件调用可用 `Invoke-RestMethod "$base/tasks/$($job.task_id)/events?view=program" -Headers $headers`。浏览器原生 EventSource 无法直接设置本接口所需的 Authorization 头，应用应使用支持请求头的流式 HTTP 客户端。
 

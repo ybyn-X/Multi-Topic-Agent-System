@@ -11,7 +11,8 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.runtime import Runtime
 
 from .bindings import bind_inputs, validate_bindings
-from .definition import EdgeSpec, NodeSpec, RouteDecision, WorkflowDefinition
+from .cpu_tools import CPUKernelTool
+from .definition import EdgeSpec, ProgramNode, RouteDecision, WorkflowDefinition, WorkflowNode
 
 
 @dataclass(frozen=True)
@@ -30,7 +31,7 @@ class GraphState(TypedDict, total=False):
 
 @dataclass(frozen=True)
 class GraphContext:
-    run_node: Callable[[NodeSpec, Callable[[], dict], list[str], bool], Awaitable[tuple[str, dict]]]
+    run_node: Callable[[WorkflowNode, Callable[[], dict], list[str], bool], Awaitable[tuple[str, dict]]]
     record_edge: Callable[[str, EdgeSpec, RouteDecision], Awaitable[None]]
     record_edge_error: Callable[[str, EdgeSpec, str], Awaitable[None]]
 
@@ -40,6 +41,16 @@ def _topology(definition: WorkflowDefinition):
     for node in definition.nodes:
         if node.node_key in nodes:
             raise ValueError(f'duplicate node: {node.node_key}')
+        if isinstance(node, ProgramNode):
+            if not isinstance(node.program_name, str) or not node.program_name.strip():
+                raise ValueError(f'{node.node_key}: expected a program name')
+            if node.program_name not in definition.programs:
+                raise ValueError(f'{node.node_key}: unknown program {node.program_name!r}')
+            program = definition.programs[node.program_name]
+            if not callable(program) and not isinstance(program, CPUKernelTool):
+                raise ValueError(f'{node.node_key}: invalid program {node.program_name!r}')
+            if node.input_bindings is None or node.output_fields is None:
+                raise ValueError(f'{node.node_key}: program nodes require explicit bindings and output fields')
         nodes[node.node_key] = node
     if not nodes:
         raise ValueError(f'empty workflow: {definition.topic}')
@@ -89,7 +100,7 @@ def _actual_parents(key: str, completed: dict[str, CompletedNode], parents: dict
     return tuple(p for p in parents[key] if p in completed and key in completed[p].targets)
 
 
-def _step(node: NodeSpec, parents: dict[str, list[str]], outgoing: list[EdgeSpec]):
+def _step(node: WorkflowNode, parents: dict[str, list[str]], outgoing: list[EdgeSpec]):
     async def execute(state: GraphState, runtime: Runtime[GraphContext]):
         completed = state['completed']
         actual = _actual_parents(node.node_key, completed, parents)

@@ -15,7 +15,7 @@ from .agent_binding import AgentExecutionFailure, invoke_agent, load_node_defini
 from .bindings import BindingError, declared_output
 from .compiler import GraphContext, compile_workflow
 from .contracts import StoreUnavailable, TaskHandle, TaskRecord, WorkflowError
-from .definition import RuntimePolicies, WorkflowDefinition, encode_json, prepare_inputs
+from .definition import ProgramNode, RuntimePolicies, WorkflowDefinition, encode_json, prepare_inputs
 from .dispatch import CPUDispatch, DispatchFailure, DispatchStoreUnavailable, IODispatch, RuntimeLimits
 from .evaluation import evaluate_terminal, recover_evaluations
 from .evidence import EvidenceRedactor
@@ -24,6 +24,7 @@ from .journal import Event, Journal, RunContext
 from .lifecycle import Lifecycle, TerminalAlreadyFixed
 from .protection import ExecutionGuard, ProtectionFailure, deadline_after, time_limit
 from .sqlite_store import WorkflowReader
+from .work import invoke_program
 
 
 class NodeFailure(Exception):
@@ -208,12 +209,17 @@ class WorkflowRuntime(WorkflowReader):
                 async with time_limit(node_deadline, 'NODE_TIMEOUT') as node_timer:
                     guard.check()
                     stage = 'input'
-                    agent_input = prepare_input()
-                    stage = 'agent'
-                    state = await invoke_agent(agents[spec.node_key], agent_input, node,
-                                               self.journal, policies, workspace, self.io, self.cpu, guard, self._atomic_work,
-                                               deadline=deadline, node_deadline=node_deadline,
-                                               task_timer=task_timer, node_timer=node_timer)
+                    bound = prepare_input()
+                    if isinstance(spec, ProgramNode):
+                        stage = 'program'
+                        state = await invoke_program(definition.programs[spec.program_name], bound, node,
+                                                     self.io, self.cpu, guard, self._atomic_work, deadline, node_deadline)
+                    else:
+                        stage = 'agent'
+                        state = await invoke_agent(agents[spec.node_key], bound, node, self.journal, policies,
+                                                   workspace, self.io, self.cpu, guard, self._atomic_work,
+                                                   deadline=deadline, node_deadline=node_deadline,
+                                                   task_timer=task_timer, node_timer=node_timer)
                     guard.check()
                     stage = 'output'
                     output = declared_output(spec, state)
@@ -237,7 +243,8 @@ class WorkflowRuntime(WorkflowReader):
                 reason = next((kind.__name__ for kind in (TimeoutError, OSError, ValueError, TypeError,
                                                           LookupError, RuntimeError) if isinstance(exc, kind)),
                               'UnhandledException')
-                raise NodeFailure(node, stage=stage, reason=reason) from exc
+                code = 'PROGRAM_FAILED' if isinstance(spec, ProgramNode) else 'NODE_FAILED'
+                raise NodeFailure(node, code, stage=stage, reason=reason) from exc
             await self.lifecycle.end_node(node, 'succeeded', output)
             return node.node_run_id, output
 
