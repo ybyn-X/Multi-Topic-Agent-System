@@ -11,7 +11,7 @@
 | 管理资源 | 启用限额后的模型或工具调用 → 获准执行、排队或拒绝。I/O 与 CPU 分别计量。 | 容量耗尽按约定报告过载。新工具接入相应调用路径，受信 CPU 核使用进程池。[调度](../../workflow_runtime/dispatch.py) · [白盒工作描述](../../agent_factory/work.py) · [CPU 工具](../../workflow_runtime/cpu_tools.py) |
 | 保存与查询 | 状态变化、节点产物与调用事件 → 按任务号查询已提交状态和关联证据。 | 受理写入失败时调用方拿不到任务号。新增证据沿用任务、节点和调用标识，只读查询与宿主接管各有入口。[存储](../../workflow_runtime/sqlite_store.py) · [日志](../../workflow_runtime/journal.py) · [证据采集](../../workflow_runtime/evidence.py) · [写宿主所有权](../../workflow_runtime/ownership.py) |
 
-工作流在节点执行处调用 AgentFactory。工作流专用的资源与证据组件通过 scheduler、observer 注入接口接入，工厂也可独立用于单个 Agent。同步中间件等待下一层处理器时使用按嵌套位置分开的线程池，模型、工具和 SQLite 读取仍可获得自己的执行线程。节点取消会关闭中间件的后续调用入口，宿主排空已进入的工作。[节点连接](../../workflow_runtime/agent_binding.py) · [节点执行注入](../../workflow_runtime/agent_binding.py)
+工作流在节点执行处调用 AgentFactory。工作流专用的资源与证据组件通过 scheduler、observer 注入接口接入，工厂也可独立用于单个 Agent。同步中间件等待下一层处理器时使用按嵌套位置分开的线程池，模型、工具和 SQLite 读取仍可获得自己的执行线程。取消会关闭中间件的后续调用入口。宿主持有仍在运行的工作，关闭前等待其结束。独立调用在后台线程退出后可释放本轮事件循环，复用同一 Agent 不会累积已关闭的循环。[节点执行注入](../../workflow_runtime/agent_binding.py)
 
 公共接口和行为承诺见[任务执行规范](../specs/task-execution.md)，安装、配置和调用示例见[使用指南](../specs/agent-workflow-usage.md)。
 

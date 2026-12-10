@@ -61,7 +61,6 @@ class StepEngine:
         self._metadata = dict(metadata or {})
         self.scheduler = scheduler or WorkScheduler()
         self.observer = observer
-        self._background = set()
 
     @property
     def name(self):
@@ -148,11 +147,11 @@ class StepEngine:
             return future.result()
 
         pending = _submit_wrapper(method, request, call)
+        # The thread's future retains its asyncio bridge until completion; only
+        # a draining host needs to keep its own reference to that loop's future.
         worker = asyncio.wrap_future(pending)
-        self._background.add(worker)
 
         def settled(done):
-            self._background.discard(done)
             if not done.cancelled():
                 done.exception()
 

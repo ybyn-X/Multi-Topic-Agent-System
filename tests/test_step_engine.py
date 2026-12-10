@@ -411,6 +411,47 @@ def test_cancelled_sync_wrapper_rejects_late_handler_and_keeps_real_worker_track
     asyncio.run(scenario())
 
 
+def test_reused_engine_releases_cancelled_wrappers_after_their_loops_close():
+    import gc
+    import weakref
+    from threading import Event
+
+    entered, release = Event(), Event()
+    workers = []
+
+    class PausedWrapper(AgentMiddleware):
+        def wrap_model_call(self, request, handler):
+            workers.append(current_thread())
+            entered.set()
+            assert release.wait(5)
+            return handler(request)
+
+    engine = StepEngine(name="standalone", model=EchoModel(), prompt="system",
+                        middleware=[PausedWrapper()])
+
+    async def cancel_invocation():
+        task = asyncio.create_task(engine.ainvoke({"messages": [("user", "hello")]}))
+        assert await asyncio.to_thread(entered.wait, 2)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        return weakref.ref(asyncio.get_running_loop())
+
+    closed_loops = []
+    for _ in range(3):
+        entered.clear()
+        release.clear()
+        try:
+            closed_loops.append(asyncio.run(cancel_invocation()))
+        finally:
+            release.set()
+        workers[-1].join(timeout=2)
+        assert not workers[-1].is_alive()
+
+    gc.collect()
+    assert all(loop() is None for loop in closed_loops)
+
+
 def test_sync_wrapper_cancellation_waits_for_entered_handler_cleanup_before_drain():
     from threading import Event
 

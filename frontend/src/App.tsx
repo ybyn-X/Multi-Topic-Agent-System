@@ -16,7 +16,7 @@ import { buildTaskGraph, durationMs, type StaticTopology, type TopologySource } 
 import { groupByTopic, isAlarm } from './model/overview';
 import { admittedTopology, httpTopologySource } from './model/topology';
 import { formatDuration, STATUS_TEXT } from './model/format';
-import { createOverviewFetcher, workflowHealthy } from './model/taskOverview';
+import { workflowHealthy } from './model/taskOverview';
 import { readRoute, routeHash, type ObservatoryRoute } from './model/navigation';
 import { readWorkbenchSelection, saveWorkbenchSelection, type WorkbenchSelection } from './model/terminal';
 
@@ -45,20 +45,18 @@ function Observatory({ config, onApply, topologyOverride }: {
   const [reloading, setReloading] = useState(false);
   const reload = useRef<AbortController | null>(null);
   const statusFetcher = useMemo(() => (s: AbortSignal) => client.getStatus(s), [client]);
-  const tasksFetcher = useMemo(() => createOverviewFetcher(client), [client]);
   const topicsFetcher = useMemo(() => (s: AbortSignal) => client.getTopics(s), [client]);
   const polledStatus = usePolling(statusFetcher, 5000, refresh);
-  const tasks = usePolling(tasksFetcher, 3000);
-  const topics = usePolling(topicsFetcher, 30000, refresh);
   const global = useGlobalStream(client);
+  const topics = usePolling(topicsFetcher, 30000, refresh);
   const now = useNow(true);
   const status = pickStatus(polledStatus.data, polledStatus.updatedAt, global.status, global.statusAt);
-  const merged = useMemo(() => mergeTaskSummaries(tasks.data?.tasks ?? [], global.updates), [tasks.data, global.updates]);
+  const merged = useMemo(() => mergeTaskSummaries(global.page, global.updates), [global.page, global.updates]);
   const lanes = useMemo(() => groupByTopic(merged, topics.data?.topics, status?.topics_summary)
     .filter((lane) => lane.topic.includes(topicFilter)), [merged, topics.data, status?.topics_summary, topicFilter]);
   const revision = status?.revision ?? topics.data?.revision;
   const topologySource = useMemo(() => topologyOverride ?? httpTopologySource(client), [topologyOverride, client, revision, status?.snapshot_id]);
-  const error = polledStatus.error ?? tasks.error;
+  const error = polledStatus.error ?? global.pageError;
   const connected = Boolean(status && !polledStatus.error);
   const terminalPage = route.page === 'terminal';
   useEffect(() => {

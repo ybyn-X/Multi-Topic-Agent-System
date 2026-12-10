@@ -190,3 +190,58 @@ def test_configured_agent_invokes_sync_and_async_without_environment_proxy(
         assert paths == [expected_path] * 3
     finally:
         agent.model.http_client.close()
+
+
+@pytest.mark.parametrize("entrypoint", ["invoke", "stream"])
+def test_sync_openai_timeout_returns_while_http_request_is_still_running(entrypoint):
+    from concurrent.futures import ThreadPoolExecutor, wait
+    from threading import Event
+
+    import httpx
+    from langchain_openai import ChatOpenAI
+    from agent_factory import StepEngine
+
+    block, entered, release, exited = Event(), Event(), Event(), Event()
+
+    def respond(request):
+        if block.is_set():
+            entered.set()
+            try:
+                assert release.wait(10), "test did not release the request"
+            finally:
+                exited.set()
+        return httpx.Response(200, json={
+            "choices": [{"index": 0, "message": {"role": "assistant", "content": "ok"},
+                         "finish_reason": "stop"}],
+        })
+
+    with httpx.Client(transport=httpx.MockTransport(respond)) as client:
+        model = ChatOpenAI(model="offline", api_key="offline", max_retries=0, http_client=client)
+        engine = StepEngine(name="timeout", model=model, prompt="Answer.")
+        inputs = {"messages": [("user", "hello")]}
+
+        def call():
+            config = {"timeout_s": 0.3}
+            if entrypoint == "stream":
+                return list(engine.stream(inputs, config))[-1]["model"]["messages"][-1].content
+            return engine.invoke(inputs, config)["messages"][-1].content
+
+        try:
+            engine.invoke(inputs)  # Finish SDK initialization before exercising the deadline.
+            block.set()
+            with ThreadPoolExecutor(max_workers=1) as caller:
+                pending = caller.submit(call)
+                try:
+                    assert entered.wait(3)
+                    done, _ = wait([pending], timeout=2)
+                    assert pending in done, "the caller waited for the blocked HTTP request"
+                    with pytest.raises(TimeoutError):
+                        pending.result()
+                    assert not exited.is_set()
+                finally:
+                    release.set()
+                assert exited.wait(3)
+            block.clear()
+            assert call() == "ok"
+        finally:
+            asyncio.run(model.root_async_client.close())

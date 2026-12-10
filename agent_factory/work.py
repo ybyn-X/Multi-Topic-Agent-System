@@ -1,5 +1,7 @@
 """JSON work descriptions and independent model/tool execution drivers."""
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
 from inspect import signature
 import json
 from typing import Any, Literal, TypedDict
@@ -15,6 +17,11 @@ from langchain_core.runnables import RunnableBinding
 from langchain_core.tools import BaseTool, StructuredTool, Tool
 
 from tools import ToolRuntime, ToolUpdate
+
+
+# A synchronous entry point closes its own event loop. A timed model request
+# can outlive that loop; this pool bounds and reuses those workers across calls.
+_timed_model_workers = ThreadPoolExecutor(thread_name_prefix="agent-timed-model")
 
 
 class ExecutionControlError(Exception):
@@ -206,6 +213,10 @@ class WorkExecutor:
 
     async def execute(self, spec: WorkSpec):
         if self.is_blocking(spec):
+            if self.sync_model and spec["kind"] == "model" and spec["timeout_s"] is not None:
+                return await asyncio.get_running_loop().run_in_executor(
+                    _timed_model_workers, copy_context().run, self.execute_sync, spec,
+                )
             return await asyncio.to_thread(self.execute_sync, spec)
         if spec["kind"] == "model":
             return await self._generate_async(spec)

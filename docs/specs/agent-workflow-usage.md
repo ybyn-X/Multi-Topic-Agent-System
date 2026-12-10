@@ -82,6 +82,8 @@ result = agent.invoke(
 print(result["messages"][-1].content)
 ```
 
+同步调用 ChatOpenAI 时，可在上述 `config` 中设置 `timeout_s`（秒）限制每次模型调用的等待时间。用 `stream` 时应在迭代更新的代码处处理 `TimeoutError`。模型调用行为见[组装规范 AGENT-002](agent-contract.md#agent-002-发现创建与调用)。
+
 更换配置根目录使用 config_dir；离线模型实例通过 model_name 传入。创建 Agent 与提交工作流任务的返回类型不同，分别见组装规范 AGENT-002 和任务规范 TASK-002、TASK-003。
 
 ## 4. 按场景选择示例

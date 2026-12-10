@@ -8,11 +8,11 @@
         "tests/test_deployment.py": "9d504ee671f75a35ee34d264f8a86255cf63742ba1da21a490557bf24a154adc"
       },
       "documents": {
-        "docs/architecture/task-runtime.md": "900d3a15767e2e92452e30b8c2b2531664619035d635c3d22a5f4f975dc87a98",
+        "docs/architecture/task-runtime.md": "11a49e457ccc6fd280f06ad9a3319a3dc0286689b595ad89f94a0d9d89b46a83",
         "docs/domains/workflow.md": "aef1901c18ce102bc0b88bffece88beea95a8d5f409ea305396bc4d30841ac66",
         "docs/specs/task-execution.md": "98a425b70425707fe58491981a6a8c99076e7f30f785c7d3dfc1ffe7de6ee1f0"
       },
-      "reason": "本次部署测试增加就绪回执前锁探测、发布目录静态资源的校验。核对 TASK-001 和领域定义，工作进程继续独占数据目录，任务受理、执行、终态与恢复的接口和存储归属均沿用现有约定。"
+      "reason": "本次部署测试覆盖就绪回执前锁探测及发布目录静态资源。复核 TASK-001 和工作流领域定义，宿主仍独占数据目录并排空在途工作。独立 Agent 在取消后释放循环的修复不改变工作流任务的受理、终态或恢复语义。"
     }
   ]
 }
