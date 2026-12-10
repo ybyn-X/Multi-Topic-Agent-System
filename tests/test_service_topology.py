@@ -129,7 +129,7 @@ def test_http_topic_graph_auth_errors_reload_and_multi_node(tmp_path, monkeypatc
             resp = await client.get('/topics/shipping/graph', headers=AUTH)
             assert resp.status == 200
             body = await resp.json()
-            assert set(body.keys()) == {'topic', 'revision', 'requires_workspace', 'input_fields', 'nodes', 'edges'}
+            assert set(body.keys()) == {'topic', 'snapshot_id', 'revision', 'requires_workspace', 'input_fields', 'nodes', 'edges'}
             assert body['topic'] == 'shipping'
             assert body['revision'] == 1
             assert body['requires_workspace'] is False
@@ -175,6 +175,7 @@ def test_http_topic_graph_auth_errors_reload_and_multi_node(tmp_path, monkeypatc
 
             updated = await (await client.get('/topics/shipping/graph', headers=AUTH)).json()
             assert updated['revision'] == 2
+            assert updated['snapshot_id'] != body['snapshot_id']
             assert updated['nodes'][0]['agent_summary']['skills'] == ['shipping', 'extra']
 
             billing = await (await client.get('/topics/billing/graph', headers=AUTH)).json()

@@ -47,6 +47,7 @@ export interface TaskRecord {
 }
 
 export interface TaskSummary {
+  snapshot_id?: string | null;
   task_id: string;
   topic: string;
   session_id?: string | null;
@@ -97,6 +98,7 @@ export interface ResourceGauge {
 }
 
 export interface StatusOverview {
+  snapshot_id?: string | null;
   active_tasks: number;
   agent_count: number;
   topic_count: number;
@@ -141,6 +143,7 @@ export interface TopicGraphNode {
 }
 
 export interface TopicGraph {
+  snapshot_id?: string | null;
   topic: string;
   revision: number;
   requires_workspace?: boolean;
@@ -151,6 +154,7 @@ export interface TopicGraph {
 
 /** GET /stream 的任务摘要（OBS-02） */
 export interface GlobalTaskUpdate {
+  snapshot_id?: string | null;
   task_id: string;
   topic: string;
   session_id?: string | null;

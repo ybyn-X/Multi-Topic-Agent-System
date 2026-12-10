@@ -17,6 +17,7 @@ export interface StaticTopologyEdge {
 }
 
 export interface StaticTopology {
+  snapshot_id?: string | null;
   topic: string;
   revision?: number;
   nodes: StaticTopologyNode[];

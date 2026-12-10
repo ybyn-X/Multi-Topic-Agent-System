@@ -145,7 +145,7 @@ pi -e $extension
 
 每轮经 `POST /tasks` 受理后，扩展消费带鉴权的 `GET /tasks/{id}/stream`，显示节点开始/完成/异常；终态从 `result.answer`、`result.final` 或完整 JSON 取得回复。后台任务号仅在内存中用于查询和取消，既不显示也不存入 pi 会话。进展不是模型逐 Token 输出，故障详情在全景观测台查看。
 
-扩展自动将 `ctx.sessionManager.getSessionId()` 作为 `session_id` 随每轮提交：重开同一会话和会话内 `/tree` 导航沿用宿主 ID，新建或 fork 到新会话使用宿主的新 ID。无需额外配置。全景台按 Topic → Session → 已加载轮次展示进度，每轮仍生成独立 task_id，点击某轮节点下钻到该轮的 DAG 与诊断。Session 关联不代替显式 history，也不启用中途 Steering 或自动压缩。
+扩展自动将 `ctx.sessionManager.getSessionId()` 作为 `session_id` 随每轮提交：重开同一会话和会话内 `/tree` 导航沿用宿主 ID，新建或 fork 到新会话使用宿主的新 ID。无需额外配置。全景台按 Topic → Session → 已加载轮次展示进度，每轮仍生成独立 task_id，点击某轮节点下钻到该轮的 DAG 与诊断。服务在受理时记录当时的配置快照标识，全景用它匹配该轮的主题拓扑。[受理与观测字段](deployment.md#deploy-006-任务观测与-sse)。Session 关联不代替显式 history，也不启用中途 Steering 或自动压缩。
 
 由服务启动的 pi 会报告当前原生 Session ID 与 Topic，可与同一对话发出的任务对照。共用默认目录的终端各自保持当前绑定。打开一条已知历史对话时，调用[终端精确恢复接口](deployment.md#deploy-008-内嵌-pi-终端)可得到经 pi 确认的连接票据。若在 pi 中切换到另一托管目录并分叉，分叉会话会在该目录恢复。原文件缺失或身份无法确认时，接口返回明确错误。自行在服务外启动的 pi 仍可提交和查询任务。
 

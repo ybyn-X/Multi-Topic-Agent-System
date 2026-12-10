@@ -77,6 +77,7 @@ export function mergeTaskSummaries(page: TaskSummary[], updates: Record<string, 
     merged.push({
       task_id: update.task_id,
       topic: update.topic,
+      snapshot_id: update.snapshot_id,
       session_id: update.session_id,
       status: update.status,
       accepted_at: update.accepted_at ?? update.updated_at,

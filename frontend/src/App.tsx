@@ -57,7 +57,7 @@ function Observatory({ config, onApply, topologyOverride }: {
   const lanes = useMemo(() => groupByTopic(merged, topics.data?.topics, status?.topics_summary)
     .filter((lane) => lane.topic.includes(topicFilter)), [merged, topics.data, status?.topics_summary, topicFilter]);
   const revision = status?.revision ?? topics.data?.revision;
-  const topologySource = useMemo(() => topologyOverride ?? httpTopologySource(client), [topologyOverride, client, revision]);
+  const topologySource = useMemo(() => topologyOverride ?? httpTopologySource(client), [topologyOverride, client, revision, status?.snapshot_id]);
   const error = polledStatus.error ?? tasks.error;
   const connected = Boolean(status && !polledStatus.error);
   const terminalPage = route.page === 'terminal';

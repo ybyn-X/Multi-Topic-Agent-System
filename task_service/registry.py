@@ -5,7 +5,8 @@ from datetime import datetime, timezone
 from importlib import import_module
 import json
 import os
-from string import Formatter
+from secrets import choice
+from string import ascii_letters, digits, Formatter
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import tomllib
@@ -25,6 +26,7 @@ class AgentSnapshot:
     default_topic: str | None
     revision: int
     reload_at: str
+    snapshot_id: str
     routes: tuple[RouteRule, ...] = ()
     workflows: tuple[WorkflowDefinition, ...] = ()
 
@@ -180,7 +182,8 @@ def _load_workflow_definitions(references: Iterable[str], agent_names: Iterable[
     return tuple(loaded)
 
 
-def prepare_snapshot(config_dir, default_topic, revision, lifetime, *, routes_file=None, workflow_modules=()):
+def prepare_snapshot(config_dir, default_topic, revision, lifetime, *, routes_file=None, workflow_modules=(),
+                     sensitive_values=()):
     """Copy only runtime configuration, preserving relative skill references.
 
     lifetime owns successful copies through host drain. Failed candidates are removed.
@@ -269,8 +272,13 @@ def prepare_snapshot(config_dir, default_topic, revision, lifetime, *, routes_fi
                 or (route_content is not None and route_path.read_bytes() != route_content)
                 or any(path.read_bytes() != content for path, content in files.items())):
             raise ValueError("Configuration changed during reload")
+        # Exclude the first character of each configured credential so even a short
+        # credential cannot trigger literal redaction of the immutable correlation ID.
+        excluded = {value[0] for value in sensitive_values if value}
+        alphabet = [char for char in ascii_letters + digits if char not in excluded]
+        snapshot_id = ''.join(choice(alphabet) for _ in range(32))
         snapshot = AgentSnapshot(copied_config, tuple(agents), default_topic, revision,
-                                 datetime.now(timezone.utc).isoformat(), routes, workflows)
+                                 datetime.now(timezone.utc).isoformat(), snapshot_id, routes, workflows)
     except BaseException:
         temporary.cleanup()
         raise

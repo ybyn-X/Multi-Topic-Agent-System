@@ -184,7 +184,7 @@ def test_http_lists_events_and_status_preserve_reader_results(service):
             listing = await (await client.get('/tasks?limit=2', headers=AUTH)).json()
             expected_listing = json.loads(json.dumps(asdict(await runtime.list_tasks(limit=2))))
             for item in expected_listing['tasks']:
-                item['session_id'] = None
+                item.update(session_id=None, snapshot_id=None)
             assert listing == expected_listing
             assert listing['next_cursor']
             second = await (await client.get('/tasks', params={'limit': '2', 'cursor': listing['next_cursor']}, headers=AUTH)).json()
@@ -524,7 +524,7 @@ def test_global_stream_snapshot_multi_topic_updates_and_no_payload_leak(service,
 
                 expected_keys = {'task_id', 'topic', 'status', 'active_node_keys',
                                  'failure_code', 'failure_category', 'updated_at', 'workflow_healthy', 'nodes',
-                                 'session_id', 'accepted_at', 'started_at', 'ended_at'}
+                                 'session_id', 'snapshot_id', 'accepted_at', 'started_at', 'ended_at'}
                 seen_updates: dict[str, list[dict]] = {}
                 status_updates = []
                 heartbeat_seen = False

@@ -88,7 +88,19 @@ export function Panorama({ lanes, onSelect, now, live, configuredTopics, topolog
   </div>;
 }
 
-const TopologyContext = createContext<StaticTopology | null>(null);
+function layoutTopology(topology: StaticTopology) {
+  const graph = new dagre.graphlib.Graph();
+  graph.setGraph({ rankdir: 'LR', ranksep: 45, nodesep: 16, marginx: 8, marginy: 8 });
+  graph.setDefaultEdgeLabel(() => ({}));
+  for (const node of topology.nodes) graph.setNode(node.node_key, { width: 106, height: 34 });
+  for (const edge of topology.edges) {
+    if (graph.hasNode(edge.source) && graph.hasNode(edge.target)) graph.setEdge(edge.source, edge.target);
+  }
+  dagre.layout(graph);
+  return { graph, topology };
+}
+
+const TopologyContext = createContext<ReturnType<typeof layoutTopology> | null>(null);
 
 function LaneTopology({ topic, source, children }: {
   topic: string; source?: TopologySource; children: ReactNode;
@@ -102,27 +114,21 @@ function LaneTopology({ topic, source, children }: {
     });
     return () => controller.abort();
   }, [source, topic]);
-  const value = loaded?.source === source && loaded?.topology.topic === topic ? loaded.topology : null;
-  return <TopologyContext.Provider value={value}>{children}</TopologyContext.Provider>;
+  const topology = loaded?.source === source && loaded?.topology.topic === topic ? loaded.topology : null;
+  return <TopicDiagramLayout topology={topology}>{children}</TopicDiagramLayout>;
+}
+
+export function TopicDiagramLayout({ topology, children }: { topology: StaticTopology | null; children: ReactNode }) {
+  const layout = useMemo(() => topology?.snapshot_id && topology.nodes.length ? layoutTopology(topology) : null, [topology]);
+  return <TopologyContext.Provider value={layout}>{children}</TopologyContext.Provider>;
 }
 
 function TurnDiagram({ task, live, now, updated }: {
   task: TaskSummary; live: boolean; now: number; updated?: string;
 }) {
-  const topology = useContext(TopologyContext);
-  const graph = useMemo(() => {
-    if (!topology?.nodes.length) return null;
-    const graph = new dagre.graphlib.Graph();
-    graph.setGraph({ rankdir: 'LR', ranksep: 45, nodesep: 16, marginx: 8, marginy: 8 });
-    graph.setDefaultEdgeLabel(() => ({}));
-    for (const node of topology.nodes) graph.setNode(node.node_key, { width: 106, height: 34 });
-    for (const edge of topology.edges) {
-      if (graph.hasNode(edge.source) && graph.hasNode(edge.target)) graph.setEdge(edge.source, edge.target);
-    }
-    dagre.layout(graph);
-    return graph;
-  }, [topology]);
-  if (!graph || !topology) return null;
+  const layout = useContext(TopologyContext);
+  if (!layout || task.snapshot_id !== layout.topology.snapshot_id) return null;
+  const { graph, topology } = layout;
   const states = new Map(task.nodes?.map(node => [node.node_key, node]));
   const age = updated ? now - Date.parse(updated) : NaN;
   const fresh = live && age >= 0 && age <= 10000 && task.status === 'running';
@@ -145,7 +151,7 @@ function TurnDiagram({ task, live, now, updated }: {
         const node = states.get(key);
         const unit = node?.failure?.unit;
         return <g key={key} transform={'translate(' + x + ' ' + y + ')'} className={'diagram-node n-' + (node?.status ?? 'pending')}>
-          <title>{key} · {STATUS_TEXT[node?.status ?? 'pending'] ?? node?.status}</title>
+          <title>{key + ' · ' + (STATUS_TEXT[node?.status ?? 'pending'] ?? node?.status)}</title>
           {unit === 'model' ? <polygon points="-12,0 -6,-10 6,-10 12,0 6,10 -6,10" /> :
             unit === 'tools' ? <polygon points="0,-11 11,0 0,11 -11,0" /> : !graph.predecessors(key)?.length || !graph.successors(key)?.length
               ? <rect x="-9" y="-9" width="18" height="18" /> : <circle r="9" />}
