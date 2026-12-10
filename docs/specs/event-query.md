@@ -66,6 +66,37 @@ HTTP 服务通过 `GET /tasks/{id}/events` 原样返回 EventPage，并通过 `G
 
 这些事件沿用既有鉴权单任务事件查询与流接口。`GET /stream`、`GET /status`、`GET /tasks` 和静态 Topic 图只返回轻量摘要，不夹带白盒正文。服务已支持按运行号读取[单节点白盒诊断](deployment.md#单节点白盒诊断)，前端下钻面板由 V1-03 接入。
 
+## EVENT-006 失败与质量退回的监察
+
+监察消费者从业务库读取已提交的 `node.failed` 和 `quality.rejected`。后者是对成功任务的显式退回，记录提交者类型、验收判据、观察到的偏差及本任务内的 program 事件序号。终点评估回执只说明评估执行结果。人工和自动验收器使用同一退回接口，任务终态、节点输出及原回执均保留。
+
+业务宿主可调用 `await reject_quality(runtime, task_id, **body)`，函数位于 `workflow_runtime.inspection_events`。HTTP 使用现有服务鉴权，向 `POST /tasks/{id}/rejections` 提交以下 JSON。将示例中的 `9` 换成该任务实际的证据序号。
+
+```json
+{"request_id":"review-1","origin":"human","criterion":"输出应含两项","observation":"只收到一项","evidence_seqs":[9]}
+```
+
+`origin` 可取 `human` 或 `validator`。同一任务内重试须沿用原请求号与内容，服务返回首次提交的 `{"task_id": "...", "seq": 10}`。改变内容返回 409 `REJECTION_CONFLICT`，退回尚未成功的任务返回 409 `TASK_NOT_SUCCEEDED`，未知任务返回 404。缺失、越界或非本任务 program 事件的引用返回 400。判据和观察各限 2048 字符，引用 1 至 16 条。请求号支持 1 至 128 个 ASCII 字母、数字、点、下划线或连字符。
+
+使用已安装 production 依赖的环境运行以下命令，`--source` 指向业务宿主的 data 目录。为该业务库保留同一个专用 `--state` 目录。首次启动会处理历史触发，`--watch` 继续轮询，省略时排空后退出。默认监察 Agent 使用服务端配置的 OpenAI 模型凭据。开发环境可通过 `open_inspector(..., policies=...)` 注入模型。默认监察配置与业务 Agent 注册目录分别加载。
+
+```powershell
+python -m workflow_runtime.inspection consume --source ./state/data --state ./state/inspections --watch
+python -m workflow_runtime.inspection list --state ./state/inspections --task <原任务号>
+```
+
+每个调查是独立状态目录中的一个 `inspect-evidence` 工作流任务。受理时持久化来源任务、Topic、原受理快照、触发事件种类与序号，节点失败另带节点标识。消费者恢复时按原任务号和原事件序号识别已经受理的调查，也可补读任务终态后到达的退回。监察宿主中断时，已受理且未完成的调查沿用宿主恢复规则记为 `interrupted`。查询返回调查任务号、执行状态、结论和失败信息；可用普通只读读取器按调查任务号打开监察库，核对实际模型输入和 `step.delivery` 的 `generated` 字段。
+
+监察 Agent 无工具、工作区或业务库写权限。输入限于同任务内的事件类别、引用和可公开事实。节点缺少诊断且任务仍在运行时，消费者暂缓该条触发并继续处理其他任务，下次消费时再判断。失败附同一节点已提交的诊断坐标和归属该节点的任务错误；引用成功评估事件时可读取它的公开回执。引用白盒上下文仅交付事件标识。人工退回时请在观察字段内描述可公开的偏差。
+
+| 结论 | 下游处理 |
+| --- | --- |
+| `repairable` | 取 `trigger.snapshot_id`、`expected_behavior`、`reason` 和已校验的 `evidence_seqs`，交给后续修复流程。快照是受理标识，回放材料另行授权。 |
+| `transient` | 记录暂态原因及依据。 |
+| `needs_input` | 按 `reason` 补充基线、判据或故障材料。缺失受理快照或只有孤立节点失败事实时，消费者会收紧模型提出的可修复判定。 |
+
+每个结论必须引用已交付给模型的证据。越界引用、格式无效及模型错误均形成可查询的失败调查。监察自身的失败只记录在专用状态目录。用 `python -m examples.inspect_failures` 可在临时目录复跑一次节点超时和一次终态后退回；加 `--directory <空目录>` 可保留两份 SQLite 数据库并用上述命令查询。[样例](../../examples/inspect_failures.py) · [回归](../../tests/workflows/test_15_inspections.py)
+
 ## 验收依据
 
 | 条款与场景 | 可观察结果 | 测试入口 |

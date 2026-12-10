@@ -1,4 +1,68 @@
 {
   "schema_version": 1,
-  "reviews": []
+  "reviews": [
+    {
+      "rule": "agent-assembly",
+      "base": "baab13e0c22ed9804b1e51d8c84137e4e084ae9e",
+      "sources": {
+        "config/inspection/agents/inspector/SOUL.md": "a77acd0923aefea0669b84474f819437f1876ce8772339ba6419e7ed1c1a2728",
+        "config/inspection/agents/inspector/config.toml": "070893316d8e222541810a5f21fdb27adac8c5611aba9c09b160a0b372b209cf"
+      },
+      "documents": {
+        "docs/architecture/task-runtime.md": "59336a2734fbbf450a1514420b1a2ba4c6cf0778e02d12733c1c21be7835647d",
+        "docs/specs/agent-contract.md": "65f99b86dbc2f6977a72e5c91e738b68eefe3a5463857a42f78f2b7b8edb2500",
+        "docs/specs/agent-workflow-usage.md": "60b73dd5bbc59d3c83d5675c97f54ef60af1beb76f2aee276a9fc67ff9085ee2"
+      },
+      "reason": "核对独立 config_dir 下的 inspector 仅使用既有 model 与 SOUL 声明。工作流仍用 AgentFactory 创建 StepEngine，发行包验证默认工厂只发现 general、pi、shipping。AGENT-001/002 的输入和返回接口适用。"
+    },
+    {
+      "rule": "documentation-checker",
+      "base": "baab13e0c22ed9804b1e51d8c84137e4e084ae9e",
+      "sources": {
+        "docs/architecture/documentation-map.json": "0325ad13189da91e2ce2eb0fa4e4ff532e0d734922787051f387c00c4d5a6224"
+      },
+      "documents": {
+        "docs/architecture/documentation-sync.md": "b1776d79d1bfebf9ec8ce47226e2dc5314baf0f87c23f60f294e475fd339d00d"
+      },
+      "reason": "本次在 workflow-events.sources 登记监察模块、配置、样例和回归，以 --source --expect-doc 验证 EVENT-006 归属。沿用版本 2 的确切路径及现有匹配机制，检查器行为和说明适用。"
+    },
+    {
+      "rule": "repository-automation",
+      "base": "baab13e0c22ed9804b1e51d8c84137e4e084ae9e",
+      "sources": {
+        "pyproject.toml": "64d5df8f7be8d84cc4a44f5d804d617b4b9c9337263940eab8d00ea4cf5a4974"
+      },
+      "documents": {
+        "docs/architecture/repository-workflow.md": "1dbf9fc900e2d82c22b869954c19b998bec219c7600000b9f0cc7aeb21eda3c3"
+      },
+      "reason": "pyproject.toml 仅为发行包包含独立监察 config.toml 与 SOUL.md。可复现安装、分层、CI 触发条件和现有任务矩阵均适用；已用离线安装包验证配置位置。"
+    },
+    {
+      "rule": "workflow-examples",
+      "base": "baab13e0c22ed9804b1e51d8c84137e4e084ae9e",
+      "sources": {
+        "examples/inspect_failures.py": "ab022a4240014e8877ef003fbb2e39fa9048ef578151c954b5b7c64e5404b47d"
+      },
+      "documents": {
+        "docs/specs/agent-workflow-usage.md": "60b73dd5bbc59d3c83d5675c97f54ef60af1beb76f2aee276a9fc67ff9085ee2",
+        "docs/specs/task-execution.md": "033a110071ab8cc55648afae682a7f88224ce93f8e7a5cfa4b1f700ad3ab36a0"
+      },
+      "reason": "样例通过原 submit、wait、events 查询各自宿主的任务，断言业务失败与成功终态在监察前后相等。新增消费者和退回事件契约归 EVENT-006，原任务执行规范的生命周期及返回值均适用。"
+    },
+    {
+      "rule": "workflow-runtime",
+      "base": "baab13e0c22ed9804b1e51d8c84137e4e084ae9e",
+      "sources": {
+        "tests/workflows/test_15_inspections.py": "b2294dd9f600074803d7adb0f6cef8ca282c475492ccfc9914bd380e1f920f7c",
+        "workflow_runtime/inspection.py": "48f4f760431783a72785bfc163b7c5fa4a0e9981bfac18b44bcc11299c6333b7",
+        "workflow_runtime/inspection_events.py": "3b9c009601a660f727891f156b5d7f4d8fba5742589f466dd75ab43d68f99a00"
+      },
+      "documents": {
+        "docs/architecture/task-runtime.md": "59336a2734fbbf450a1514420b1a2ba4c6cf0778e02d12733c1c21be7835647d",
+        "docs/domains/workflow.md": "cddb573d455dde3ed0db95432c6940c0ee0e388ceb76b989ef537f03297ae80c",
+        "docs/specs/task-execution.md": "033a110071ab8cc55648afae682a7f88224ce93f8e7a5cfa4b1f700ad3ab36a0"
+      },
+      "reason": "业务证据只经既有 journal 在提交事务内追加，原任务和评估回执不参与变更。监察在独占状态目录复用 AgentFactory、节点执行和既有恢复机制；测试验证了断开补读、去重、同节点故障归属和终态隔离。任务定义、领域概念、四项职责及存储版本均适用。"
+    }
+  ]
 }

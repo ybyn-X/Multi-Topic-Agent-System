@@ -1,0 +1,156 @@
+"""Consume committed failures and quality rejections with a separate read-only Agent."""
+import argparse
+import asyncio
+from contextlib import asynccontextmanager
+from dataclasses import replace
+import json
+import os
+from pathlib import Path
+
+from agent_factory import AgentFactory
+from agent_factory.factory import DEFAULT_CONFIG_DIR
+
+from .definition import NodeSpec, RuntimePolicies, WorkflowDefinition
+from .dispatch import RuntimeLimits
+from .evidence import EvidenceRedactor
+from .inspection_events import CASE_PAGE_SIZE, InspectionReader
+from .runtime import open_runtime
+from .sqlite_store import DATABASE
+
+
+def inspection_definition(redactor):
+    def prepare(inputs):
+        case = inputs['case']
+        return {'case': case, 'messages': [('user', json.dumps(case, ensure_ascii=False))]}
+
+    def conclude(state):
+        case = state['case']
+        answer = json.loads(state['messages'][-1].content)
+        if not isinstance(answer, dict) or answer.keys() != {'decision', 'reason', 'expected_behavior', 'evidence_seqs'}:
+            raise ValueError('invalid inspection response')
+        decision = answer['decision']
+        if decision not in ('repairable', 'transient', 'needs_input'):
+            raise ValueError('unknown inspection decision')
+        reason, expected = answer['reason'], answer['expected_behavior']
+        if (not isinstance(reason, str) or not 0 < len(reason.strip()) <= 2048
+                or not isinstance(expected, str) or len(expected) > 2048
+                or decision == 'repairable' and not expected.strip()):
+            raise ValueError('invalid inspection explanation')
+        cited = answer['evidence_seqs']
+        supplied = {item['seq'] for item in case['evidence']}
+        if (type(cited) is not list or not 1 <= len(cited) <= len(supplied)
+                or any(type(seq) is not int or seq not in supplied for seq in cited)):
+            raise ValueError('invalid evidence citation')
+        baseline = case['trigger']['snapshot_id']
+        if decision == 'repairable' and (not isinstance(baseline, str) or not baseline.strip()):
+            decision, reason = 'needs_input', 'The accepted snapshot is missing. Supply the execution baseline.'
+        if decision == 'repairable' and case['trigger']['kind'] == 'node.failed':
+            if not any(item.get('failure_locator') or item.get('code') for item in case['evidence']):
+                decision, reason = 'needs_input', 'Supply a diagnostic or attributed failure for this node.'
+        return {'decision': decision, 'reason': redactor.text(reason), 'expected_behavior': redactor.text(expected),
+                'evidence_seqs': sorted(set(cited)), 'trigger': case['trigger']}
+
+    node = NodeSpec('inspect', 'inspector', prepare, conclude)
+    return WorkflowDefinition('inspect-evidence', {'case': dict}, (node,), lambda outputs: outputs['inspect'])
+
+
+class InspectionConsumer:
+    def __init__(self, source, runtime, admissions):
+        self.source = source
+        self.runtime = runtime
+        self.seen = {(entry['trigger']['task_id'], entry['trigger']['seq']) for entry in admissions}
+        # This cursor is local to this reader lifetime. Reconnect scans the committed
+        # log from the beginning and deduplicates by durable (source task, event seq).
+        self.position = 0
+        self.lock = asyncio.Lock()
+
+    async def consume(self):
+        """Drain currently committed triggers. Return new inspection task IDs."""
+        async with self.lock:
+            created = []
+            cursor = self.position
+            retry_after = None
+            while True:
+                page, scanned_to = await self.source.cases_after(cursor)
+                for position, case in page:
+                    if case is None:
+                        if retry_after is None:
+                            retry_after = cursor
+                        cursor = position
+                        continue
+                    trigger = case['trigger']
+                    key = trigger['task_id'], trigger['seq']
+                    if key not in self.seen:
+                        # Complete the durable admission even if this consumer disconnects.
+                        admit = asyncio.create_task(self.runtime.submit('inspect-evidence', {'case': case},
+                                                    admission_metadata={'trigger': trigger}))
+                        try:
+                            handle = await asyncio.shield(admit)
+                        except asyncio.CancelledError:
+                            await admit
+                            self.seen.add(key)
+                            raise
+                        self.seen.add(key)
+                        created.append(handle.task_id)
+                        await self.runtime.wait(handle.task_id)
+                    cursor = position
+                if len(page) < CASE_PAGE_SIZE:
+                    break
+            self.position = retry_after if retry_after is not None else scanned_to
+            return created
+
+
+@asynccontextmanager
+async def open_inspector(source_dir, state_dir, *, policies=None):
+    """Own one inspection ledger. The source runtime may be online or stopped."""
+    source_path, state_path = Path(source_dir).resolve(), Path(state_dir).resolve()
+    source_db, state_db = source_path / DATABASE, state_path / DATABASE
+    if not source_db.is_file():
+        raise ValueError('source workflow database does not exist')
+    if state_db.exists() and state_db.samefile(source_db):
+        raise ValueError('inspection state must be separate from the source')
+    ledger = InspectionReader(state_path)
+    if state_db.exists():
+        await ledger.check_ledger()
+    policies = policies or RuntimePolicies(task_timeout_seconds=60, recursion_limit=3,
+                                          sensitive_values=tuple(filter(None, [os.getenv('OPENAI_API_KEY')])))
+    if policies.config_dir is None:
+        policies = replace(policies, config_dir=DEFAULT_CONFIG_DIR / 'inspection')
+    inspector = AgentFactory(config_dir=policies.config_dir).describe('inspector')
+    if inspector.tools or inspector.middleware or inspector.skills:
+        raise ValueError('inspector must use only its model and prompt')
+    definition = inspection_definition(EvidenceRedactor(policies.sensitive_values))
+    async with open_runtime([definition], state_path, RuntimeLimits(1, 1), policies) as runtime:
+        yield InspectionConsumer(InspectionReader(source_path), runtime, await ledger.investigations())
+
+
+async def _run(args):
+    if args.command == 'list':
+        entries = await InspectionReader(args.state).investigations(args.task)
+        print(json.dumps(entries, ensure_ascii=False, indent=2))
+        return
+    async with open_inspector(args.source, args.state) as consumer:
+        while True:
+            created = await consumer.consume()
+            if created or not args.watch:
+                print(json.dumps({'investigations': created}), flush=True)
+            if not args.watch:
+                return
+            await asyncio.sleep(1)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest='command', required=True)
+    run = commands.add_parser('consume')
+    run.add_argument('--source', type=Path, required=True)
+    run.add_argument('--state', type=Path, required=True)
+    run.add_argument('--watch', action='store_true')
+    records = commands.add_parser('list')
+    records.add_argument('--state', type=Path, required=True)
+    records.add_argument('--task', required=True)
+    asyncio.run(_run(parser.parse_args()))
+
+
+if __name__ == '__main__':
+    main()

@@ -220,6 +220,11 @@
       "id": "workflow-events",
       "sources": [
         "workflow_runtime/events/*",
+        "workflow_runtime/inspection.py",
+        "workflow_runtime/inspection_events.py",
+        "config/inspection/agents/inspector/*",
+        "examples/inspect_failures.py",
+        "tests/workflows/test_15_inspections.py",
         "workflow_runtime/protection.py",
         "tests/workflows/test_13_execution_protection.py",
         "tests/workflows/events/*",

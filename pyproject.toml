@@ -26,7 +26,8 @@ include = [
 ]
 
 [tool.setuptools.package-data]
-config = ["agents/*/config.toml", "agents/*/SOUL.md", "topics/*.toml"]
+config = ["agents/*/config.toml", "agents/*/SOUL.md", "topics/*.toml",
+          "inspection/agents/*/config.toml", "inspection/agents/*/SOUL.md"]
 skills = ["*/SKILL.md"]
 
 [tool.setuptools.data-files]

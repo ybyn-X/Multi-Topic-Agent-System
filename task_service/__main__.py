@@ -16,6 +16,7 @@ from workflow_runtime import (
     WorkflowError, WorkflowRuntime, open_runtime,
 )
 from workflow_runtime.evidence import EvidenceRedactor
+from workflow_runtime.inspection_events import reject_quality
 from .observability import install_observability
 from .registry import prepare_snapshot
 from .reload_boundary import read_settings, restart_required
@@ -169,6 +170,25 @@ def application(settings_path, *, default_ui_dist=None):
         record = await request.app[RUNTIME].cancel(request.match_info['id'])
         return web.json_response(asdict(record))
 
+    async def reject(request):
+        if request.content_type != "application/json":
+            return web.json_response({"error": "EXPECTED_JSON"}, status=415)
+        try:
+            body = await request.json()
+        except (ValueError, LookupError, RecursionError):
+            body = None
+        if not isinstance(body, dict) or body.keys() != {"request_id", "origin", "criterion", "observation", "evidence_seqs"}:
+            return web.json_response({"error": "INVALID_REJECTION"}, status=400)
+        try:
+            seq = await reject_quality(request.app[RUNTIME], request.match_info["id"], **body)
+        except WorkflowError as error:
+            if error.code in ("REJECTION_CONFLICT", "TASK_NOT_SUCCEEDED"):
+                return web.json_response({"error": error.code}, status=409)
+            if error.code in ("INVALID_REJECTION", "EVIDENCE_NOT_FOUND"):
+                return web.json_response({"error": error.code}, status=400)
+            raise
+        return web.json_response({"task_id": request.match_info["id"], "seq": seq})
+
     async def get_agents(request):
         return web.json_response({"agents": snapshot.agents, "revision": snapshot.revision})
 
@@ -218,6 +238,7 @@ def application(settings_path, *, default_ui_dist=None):
     app.cleanup_ctx.append(host)
     app.add_routes([web.get("/health", health), web.post("/tasks", submit), web.get("/tasks/{id}", get_task),
                     web.post("/tasks/{id}/cancel", cancel_task),
+                    web.post("/tasks/{id}/rejections", reject),
                     web.get("/agents", get_agents), web.get("/topics", get_topics),
                     web.post("/admin/reload", reload_agents)])
     install_observability(app, RUNTIME, status_details, lambda: snapshot)
