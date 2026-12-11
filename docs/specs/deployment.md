@@ -204,6 +204,60 @@ Invoke-RestMethod "$base/topics" -Headers $headers
 
 多节点工作流可通过 `service.toml` 的 `workflow_modules`（受信 Python 模块声明）注册；成功注册的多节点主题自动纳入 `GET /topics`、`GET /status`、`POST /tasks`（显式与规则路由）与 `GET /topics/{topic}/graph`，严禁客户端请求传入模块路径。[多节点工作流注册回归测试](../../tests/test_service_workflows.py)覆盖模块配置校验、多节点条件分支执行、热重载与启动冲突/异常隔离。
 
+### 合并改进 PR 后启用配置
+
+发布者使用实例的服务账号，在受信源码目录中运行 `python -m deploy.release`。宿主使用显式指定的实例 `config_dir`，与软件包、Git 检出目录分开。发布者维护一个本机裸仓库，其 `refs/heads/main` 只从经过开发者合并门禁的远端主线快进。修复进程只交出隔离候选，发布用的 Git 库、实例状态目录和服务令牌由发布者控制。准备回放和发送合并通知均可由部署作业执行。
+
+下例中的 `$publisherRepo` 是该裸库，`$state` 是运行实例的 `state_dir`。先从受保护远端同步主线，再把修复端的候选导入独立分支。若本地已有仓库，核实其 `origin` 指向预期项目。首次准备时主线必须仍在调查基线。
+
+```powershell
+$repair = Get-Content -Raw repair.json | ConvertFrom-Json
+$branch = "improve/$($repair.candidate)"
+git -C $publisherRepo fetch origin 'refs/heads/main:refs/heads/main'
+if ($LASTEXITCODE) { throw '同步发布主线失败' }
+git -C $publisherRepo fetch --no-tags $repair.repository "$($repair.candidate):refs/heads/$branch"
+if ($LASTEXITCODE) { throw '读取修复候选失败' }
+$release = python -m deploy.release prepare --state-dir $state --repo $publisherRepo --repair repair.json --investigation inspection.json --topic-path config/topics/sample-check.toml --samples samples.json --criteria criteria.json --responses responses.json | ConvertFrom-Json
+if ($LASTEXITCODE -or $release.status -ne 'awaiting_merge') { throw '请查阅回放结果或升级交接' }
+$id = $release.release_id
+python -m deploy.release review --state-dir $state --id $id --output review.md
+if ($LASTEXITCODE) { throw '生成评审正文失败' }
+git -C $publisherRepo push origin "refs/heads/$branch"
+if ($LASTEXITCODE) { throw '推送改进分支失败' }
+$pr = gh pr create --repo $githubRepo --base main --head $branch --title '修复样本缺失时的处理' --body-file review.md
+if ($LASTEXITCODE) { throw '创建改进 PR 失败' }
+python -m deploy.release follow --state-dir $state --id $id --pr $pr --port 8765
+```
+
+`$githubRepo` 为该项目的 `OWNER/REPO`。PR 正文包含原调查结论与证据序号、两个提交、真实 Git 差异及逐例回放结论。请以适合该仓库读者查阅的调查与差异生成正文。发布者自行重跑[对照回放](#候选与基线对照回放)；其中原失败或被退回的一行须在 `archive` 中提供同一任务的受权导出。判据、样本或调查错配会阻止复用已有审核。可热载范围为现有普通声明式 Topic TOML 的单文件内容修改。软件包、程序、需重启的设置及其他范围返回 `upgrade_required`，交给[安装](#deploy-001-安装指定提交)与重启流程。
+
+`follow` 在本机使用已登录的 GitHub CLI 每 15 秒读取该 PR。它绑定候选提交与目标分支，将关闭未合并的 PR 记为拒绝；合并后自动拉取受保护主线，核实 GitHub 报告的合并提交仍是本机主线尖端，然后投递发布号。端口对应接收实例，环境提供其 `TASK_API_TOKEN`。进程中断或暂时无法连接时可重跑同一命令。宿主另行核对固定基线的后继提交与**整棵 Git 树**，所以 squash 合并可以改变提交号。若主线已包含其他内容，发布者需以新基线重新准备候选。
+
+已有受信合并事件作业也可使用下列一次性投递命令。未使用 `follow` 的部署以受保护主线为合并依据，作业应只在目标 PR 合并时投递；拒绝事件可调用 `python -m deploy.release reject --state-dir $state --id $id`。使用了 `follow` 的记录还须带有该 PR 的合并确认。
+
+```powershell
+git -C $publisherRepo fetch origin 'refs/heads/main:refs/heads/main'
+if ($LASTEXITCODE) { throw '同步发布主线失败' }
+python -m deploy.release apply --port 8765 --id $id
+python -m deploy.release status --state-dir $state --id $id
+```
+
+`apply` 调用 `POST /admin/releases/{release_id}/apply`，需要显式 Bearer。请求只传发布号；宿主从私有发布记录取得仓库和候选。只有主线内容匹配、在用 Topic 执行版本匹配、磁盘配置与在用快照相符，宿主才验证完整的新配置。在所有注册校验通过后，宿主原子替换单个 TOML 并切换新任务的注册。普通空正文 `POST /admin/reload` 仍用于部署者手工编辑后的重载。
+
+| 回执 | 含义与处理 |
+| --- | --- |
+| `awaiting_merge` | 发布者已生成评审材料。主线仍在基线时继续等待；`reason=main_content_mismatch` 时核对主线差异 |
+| `rejected`、`replay_failed`、`upgrade_required` | 分别记录人工拒绝、回放失败或交给安装流程；实例继续使用当前版本 |
+| `merged` | 已核实 `merged_revision`。重载尚未成功，可据 `reason` 排查配置、部署基线或写入失败，再重送同一发布号 |
+| `active` | 发布成功；`execution_version` 为原版本，`activated_version` 为发布时生效的新版本。重复通知返回历史回执，不增加重载次数 |
+
+隔离验收复用了混合节点样例的中性输入与读取函数。服务运行可热载的声明式 Topic，真实 pi 通过回环固定模型编辑候选。命令在临时 Git 库模拟开发者的 squash 合并，验证监察、修复、双样本回放、在途任务、重载失败与重启。输出只含版本、关联号及判定。保留私有材料和评审正文时，可加 `--directory` 指定新目录。[可复跑示例](../../examples/release_iteration.py) · [拒绝及漂移回归](../../tests/test_service_release.py)
+
+```powershell
+$piCli = Join-Path (npm root -g) '@earendil-works/pi-coding-agent/dist/bundle/cli.js'
+python -m examples.release_iteration --pi-cli $piCli
+```
+
 ## DEPLOY-003 提交、查询和重启验收
 
 在同机第二个 PowerShell 终端运行以下命令，输入刚配置的服务令牌。客户端提交任务文本并可选择已注册的 Agent；模型凭据、可用 Agent 和文件路径由服务端配置。

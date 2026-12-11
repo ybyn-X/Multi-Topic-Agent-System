@@ -1,7 +1,7 @@
 """Durable submission, background execution and a draining async host lifetime."""
 import asyncio
 import json
-from collections.abc import AsyncIterator, Iterable
+from collections.abc import AsyncIterator, Callable, Iterable
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import replace
 from pathlib import Path
@@ -52,11 +52,14 @@ class WorkflowRuntime(WorkflowReader):
         self.cpu = CPUDispatch(limits, self.journal) if limits is not None else None
         self.io = IODispatch(limits, self.journal) if limits is not None else None
 
-    def sync_topics(self, definitions: Iterable[WorkflowDefinition], *, config_dir: Path | None = None):
+    def sync_topics(self, definitions: Iterable[WorkflowDefinition], *, config_dir: Path | None = None,
+                    before_publish: Callable[[], None] | None = None):
         """Validate then replace registrations; existing admissions keep their captured version.
 
         config_dir optionally pins these registrations to a caller-owned config snapshot.
         The caller must retain its files until all admitted tasks have drained.
+        before_publish is a synchronous commit step after all validations and before
+        admissions see the new registrations. Raising retains the old registrations.
         """
         policies = self.policies if config_dir is None else replace(self.policies, config_dir=Path(config_dir))
         topics = {}
@@ -69,6 +72,8 @@ class WorkflowRuntime(WorkflowReader):
         with self._topics_lock:
             if self._closed:
                 raise WorkflowError('RUNTIME_CLOSED')
+            if before_publish is not None:
+                before_publish()
             self._topics = topics
 
     @property

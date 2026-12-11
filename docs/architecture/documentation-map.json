@@ -2,6 +2,16 @@
   "schema_version": 2,
   "rules": [
     {
+      "id": "reviewed-release",
+      "sources": [
+        "examples/release_iteration.py",
+        "tests/test_service_release.py",
+        "deploy/release.py",
+        "task_service/release.py"
+      ],
+      "documents": ["docs/specs/deployment.md"]
+    },
+    {
       "id": "isolated-repair",
       "sources": [
         "task_service/repair.py",

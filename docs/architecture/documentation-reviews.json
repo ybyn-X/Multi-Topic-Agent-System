@@ -2,27 +2,39 @@
   "schema_version": 1,
   "reviews": [
     {
-      "rule": "repository-automation",
-      "base": "ba98a8d98d53c74673f7c28aa0724fb7fe0a68a1",
+      "rule": "workflow-events",
+      "base": "04f22f2967b7632bfc59ce0f2608633b717057f5",
       "sources": {
-        "pyproject.toml": "640e6d9acb55d362b24da7688451a66a43f06c27b9ba505333d05e2b5d82ffa3"
+        "workflow_runtime/runtime.py": "3dcbf1dde967d59e864cd047dcee00a82f61282ae8f3de4eaaa2e99194361fef"
       },
       "documents": {
-        "docs/architecture/repository-workflow.md": "7727ff8a70b8a84bdef744cf539db906066737986461f302fb89ca82501e6058"
+        "docs/specs/event-query.md": "78a97e9fd2c53f29db10bf12108b04cc895c62df794e1479027d675488dabc2d"
       },
-      "reason": "pyproject 仅将 repair_pi.mjs 加入现有 task_service 包资源；实建 wheel 包含入口、适配器和编辑扩展。未改变 CI 触发路径、测试矩阵、依赖或发布流程。"
+      "reason": "sync_topics 的提交回调发生在新任务受理之前。已核对任务受理元数据、程序事件序号和查询路径。发布回执写入单独的实例私有目录。"
     },
     {
-      "rule": "workflow-examples",
-      "base": "ba98a8d98d53c74673f7c28aa0724fb7fe0a68a1",
+      "rule": "workflow-resources",
+      "base": "04f22f2967b7632bfc59ce0f2608633b717057f5",
       "sources": {
-        "examples/repair_candidate.py": "b037ee26a41f41bf08d106289994e3bcb22f6b6df6cefecb09fb71ebbd1a05b8"
+        "workflow_runtime/runtime.py": "3dcbf1dde967d59e864cd047dcee00a82f61282ae8f3de4eaaa2e99194361fef"
       },
       "documents": {
-        "docs/specs/agent-workflow-usage.md": "3979a50f1e623a06215368e280f175199cfa058dabb67b86a5280f25c43173d7",
-        "docs/specs/task-execution.md": "068d3ecd29503eb512e4d74f18a86abe2f121eed6c9be76a023b1350df3be346"
+        "docs/specs/resource-limits.md": "6a0a384979d5355c356d05b0b88dae002a03c7853a964fe4fbf0fa57093287c4"
       },
-      "reason": "示例在独立宿主用既有 ProgramNode 执行修复，输入仅为调查号，输出仅为状态。核对 TASK-001、TASK-002、TASK-004 和程序节点契约，任务生命周期、存储及超时语义均沿用原实现。"
+      "reason": "回调在已有主题注册锁内提交文件。已核对 RuntimeLimits、I/O 与 CPU 准入、任务取消和超时，继续沿用现有契约。"
+    },
+    {
+      "rule": "workflow-runtime",
+      "base": "04f22f2967b7632bfc59ce0f2608633b717057f5",
+      "sources": {
+        "workflow_runtime/runtime.py": "3dcbf1dde967d59e864cd047dcee00a82f61282ae8f3de4eaaa2e99194361fef"
+      },
+      "documents": {
+        "docs/architecture/task-runtime.md": "95f649e0ad000a2099a0edfa2ed2c5878c34c5ded7d54c2553b3582a46f65d56",
+        "docs/domains/workflow.md": "cddb573d455dde3ed0db95432c6940c0ee0e388ceb76b989ef537f03297ae80c",
+        "docs/specs/task-execution.md": "6a7073945cd56a6bc1249799c0997ab2f43c4122e941da1b564dd0b709f5d2c1"
+      },
+      "reason": "领域说明中的主题替换和任务身份与实跑一致。旧任务持有原定义，新任务在注册切换后使用新版。同步更新了运行架构和任务执行规范。"
     }
   ]
 }

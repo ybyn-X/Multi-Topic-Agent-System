@@ -195,3 +195,5 @@ python -m task_service.repair --investigation inspection.json --replay authorize
 ```powershell
 python -m examples.repair_candidate --directory D:/repair-demo --pi-cli $piCli --endpoint $env:REPAIR_MODEL_URL --model $env:REPAIR_MODEL
 ```
+
+候选进入发布评审时，发布者用原调查和受权样本重跑对照回放，将结论与候选差异放入同一份改进 PR。开发者合并后，可按发布号查询新任务生效的执行版本。[本机发布与重载](deployment.md#合并改进-pr-后启用配置)
