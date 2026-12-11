@@ -244,7 +244,7 @@ $record | Select-Object task_id,status,result,failure
 
 提交者用 Bearer 在 `POST /tasks` 请求中加入布尔值 `"retain_replay_input": true`，授权为该次任务保存实际传入工作流的 `text` 和已声明的 `history`。省略或设为 false 只保留版本引用。其他类型返回 400 `INVALID_REPLAY_CONSENT`。服务在任务受理后将获准样本写入 `state_dir/replay/`，受理事件和对应 SSE 帧仅携带回放引用。使用服务账号的私有实例目录保管这些材料。
 
-用 Bearer 查询 `GET /tasks/{id}/replay`。已有任务返回 200 和禁止缓存的 JSON，含 `task_id`、`topic`、`execution_version`、`replayable`。可回放时，`inputs` 是原样本，`definition` 中的 `source` 指向归档的声明式 Topic 或受信模块导出，`files` 以相对路径保存 TOML 的解析结果与原提示词、技能文本。`config_dir` 标明归档内的配置目录。`programs` 列出注册名与程序引用。`code.root` 和 `code.revision` 定位原安装发布目录，或定位本地 Git 仓库及其中仍可检出的原提交。`callbacks` 记录回调在节点、边或终点评估中的用途与代码位置。`model_services` 记录组装出的 ChatOpenAI 客户端实际使用的服务地址。安装模式的 `packages` 提供项目和所绑定组件的可移植包内容指纹，查询以受理时固定的 wheel RECORD 校验这些发行文件。此检查仅在历史安装目录中读文件。未知任务返回 404 `TASK_NOT_FOUND`。
+用 Bearer 查询 `GET /tasks/{id}/replay`。已有任务返回 200 和禁止缓存的 JSON，含 `task_id`、`topic`、`execution_version`、`replayable`。可回放时，`inputs` 是原样本，`definition` 中的 `source` 指向归档的声明式 Topic 或受信模块导出，`files` 以相对路径保存 TOML 的解析结果与原提示词、技能文本。`config_dir` 标明归档内的配置目录。`programs` 列出注册名与程序引用。`code.root` 和 `code.revision` 定位原安装发布目录，或定位本地 Git 仓库及其中仍可检出的原提交。`callbacks` 记录回调在节点、边或终点评估中的用途与代码位置。`model_services` 记录组装出的 ChatOpenAI 客户端实际使用的服务地址。安装模式的 `packages` 保存项目生产扩展、绑定组件及其运行依赖的可移植内容指纹。受理时按已安装 wheel 的 `Requires-Dist`、版本范围、平台条件与所选扩展递归确定依赖。历史查询在原安装目录核对固定的 RECORD 和其中带摘要的文件内容。必需包或文件缺失、内容改变，或旧记录缺少完整依赖清单时返回 `deployment_unavailable`；恢复原文件后可重新查询。未知任务返回 404 `TASK_NOT_FOUND`。
 
 | `reason` | 缺少的材料 |
 | --- | --- |

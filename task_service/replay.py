@@ -1,4 +1,5 @@
 """Immutable, host-private replay materials referenced by committed admissions."""
+import csv
 from hashlib import sha256
 from importlib.metadata import PackageNotFoundError, distribution
 import inspect
@@ -75,7 +76,7 @@ def _code_available(code):
         if code['kind'] == 'release':
             python = root / 'venv' / ('Scripts/python.exe' if os.name == 'nt' else 'bin/python')
             return (python.is_file() and (root / 'REVISION').read_text(encoding='ascii').strip() == revision
-                    and release_available(root / 'venv', code.get('records')))
+                    and release_available(root / 'venv', code.get('production_records')))
         _git(root, 'cat-file', '-e', revision + '^{commit}')
         return True
     except (OSError, UnicodeError, subprocess.SubprocessError):
@@ -271,11 +272,11 @@ class ReplayArchive:
             paths = {Path(sys.modules[name].__file__).resolve() for name in modules}
             try:
                 records, package_versions = release_inventory(Path(code['root']) / 'venv', paths)
-            except (OSError, ValueError):
+            except (OSError, ValueError, csv.Error):
                 records = {}
             if not records:
                 return {'version_reason': 'deployment_unavailable'}
-            code = {**code, 'records': records}
+            code = {**code, 'production_records': records}
         definition = {'format': 2, 'callbacks': callbacks, 'model_services': services,
                       'topic': workflow.topic, 'source': source, 'files': material, 'config_dir': config,
                       'revision': code['revision'], 'packages': package_versions, 'limits': self.limits, 'programs': registrations}

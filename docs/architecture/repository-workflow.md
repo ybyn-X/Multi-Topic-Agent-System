@@ -24,7 +24,7 @@
 
 运行测试 CI 另设 `pi` 矩阵作业（Ubuntu、Windows + Node 22）：改动涉及 `integrations/pi/**`、`task_service/**`、运行测试工作流或手动触发时，检查桥接目录不含 `.py` 文件，并执行 `npm ci`、扩展类型检查和协议/真实 pi 加载器测试。宿主版本由扩展的 peer dependency 与 lockfile 固定，服务的历史输入、工作区绑定和全景流仍由 Python 全量集成测试验收。
 
-安装统一使用根目录 [constraints.txt](../../constraints.txt)，固定从原已验收环境提取的运行与测试依赖版本。白盒 Agent 使用 langchain-core 的模型、消息和工具接口，工作流 DAG 继续使用 LangGraph；不再依赖 langchain 聚合包的 Agent 循环。固定底层依赖版本仍影响消息 ID、工具参数和缓存行为。删除依赖后应从当前分支重新安装生产扩展，升级约束文件须重新运行契约与端到端验证。
+安装统一使用根目录 [constraints.txt](../../constraints.txt)，固定从原已验收环境提取的运行与测试依赖版本。白盒 Agent 使用 langchain-core 的模型、消息和工具接口，工作流 DAG 继续使用 LangGraph；不再依赖 langchain 聚合包的 Agent 循环。历史发行回放用 `packaging` 解析生产依赖声明，其版本也由同一约束文件固定。固定底层依赖版本仍影响消息 ID、工具参数和缓存行为。删除依赖后应从当前分支重新安装生产扩展，升级约束文件须重新运行契约与端到端验证。
 
 内嵌终端的生产扩展在 Windows 安装固定 `pywinpty==3.0.2`，POSIX 使用标准库 PTY；前端增加固定版本的 `@xterm/xterm` 与 `@xterm/addon-fit`。Python wheel 同时交付 `integrations/pi` 的两个 TypeScript 文件及包元数据，安装到虚拟环境的 `share/session-agent-runtime/integrations/pi/`。后端终端测试以真实平台 PTY 运行离线回显子进程，核验票据、尺寸与回收，无需 CI 安装全局 pi 或调用模型；使用真实 pi 的准备条件见[部署规范](../specs/deployment.md#deploy-008-内嵌-pi-终端)。
 

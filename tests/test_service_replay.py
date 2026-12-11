@@ -239,7 +239,6 @@ def test_stored_release_verifies_actual_installed_files(instance, tmp_path, monk
     packages.mkdir(parents=True)
     dist = packages / 'session_agent_runtime-0.1.0.dist-info'
     dist.mkdir()
-    (dist / 'METADATA').write_text('Name: session-agent-runtime\nVersion: 0.1.0\n', encoding='ascii')
     names = ['task_service/__main__.py', 'workflow_runtime/runtime.py', 'agent_factory/factory.py']
     for name in names:
         path = packages / name
@@ -253,12 +252,34 @@ def test_stored_release_verifies_actual_installed_files(instance, tmp_path, monk
         "def topic():\n    node = ProgramNode('read', 'read', (InputBinding('text', 'text'),), ('answer',))\n"
         "    return WorkflowDefinition('scan', {'text': str}, (node,), result, programs={'read': read})\n",
         encoding='utf-8')
-    records = []
-    for name in [*names, program.name, dist.name + '/METADATA']:
-        content = (packages / name).read_bytes()
-        digest = urlsafe_b64encode(sha256(content).digest()).rstrip(b'=').decode('ascii')
-        records.append(f'{name},sha256={digest},{len(content)}')
-    (dist / 'RECORD').write_text('\n'.join([*records, dist.name + '/RECORD,,']), encoding='ascii')
+
+    def record_wheel(directory, members, metadata):
+        directory.mkdir(exist_ok=True)
+        (directory / 'METADATA').write_text(metadata, encoding='ascii')
+        records = []
+        for name in [*members, directory.name + '/METADATA']:
+            content = (packages / name).read_bytes()
+            digest = urlsafe_b64encode(sha256(content).digest()).rstrip(b'=').decode('ascii')
+            records.append(f'{name},sha256={digest},{len(content)}')
+        (directory / 'RECORD').write_text('\n'.join([*records, directory.name + '/RECORD,,']), encoding='ascii')
+
+    record_wheel(dist, names, 'Name: session-agent-runtime\nVersion: 0.1.0\n'
+                 'Provides-Extra: production\nRequires-Dist: langgraph[backend]==1; extra == "production"\n'
+                 'Requires-Dist: dev-only; extra == "dev"\n')
+    graph = packages / 'langgraph' / 'runner.py'
+    graph.parent.mkdir()
+    graph.write_bytes(b'ENABLED = True\n')
+    record_wheel(packages / 'langgraph-1.dist-info', ['langgraph/runner.py'], 'Name: langgraph\nVersion: 1\n'
+                 'Provides-Extra: backend\nRequires-Dist: graph-backend>=2; extra == "backend"\n'
+                 'Requires-Dist: future-python; python_version > "8"\n')
+    backend = packages / 'graph_backend.py'
+    backend.write_bytes(b'VERSION = 2\n')
+    record_wheel(packages / 'graph_backend-2.dist-info', [backend.name], 'Name: graph-backend\nVersion: 2\n')
+    record_wheel(packages / 'reader_plugin-1.dist-info', [program.name], 'Name: reader-plugin\nVersion: 1\n'
+                 'Requires-Dist: reader-support\n')
+    support = packages / 'reader_support.py'
+    support.write_bytes(b'READY = True\n')
+    record_wheel(packages / 'reader_support-1.dist-info', [support.name], 'Name: reader-support\nVersion: 1\n')
     revision = '2' * 40
     (root / 'REVISION').write_text(revision, encoding='ascii')
     monkeypatch.syspath_prepend(str(packages))
@@ -271,7 +292,22 @@ def test_stored_release_verifies_actual_installed_files(instance, tmp_path, monk
         async with TestClient(TestServer(app)) as client:
             task = await admit(client, {'topic': 'scan', 'text': 'amber', 'retain_replay_input': True})
             assert (await app[RUNTIME].wait(task)).result == {'answer': 'amber'}
-            assert (await receipt(client, task))['replayable']
+            evidence = await receipt(client, task)
+            assert evidence['replayable']
+            refs = (await app[RUNTIME].events(task, view='program', limit=1)).events[0].payload
+            stored = json.loads((tmp_path / 'state/replay/code' / refs['code_ref']).read_bytes())
+            stored['records'] = stored.pop('production_records')
+            assert not replay._code_available(stored)
+            assert set(evidence['definition']['packages']) == {
+                'session-agent-runtime', 'langgraph', 'graph-backend', 'reader-plugin', 'reader-support'}
+            for required_file in (graph, backend, support):
+                original = required_file.read_bytes()
+                required_file.unlink()
+                assert (await receipt(client, task))['reason'] == 'deployment_unavailable'
+                required_file.write_bytes(original.lower())
+                assert (await receipt(client, task))['reason'] == 'deployment_unavailable'
+                required_file.write_bytes(original)
+                assert (await receipt(client, task))['replayable']
             original = program.read_bytes()
             program.write_bytes(original.replace(b'answer', b'ANSWER'))
             assert (await receipt(client, task))['reason'] == 'deployment_unavailable'
