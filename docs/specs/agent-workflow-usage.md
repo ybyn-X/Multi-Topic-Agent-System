@@ -172,3 +172,26 @@ TUI 中按 Esc / Ctrl+C，或执行 `/workflow-cancel`，会停止本地读取�
 pi 扩展运行 `npm --prefix integrations/pi run typecheck` 与 `npm --prefix integrations/pi test`。测试包含真实 pi 加载器和完整 AgentSession 的消息落盘、重开后的稳定 Session ID、新会话隔离、分支及原生取消，以及本机 HTTP SSE 的分块 UTF-8、重连去重、提交中取消与终态处理；后端两轮文件、历史和服务重启后的 Session 关联验证见 [test_service_conversation.py](../../tests/test_service_conversation.py)。`integrations/pi/` 不含 Python 文件，只调用服务协议；运行器的通用受理元数据契约见[任务受理](task-execution.md#task-002-提交与受理)。
 
 本指南的普通 Python、TOML 和命令行代码块用于使用说明，不由文档检查器自动执行。直接执行的文档断言目前见[知识检查 CLI](knowledge-cli.md)，运行库行为由各规范关联的测试验证。
+
+## 生成隔离修复候选
+
+运维人员从 `InspectionReader.investigations()` 选择一份已成功完成且结论为 `repairable` 的调查，保存为单个 JSON 对象。任务调查还需要同一任务的 Bearer 授权回放导出，含实际输入、版本及原始定义。宿主调查可直接导出 `task_service.host_monitor list` 返回的单条 `outages[]` 对象，或使用随监察账本记录保存的 `host_reproduction`。修复使用调查触发时的发行版本和样本，故障周期中后来观测到的发行版本可继续变化。本机调用者选择可以向修复模型提供的样本、源库和 UTF-8 文件，修复入口使用独立私有目录保存样本、回执和候选库。[受理版本与回放材料](deployment.md#受理版本与回放材料)
+
+```powershell
+$piCli = Join-Path (npm root -g) '@earendil-works/pi-coding-agent/dist/bundle/cli.js'
+python -m task_service.repair --investigation inspection.json --replay authorized-replay.json --repo D:/src/sample --archive-prefix config --allow config/topics/sample-check.toml --state D:/repair-state --pi-cli $piCli --endpoint $env:REPAIR_MODEL_URL --model $env:REPAIR_MODEL --max-attempts 2 --timeout 120
+```
+
+`--repo` 指向受信的本地 Git 库。`--archive-prefix` 指定回放归档根在基线树中的位置，默认为仓库根。例如归档键为 `topics/sample-check.toml`，Git 中为 `config/topics/sample-check.toml`，则填 `config`。入口逐项读取固定提交中的归档文件，TOML 逐层核对类型和值，文本逐字核对。路径可以含中文和空格。授权文件及归档键均须是安全的仓库相对路径。缺少材料或热载配置与 Git 基线存在差异时转人工。对于宿主样本省略 `--replay`，使用匹配的调查发行提交。每个 `--allow` 授权一个已跟踪的普通文本文件。
+
+`generate-candidate` 工作流通过受信程序节点调用 Node 与 pi 1.7.0。每次尝试只把授权文件的原始 Git blob 导出到临时目录，pi 的编辑工具只接受这些路径。模型输入包含这些文件、修复目标、原因与已授权样本。运行开关禁用项目配置发现、其他扩展、MCP、内置工具和会话写盘。模型使用独立的 OpenAI 兼容地址和可选 `REPAIR_MODEL_API_KEY`。Git 对象保存在单独的 bare 仓库，文件导出及写入使用 Git 对象接口。安装包携带范围受限的编辑扩展，Node 与 pi 由本机提供。
+
+`--state` 应位于受控的父目录内。POSIX 使用仅账户本人可进入的目录（0700），以 0600 的独占临时文件原子替换样本和回执。Windows 使用可继承的私有 DACL，新目录在创建时授予当前用户访问权限。复用时检查所有者与现有访问规则，允许本机管理员、SYSTEM 和被核对的所有者。已有状态目录、调查目录、样本或回执权限过宽时，命令会在写入前拒绝继续。管理员可先收紧旧位置的权限，再重送同一调查。
+
+命令输出一份私有 JSON 回执。`status=candidate` 时，使用 `git -C <repository> diff <baseline> <candidate>` 复查完整差异，`changed_paths` 标出文件范围，`sample_file` 与 `sample_ref` 标明原样本及其规范 JSON 的 SHA-256。相同调查和授权重复送达会读回同一份回执。修复进程退出失败或没有改动可在本次预算内重新尝试。达到上限、超时、越界、基线不匹配或上次派发意外中断时保留 `manual` 回执，命令返回 1。输入不符或同一调查的材料冲突时返回非零退出状态。并发进程争用同一工作流状态目录时，调用方可在现有运行结束后重送。
+
+用中性样本验证两种调查（演示目录须为空）。先设置专用模型的地址、标识与所需密钥，再运行下列命令。演示生成两份可检出的候选，检查目标值、重复派发结果与源树状态。[可复跑示例](../../examples/repair_candidate.py)
+
+```powershell
+python -m examples.repair_candidate --directory D:/repair-demo --pi-cli $piCli --endpoint $env:REPAIR_MODEL_URL --model $env:REPAIR_MODEL
+```

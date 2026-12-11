@@ -2,6 +2,20 @@
   "schema_version": 2,
   "rules": [
     {
+      "id": "isolated-repair",
+      "sources": [
+        "task_service/repair.py",
+        "task_service/repair_pi.py",
+        "task_service/repair_storage.py",
+        "task_service/repair_pi.mjs",
+        "examples/repair_candidate.py",
+        "tests/test_service_repair.py"
+      ],
+      "documents": [
+        "docs/specs/agent-workflow-usage.md"
+      ]
+    },
+    {
       "id": "stage5-design-references",
       "sources": [
         "docs/plans/proposals/assets/stage5/execution-wire.gif",
