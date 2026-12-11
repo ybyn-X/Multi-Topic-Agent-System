@@ -184,6 +184,8 @@ python -m task_service.repair --investigation inspection.json --replay authorize
 
 `--repo` 指向受信的本地 Git 库。`--archive-prefix` 指定回放归档根在基线树中的位置，默认为仓库根。例如归档键为 `topics/sample-check.toml`，Git 中为 `config/topics/sample-check.toml`，则填 `config`。入口逐项读取固定提交中的归档文件，TOML 逐层核对类型和值，文本逐字核对。路径可以含中文和空格。授权文件及归档键均须是安全的仓库相对路径。缺少材料或热载配置与 Git 基线存在差异时转人工。对于宿主样本省略 `--replay`，使用匹配的调查发行提交。每个 `--allow` 授权一个已跟踪的普通文本文件。
 
+连续修复时，将 `--repo` 指向含上轮合并提交的受信库，例如已同步主线的发布裸库。使用热载后新任务的调查与授权导出，入口从 `definition.config_revision` 选取基线，并用 `code.revision` 核对归档的代码身份。查询旧任务仍返回其受理时的定义与版本。配置根映射和发布重送见[合并改进 PR 后启用配置](deployment.md#合并改进-pr-后启用配置)。
+
 `generate-candidate` 工作流通过受信程序节点调用 Node 与 pi 1.7.0。每次尝试只把授权文件的原始 Git blob 导出到临时目录，pi 的编辑工具只接受这些路径。模型输入包含这些文件、修复目标、原因与已授权样本。运行开关禁用项目配置发现、其他扩展、MCP、内置工具和会话写盘。模型使用独立的 OpenAI 兼容地址和可选 `REPAIR_MODEL_API_KEY`。Git 对象保存在单独的 bare 仓库，文件导出及写入使用 Git 对象接口。安装包携带范围受限的编辑扩展，Node 与 pi 由本机提供。
 
 `--state` 应位于受控的父目录内。POSIX 使用仅账户本人可进入的目录（0700），以 0600 的独占临时文件原子替换样本和回执。Windows 使用可继承的私有 DACL，新目录在创建时授予当前用户访问权限。复用时检查所有者与现有访问规则，允许本机管理员、SYSTEM 和被核对的所有者。已有状态目录、调查目录、样本或回执权限过宽时，命令会在写入前拒绝继续。管理员可先收紧旧位置的权限，再重送同一调查。

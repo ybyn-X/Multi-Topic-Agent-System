@@ -5,7 +5,7 @@ from importlib.metadata import PackageNotFoundError, distribution
 import inspect
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
 import subprocess
 import sys
@@ -144,6 +144,7 @@ def model_service(model, redactor):
 
 class ReplayArchive:
     def __init__(self, directory, settings, sensitive_values):
+        self.release_config_root = settings.release_config_root
         self.directory = directory
         self.redactor = EvidenceRedactor(sensitive_values)
         self.startup_code = deployment_code()
@@ -211,7 +212,7 @@ class ReplayArchive:
         except (OSError, UnicodeError, ValueError, RecursionError):
             return None
 
-    def version(self, *, config, files, source, workflow, services):
+    def version(self, *, config, files, source, workflow, services, config_revision=None):
         """Read only the validated private copy, scoped to the selected workflow and its agents."""
         if self.code is None:
             return {'version_reason': 'deployment_unversioned'}
@@ -280,6 +281,11 @@ class ReplayArchive:
         definition = {'format': 2, 'callbacks': callbacks, 'model_services': services,
                       'topic': workflow.topic, 'source': source, 'files': material, 'config_dir': config,
                       'revision': code['revision'], 'packages': package_versions, 'limits': self.limits, 'programs': registrations}
+        if config_revision:
+            definition['config_revision'] = config_revision
+        if source['kind'] == 'toml':
+            relative = PurePosixPath(source['ref']).relative_to(config)
+            definition['git_topic_path'] = (PurePosixPath(self.release_config_root) / relative).as_posix()
         try:
             if self.redactor.value(definition, structured_text=True) != definition:
                 return unavailable

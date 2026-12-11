@@ -21,7 +21,7 @@ from workflow_runtime.inspection_events import reject_quality
 from .observability import install_observability
 from .registry import prepare_snapshot
 from .replay import ReplayArchive
-from .release import ReleaseError, activate, locked_record, public_receipt, read_record, save_json
+from .release import ReleaseError, activate, config_revision, locked_record, public_receipt, read_record, save_json
 from .reload_boundary import read_settings, restart_required
 from .routing import RouteError, select_route
 from .static_ui import install_static_ui, is_api_path, resolve_ui_dist
@@ -66,6 +66,7 @@ def application(settings_path, *, default_ui_dist=None):
                 settings.config_dir, settings.default_topic, 1, lifetime,
                 routes_file=settings.routes_file, workflow_modules=settings.workflow_modules,
                 sensitive_values=policies.sensitive_values, replay=replay,
+                config_revision=config_revision(settings, replay.code),
             )
             async with open_runtime([], state_dir / "data", limits, policies) as runtime:
                 runtime.sync_topics(
@@ -258,6 +259,7 @@ def application(settings_path, *, default_ui_dist=None):
                     routes_file=candidate_settings.routes_file,
                     workflow_modules=candidate_settings.workflow_modules,
                     sensitive_values=policies.sensitive_values, replay=replay,
+                    config_revision=config_revision(settings, replay.code),
                 )
                 request.app[RUNTIME].sync_topics(
                     candidate.workflows,
@@ -288,17 +290,20 @@ def application(settings_path, *, default_ui_dist=None):
                     def build(update):
                         if read_settings(settings_path) != loaded_settings:
                             raise ReleaseError('service_settings_changed')
+                        if restart_required(settings, loaded_settings):
+                            raise ReleaseError('service_restart_required')
                         replay.reload_code()
                         return prepare_snapshot(
                             settings.config_dir, loaded_settings.default_topic, snapshot.revision + 1,
                             candidate_lifetime, routes_file=loaded_settings.routes_file,
                             workflow_modules=loaded_settings.workflow_modules,
-                            sensitive_values=policies.sensitive_values, replay=replay, topic_update=update)
+                            sensitive_values=policies.sensitive_values, replay=replay, topic_update=update,
+                            config_revision=record['merged_revision'])
 
                     try:
                         candidate = activate(path, record, snapshot=snapshot, settings=settings,
                                              runtime=request.app[RUNTIME], build=build)
-                    except (OSError, ValueError, WorkflowError) as exc:
+                    except Exception as exc:
                         record['reason'] = str(exc) if isinstance(exc, ReleaseError) else 'reload_failed'
                         save_json(path, record)
                         return web.json_response(public_receipt(record), status=409)

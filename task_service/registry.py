@@ -33,6 +33,8 @@ class AgentSnapshot:
     workflows: tuple[WorkflowDefinition, ...] = ()
     replay_versions: dict = field(default_factory=dict, repr=False)
     config_fingerprint: str = field(default='', repr=False)
+    config_revision: str | None = None
+    code_revision: str | None = None
 
     @property
     def names(self):
@@ -191,7 +193,7 @@ def _load_workflow_definitions(references: Iterable[str], agent_names: Iterable[
 
 
 def prepare_snapshot(config_dir, default_topic, revision, lifetime, *, routes_file=None, workflow_modules=(),
-                     sensitive_values=(), replay=None, topic_update=None):
+                     sensitive_values=(), replay=None, topic_update=None, config_revision=None):
     """Copy only runtime configuration, preserving relative skill references.
 
     lifetime owns successful copies through host drain. Failed candidates are removed.
@@ -320,11 +322,13 @@ def prepare_snapshot(config_dir, default_topic, revision, lifetime, *, routes_fi
                               if isinstance(source, Path) else {"kind": "module", "ref": source})
                 versions[workflow.topic] = replay.version(
                     config=copied_config.relative_to(base).as_posix(), workflow=workflow, source=source_ref,
+                    config_revision=config_revision,
                     files={path.relative_to(base).as_posix(): path for path in paths},
                     services={name: services[name] for name in names_used if services[name] != {}})
         snapshot = AgentSnapshot(copied_config, tuple(agents), default_topic, revision,
                                  datetime.now(timezone.utc).isoformat(), snapshot_id, routes, workflows, versions,
-                                 fingerprint(effective))
+                                 fingerprint(effective), config_revision,
+                                 replay.code['revision'] if replay is not None and replay.code else None)
     except BaseException:
         temporary.cleanup()
         raise

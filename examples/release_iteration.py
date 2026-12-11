@@ -1,4 +1,4 @@
-"""Exercise one human merge in a disposable repository, using the installed pi editing harness."""
+"""Exercise two reviewed Topic releases in a disposable repository with the installed pi editing harness."""
 import argparse
 import asyncio
 from contextlib import contextmanager
@@ -20,11 +20,11 @@ from langchain_core.outputs import ChatGeneration, ChatResult
 
 from deploy.release import prepare, review_text
 from examples.compare_replays import TOPIC, TOPIC_PATH
-from examples.mixed_nodes import read_sample
+from examples.mixed_nodes import mixed_topic, read_sample
 from task_service.__main__ import application, RUNTIME
 from task_service.release import locked_record, read_record
 from task_service.repair import git, run as repair
-from workflow_runtime import RuntimePolicies
+from workflow_runtime import RuntimeLimits, RuntimePolicies, open_runtime
 from workflow_runtime.inspection import open_inspector
 from workflow_runtime.inspection_events import InspectionReader
 
@@ -33,8 +33,8 @@ def answer(prompt):
     mode, text = prompt.split(' ', 1)
     try:
         value = read_sample(text)['sample']
-    except KeyError:
-        if mode == 'strict':
+    except (KeyError, ValueError) as exc:
+        if mode == 'strict' or isinstance(exc, ValueError) and mode != 'normalize':
             return {}
         value = 'unknown'
     return {'sample': value, 'accepted': True}
@@ -45,6 +45,9 @@ FINISH_TASK = Event()
 
 
 class SampleReader(BaseChatModel):
+    previous: str = 'strict'
+    replacement: str = 'fallback'
+
     @property
     def _llm_type(self):
         return 'neutral-sample'
@@ -60,8 +63,8 @@ class SampleReader(BaseChatModel):
                 raise TimeoutError('test did not release the old task')
         if text.startswith('{'):
             case = json.loads(text)
-            result = dict(decision='repairable', reason='Missing sample in strict mode.',
-                          expected_behavior='Change strict {text} to fallback {text}.',
+            result = dict(decision='repairable', reason='Sample did not meet the output contract.',
+                          expected_behavior=f'Change {self.previous} {{text}} to {self.replacement} {{text}}.',
                           evidence_seqs=[case['trigger']['seq']])
         else:
             result = answer(text)
@@ -69,7 +72,7 @@ class SampleReader(BaseChatModel):
 
 
 @contextmanager
-def edit_model():
+def edit_model(previous, replacement):
     """Serve one deterministic edit request over the actual OpenAI streaming protocol."""
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -80,7 +83,7 @@ def edit_model():
             if body['messages'][-1]['role'] == 'tool':
                 delta, finish = {'content': 'Edited the authorized topic.'}, 'stop'
             else:
-                edit = {'oldText': 'strict {text}', 'newText': 'fallback {text}'}
+                edit = {'oldText': previous + ' {text}', 'newText': replacement + ' {text}'}
                 schema = body['tools'][0]['function']['parameters']['properties']
                 args = {'path': TOPIC_PATH, **({'edits': [edit]} if 'edits' in schema else edit)}
                 call = {'index': 0, 'id': 'edit-1', 'type': 'function',
@@ -139,51 +142,90 @@ async def demonstrate(directory, cli):
         assert archive['replayable'], archive.get('reason')
         return observed, archive
 
-    app, _ = application(settings)
-    async with TestClient(TestServer(app)) as client:
+    async def submit_mixed(client, app, sample):
+        # The original DAG's Agent calls the deployed child. Its actual admitted
+        # task supplies the investigation and replay archive when the node fails.
+        children = []
+
+        class ChildModel(SampleReader):
+            async def _agenerate(self, messages, **kwargs):
+                child, archive = await submit(client, app, {**sample, 'inputs': {'text': messages[-1].content}})
+                children.append((child, archive))
+                if child.status != 'succeeded':
+                    raise ValueError('child sample failed')
+                return ChatResult(generations=[ChatGeneration(message=AIMessage(content=json.dumps(child.result)))])
+
+        policies = RuntimePolicies(config_dir=source / 'config', model_factory=lambda _: ChildModel())
+        async with open_runtime([mixed_topic()], directory / 'mixed-state', RuntimeLimits(2, 2), policies) as runtime:
+            handle = await runtime.submit('sample-check', {'text': json.dumps({'sample': sample['inputs']['text']})})
+            outer = await runtime.wait(handle.task_id)
+        (child, archive), = children
+        assert outer.status == child.status
+        if child.status == 'succeeded':
+            assert outer.result == {'accepted': True, 'answer': json.dumps(child.result)}
+        else:
+            assert outer.failure['node_key'] == 'process'
+        return child, archive, outer.task_id
+
+    async def prepare_round(client, app, cases, previous, replacement):
         rows, responses, criteria = [], {}, {}
-        for sample in samples:
-            observed, archive = await submit(client, app, sample)
+        mixed_ids = []
+        for sample in cases:
+            observed, archive, outer_id = await submit_mixed(client, app, sample)
+            mixed_ids.append(outer_id)
             assert observed.status == sample['baseline_status']
             rows.append(dict(case=sample['case'], baseline_status=observed.status, archive=archive))
-            for mode in ('strict', 'fallback'):
+            for mode in (previous, replacement):
                 prompt = mode + ' ' + sample['inputs']['text']
                 responses[prompt] = json.dumps(answer(prompt))
-            criteria[sample['case']] = answer('fallback ' + sample['inputs']['text'])
+            criteria[sample['case']] = answer(replacement + ' ' + sample['inputs']['text'])
         failed = rows[0]['archive']
         audit = directory / 'inspections'
         async with open_inspector(state / 'data', audit,
-                                  policies=RuntimePolicies(model_factory=lambda _: SampleReader())) as inspector:
+                                  policies=RuntimePolicies(model_factory=lambda _: SampleReader(
+                                      previous=previous, replacement=replacement))) as inspector:
             await inspector.consume()
-        investigation, = await InspectionReader(audit).investigations()
+        investigation, = await InspectionReader(audit).investigations(failed['task_id'])
         assert investigation['trigger']['task_id'] == failed['task_id']
-        with edit_model() as endpoint:
-            args = SimpleNamespace(investigation=write_json(directory, 'investigation.json', investigation),
-                                   replay=write_json(directory, 'authorized.json', failed), repo=source,
+        evidence = directory / replacement
+        evidence.mkdir()
+        with edit_model(previous, replacement) as endpoint:
+            args = SimpleNamespace(investigation=write_json(evidence, 'investigation.json', investigation),
+                                   replay=write_json(evidence, 'authorized.json', failed), repo=protected,
                                    state=directory / 'repair-state', pi_cli=cli, endpoint=endpoint, model='fixture',
                                    allow=[TOPIC_PATH], archive_prefix='config', timeout=120, max_attempts=1)
             receipt = await repair(args)
         assert receipt['status'] == 'candidate', receipt.get('reason')
-        git(protected, 'fetch', receipt['repository'], 'refs/heads/candidate:refs/heads/improvement')
+        git(protected, 'fetch', receipt['repository'], 'refs/heads/candidate:refs/heads/' + replacement)
         publication = await prepare(SimpleNamespace(
-            state_dir=state, repo=protected, repair=write_json(directory, 'repair.json', receipt),
+            state_dir=state, repo=protected, repair=write_json(evidence, 'repair.json', receipt),
             investigation=args.investigation, topic_path=TOPIC_PATH,
-            samples=write_json(directory, 'samples.json', rows), criteria=write_json(directory, 'criteria.json', criteria),
-            responses=write_json(directory, 'responses.json', {'reader': responses})))
+            samples=write_json(evidence, 'samples.json', rows), criteria=write_json(evidence, 'criteria.json', criteria),
+            responses=write_json(evidence, 'responses.json', {'reader': responses})))
         assert publication['status'] == 'awaiting_merge', publication
         release_id = publication['release_id']
         with locked_record(state, release_id) as path:
             record = read_record(path)
-            (directory / 'review.md').write_text(review_text(record), encoding='utf-8')
+            (evidence / 'review.md').write_text(review_text(record), encoding='utf-8')
+        return record, failed, criteria, mixed_ids
+
+    def merge(record):
+        tip = git(protected, 'commit-tree', record['candidate_tree'], '-p', record['baseline'],
+                  '-m', 'Review accepted in isolated repository').decode().strip()
+        git(protected, 'update-ref', 'refs/heads/main', tip, record['baseline'])
+        return tip
+
+    app, _ = application(settings)
+    async with TestClient(TestServer(app)) as client:
+        record, failed, criteria, mixed_ids = await prepare_round(client, app, samples, 'strict', 'fallback')
+        release_id = record['release_id']
         route = '/admin/releases/' + release_id + '/apply'
         pending = await (await client.post(route, headers=headers)).json()
         assert pending['reason'] == 'awaiting_merge'
         before, previous = await submit(client, app, samples[0])
         assert before.status == 'failed' and previous['execution_version'] == failed['execution_version']
         # Simulate the developer's squash merge only in the example's private protected repo.
-        tip = git(protected, 'commit-tree', record['candidate_tree'], '-p', receipt['baseline'],
-                  '-m', 'Review accepted in isolated repository').decode().strip()
-        git(protected, 'update-ref', 'refs/heads/main', tip, receipt['baseline'])
+        tip = merge(record)
         # Inject a real reload failure without damaging the last accepted config on disk.
         settings.write_text(settings.read_text(encoding='utf-8') + 'port=8766\n', encoding='utf-8')
         denied = await (await client.post(route, headers=headers)).json()
@@ -215,12 +257,27 @@ async def demonstrate(directory, cli):
         assert historical == recovered
     app, _ = application(settings)
     async with TestClient(TestServer(app)) as client:
-        fresh, restored = await submit(client, app, samples[0])
+        fresh, restored, fixed_mixed_id = await submit_mixed(client, app, samples[0])
         assert fresh.result == first.result and restored['execution_version'] == new['execution_version']
+        assert restored['definition']['config_revision'] == tip and restored['code'] == failed['code']
+        blank = {**samples[0], 'case': 'blank-sample', 'inputs': {'text': '{"sample":" "}'}}
+        second, _, expected, _ = await prepare_round(client, app, [blank, samples[1]], 'fallback', 'normalize')
+        assert second['baseline'] == tip
+        tip2 = merge(second)
+        second_route = '/admin/releases/' + second['release_id'] + '/apply'
+        applied2 = await (await client.post(second_route, headers=headers)).json()
+        assert applied2['status'] == 'active', applied2
+    app, _ = application(settings)
+    async with TestClient(TestServer(app)) as client:
+        last, final_archive, _ = await submit_mixed(client, app, blank)
+        assert last.result == expected['blank-sample'] and final_archive['definition']['config_revision'] == tip2
+        assert final_archive['code'] == failed['code']
+        assert await (await client.get(f"/tasks/{first.task_id}/replay", headers=headers)).json() == new
     print(json.dumps(dict(**applied, original_task=failed['task_id'], first_new_task=first.task_id,
                           cases=[(r['case'], r['baseline']['passed'], r['candidate']['passed'])
                                  for r in record['replay']['samples']], failed_reload=denied['reason'],
-                          restart_verified=True, duplicate_verified=True), indent=2))
+                          mixed_original=mixed_ids[0], mixed_fixed=fixed_mixed_id,
+                          second_release=applied2, restart_verified=True, duplicate_verified=True), indent=2))
 
 
 def run(directory, cli):
@@ -241,6 +298,7 @@ def run(directory, cli):
     agent.mkdir(parents=True)
     (agent / 'config.toml').write_text('[model]\nref="examples.release_iteration:SampleReader"\n', encoding='utf-8')
     (agent / 'SOUL.md').write_text('Read a neutral sample.', encoding='utf-8')
+    shutil.copytree(agent, source / 'config/agents/shipping')
     inspector = source / 'config/inspection/agents/inspector'
     inspector.mkdir(parents=True)
     shutil.copyfile(agent / 'config.toml', inspector / 'config.toml')

@@ -3,6 +3,7 @@ import asyncio
 from hashlib import sha256
 import json
 from pathlib import Path
+import shutil
 import subprocess
 from types import SimpleNamespace
 import tomllib
@@ -31,7 +32,7 @@ def publication(tmp_path):
     base, repo = data['baseline'], data['repo']
     git(repo, 'update-ref', 'refs/heads/main', base)
     rows = json.loads(data['samples'].read_bytes())
-    definition = {'format': 2, 'topic': 'sample-check', 'revision': base,
+    definition = {'format': 2, 'topic': 'sample-check', 'revision': base, 'config_dir': 'config',
                   'source': {'kind': 'toml', 'ref': TOPIC_PATH},
                   'files': {TOPIC_PATH: tomllib.loads(TOPIC.replace('MODE', 'strict'))}}
     version = sha256(json.dumps(definition, separators=(',', ':')).encode()).hexdigest()
@@ -53,6 +54,10 @@ def publication(tmp_path):
 
 def test_review_is_bound_to_investigation_and_replay(publication):
     args = publication
+    args.topic_path = 'fixtures/topics/sample-check.toml'
+    with pytest.raises(ReleaseError, match='topic_path_mismatch'):
+        asyncio.run(prepare(args))
+    args.topic_path = ''
     first = asyncio.run(prepare(args))
     assert first['status'] == 'awaiting_merge'
     assert asyncio.run(prepare(args)) == first
@@ -76,7 +81,7 @@ def test_refused_or_stale_releases_do_not_publish(publication, tmp_path):
     with locked_record(args.state_dir, result['release_id']) as path:
         record = read_record(path)
         snapshot = SimpleNamespace(replay_versions={'sample-check': {'execution_version': record['execution_version']}})
-        settings = SimpleNamespace(config_dir=tmp_path / 'production')
+        settings = SimpleNamespace(config_dir=tmp_path / 'production', release_config_root='config')
         target = settings.config_dir / 'topics/sample-check.toml'
         target.parent.mkdir(parents=True)
         target.write_bytes(b'locally changed')
@@ -118,15 +123,29 @@ def test_failed_replay_and_package_handoff(publication):
     assert asyncio.run(prepare(args))['status'] == 'upgrade_required'
 
 
+def test_publish_rejects_another_git_config_root(publication):
+    args = publication
+    rows = json.loads(args.samples.read_bytes())
+    archive = rows[0]['archive']
+    archive['definition']['git_topic_path'] = 'stage/topics/sample-check.toml'
+    archive['execution_version'] = sha256(json.dumps(archive['definition'], separators=(',', ':')).encode()).hexdigest()
+    repair = json.loads(args.repair.read_bytes())
+    repair['execution_version'] = archive['execution_version']
+    put(args.samples, rows)
+    put(args.repair, repair)
+    with pytest.raises(ReleaseError, match='topic_path_mismatch'):
+        asyncio.run(prepare(args))
+
+
 def test_http_publish_io_failure_and_lost_acknowledgement(instance, tmp_path, monkeypatch):
     config, settings = instance
     target = config / 'topics/draft-review.toml'
     repo = tmp_path / 'protected'
     repo.mkdir()
     git(repo, 'init', '-b', 'main')
-    name = 'topics/draft-review.toml'
+    name = 'config/topics/draft-review.toml'
     tracked = repo / name
-    tracked.parent.mkdir()
+    tracked.parent.mkdir(parents=True)
     old = target.read_bytes()
     tracked.write_bytes(old)
     git(repo, 'add', '.')
@@ -150,6 +169,27 @@ def test_http_publish_io_failure_and_lost_acknowledgement(instance, tmp_path, mo
             with locked_record(state, release_id, create=True) as path:
                 save_json(path, record)
             assert (await client.post(route, headers={'Origin': str(client.make_url(''))})).status == 403
+            with locked_record(state, release_id) as path:
+                save_json(path, {**record, 'topic_path': 'stage/topics/draft-review.toml'})
+            assert (await (await client.post(route, headers=AUTH)).json())['reason'] == 'topic_path_mismatch'
+            with locked_record(state, release_id) as path:
+                save_json(path, record)
+            text = settings.read_text(encoding='utf-8')
+            shutil.copytree(config, tmp_path / 'next-config')
+            settings.write_text(text.replace('config_dir="config"', 'config_dir="next-config"'), encoding='utf-8')
+            assert 'config_dir' in (await (await client.post('/admin/reload', headers=AUTH)).json())['restart_required']
+            assert (await (await client.post(route, headers=AUTH)).json())['reason'] == 'service_restart_required'
+            assert target.read_bytes() == (tmp_path / 'next-config/topics/draft-review.toml').read_bytes() == old
+            settings.write_text(text, encoding='utf-8')
+            assert (await (await client.post('/admin/reload', headers=AUTH)).json())['reloaded']
+            def bad_factory(*_):
+                raise RuntimeError('private factory diagnostics')
+            with monkeypatch.context() as patch:
+                patch.setattr('task_service.registry._load_workflow_definitions', bad_factory)
+                response = await client.post(route, headers=AUTH)
+                assert response.status == 409 and (await response.json())['reason'] == 'reload_failed'
+                with locked_record(state, release_id) as path:
+                    assert read_record(path)['reason'] == 'reload_failed'
             replace = Path.replace
 
             def fail_commit(staged, destination):
@@ -175,15 +215,20 @@ def test_http_publish_io_failure_and_lost_acknowledgement(instance, tmp_path, mo
             # Re-create the durable state after a crash between file replacement and saving the receipt.
             with locked_record(state, release_id) as path:
                 save_json(path, intent)
+            git(repo, 'commit', '--allow-empty', '-m', 'Subsequent main update')
         app, _ = application(settings)
         async with TestClient(TestServer(app)) as client:
             assert await (await client.post(route, headers=AUTH)).json() == active
             assert (await (await client.get('/topics', headers=AUTH)).json())['revision'] == 1
-            assert (await app[RUNTIME].wait(await admit(client, body))).result == {'answer': 'review:fixed:amber'}
+            new_task = await admit(client, body)
+            assert (await app[RUNTIME].wait(new_task)).result == {'answer': 'review:fixed:amber'}
+            restored = await receipt(client, new_task)
+            assert restored['definition']['config_revision'] == head
+            assert restored['code']['revision'] == initial['code']['revision']
     asyncio.run(scenario())
 
 
-@pytest.mark.parametrize('decision', ['MERGED', 'CLOSED'])
+@pytest.mark.parametrize('decision', ['MERGED', 'CLOSED', 'AMENDED', 'ADVANCED'])
 def test_follow_exact_pr_to_decision(publication, monkeypatch, decision):
     args = publication
     prepared = asyncio.run(prepare(args))
@@ -192,15 +237,23 @@ def test_follow_exact_pr_to_decision(publication, monkeypatch, decision):
     remote = args.repo.parent / 'upstream.git'
     git(args.repo, 'clone', '--bare', '--no-local', '.', str(remote))
     git(remote, 'update-ref', 'refs/heads/main', candidate)
-    git(args.repo, 'remote', 'set-url', 'origin', str(remote))
+    git(args.repo, 'remote', 'set-url', 'origin', 'git@github.com:example/topic.git')
+    if decision == 'ADVANCED':
+        later = git(remote, 'commit-tree', candidate + '^{tree}', '-p', candidate, '-m', 'Next merge').decode().strip()
+        git(remote, 'update-ref', 'refs/heads/main', later)
     states = iter(['OPEN', decision])
     real_run = subprocess.run
 
     def local_github(command, **kwargs):
+        if command[:4] == ['git', '-C', str(args.repo), 'fetch']:
+            command = [str(remote) if token == 'origin' else token for token in command]
         if command[0] != 'gh':
             return real_run(command, **kwargs)
         assert command[1:4] == ['pr', 'view', args.pr]
-        return SimpleNamespace(stdout=json.dumps(dict(state=next(states), headRefOid=candidate, baseRefName='main',
+        event = next(states)
+        state = {'AMENDED': 'OPEN', 'ADVANCED': 'MERGED'}.get(event, event)
+        return SimpleNamespace(stdout=json.dumps(dict(url=args.pr, state=state, baseRefName='main',
+                                                      headRefOid='a'*40 if event == 'AMENDED' else candidate,
                                                       mergeCommit={'oid': candidate})))
 
     def wait_for_decision(_):
@@ -220,5 +273,14 @@ def test_follow_exact_pr_to_decision(publication, monkeypatch, decision):
     monkeypatch.setattr(subprocess, 'run', local_github)
     monkeypatch.setattr(publisher, 'sleep', wait_for_decision)
     monkeypatch.setattr(publisher, 'deliver', deliver)
+    args.pr = 'https://github.com/different/topic/pull/1'
+    with pytest.raises(ReleaseError, match='review_repository_mismatch'):
+        publisher.follow(args)
+    args.pr = 'https://github.com/example/topic/pull/1'
     result = publisher.follow(args)
-    assert result['status'] == ('delivered' if decision == 'MERGED' else 'rejected')
+    assert result['status'] == {'MERGED': 'delivered', 'CLOSED': 'rejected'}.get(decision, 'stale')
+    if result['status'] == 'stale':
+        with locked_record(args.state_dir, args.id) as path:
+            assert read_record(path)['reason'] == result['reason']
+        if decision == 'ADVANCED':
+            assert result['observed_merge'] == candidate

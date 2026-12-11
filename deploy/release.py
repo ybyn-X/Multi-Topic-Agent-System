@@ -35,9 +35,12 @@ async def prepare(args):
                   candidate_tree=object_id(repo, head + '^{tree}'), investigation_id=repair['investigation_id'],
                   trigger=repair['trigger'], evidence_seqs=repair['evidence_seqs'],
                   execution_version=repair['execution_version'], paths=paths)
-    topic_path = args.topic_path
+    topic_path = paths[0]
     check_scope(paths)
-    if (paths != [topic_path] or PurePosixPath(topic_path).parent.name != 'topics'
+    single_topic = len(paths) == 1 and PurePosixPath(topic_path).parent.name == 'topics'
+    if single_topic and args.topic_path and args.topic_path != topic_path:
+        raise ReleaseError('topic_path_mismatch')
+    if (not single_topic
             or not topic_path.endswith('.toml') or not repair.get('execution_version')
             or any(not git_bytes(repo, 'ls-tree', revision, '--', topic_path).startswith(b'100644 blob ')
                    for revision in (base, head))):
@@ -58,9 +61,14 @@ async def prepare(args):
         if (request['investigation_id'] != repair['investigation_id'] or request['conclusion']['trigger'] != trigger
                 or request['conclusion']['evidence_seqs'] != repair['evidence_seqs']
                 or request['baseline'] != base or request['execution_version'] != record['execution_version']
-                or request['sample_ref'] != repair['sample_ref']
-                or PurePosixPath(definition['source']['ref']).name != PurePosixPath(topic_path).name):
+                or request['sample_ref'] != repair['sample_ref']):
             raise ReleaseError('investigation_material_mismatch')
+        relative = PurePosixPath(definition['source']['ref']).relative_to(definition['config_dir'])
+        mapped = definition.get('git_topic_path', (PurePosixPath('config') / relative).as_posix())
+        if (definition['source']['kind'] != 'toml' or len(relative.parts) != 2 or relative.parts[0] != 'topics'
+                or mapped != topic_path
+                or PurePosixPath(mapped).parts[-2:] != relative.parts):
+            raise ReleaseError('topic_path_mismatch')
         record['conclusion'] = {k: request['conclusion'][k] for k in ('reason', 'expected_behavior')}
         result = await compare(repo=repo, baseline=base, candidate=head, topic_path=topic_path,
                                samples=args.samples, criteria=args.criteria, responses=args.responses)
@@ -124,22 +132,34 @@ def deliver(port, release_id):
         return json.load(response)
 
 
+def github_origin(repo):
+    url = git_bytes(repo, 'config', '--get', 'remote.origin.url').decode().strip().rstrip('/')
+    match = re.fullmatch(r'(?:https://github\.com/|ssh://git@github\.com/|git@github\.com:)([\w.-]+/[\w.-]+)',
+                         url, re.IGNORECASE)
+    if not match:
+        raise ReleaseError('expected_github_origin')
+    return match[1].removesuffix('.git').casefold()
+
+
 def follow(args):
     """Run on the publisher. Only the developer's decision on this PR may advance delivery."""
-    if not re.fullmatch(r'https://github\.com/[\w.-]+/[\w.-]+/pull/[1-9][0-9]*', args.pr):
+    identity = re.fullmatch(r'https://github\.com/([\w.-]+/[\w.-]+)/pull/[1-9][0-9]*', args.pr)
+    if not identity:
         raise ReleaseError('expected_github_pr_url')
     while True:
         with locked_record(args.state_dir, args.id) as path:
             record = read_record(path)
             if record.get('pull_request', args.pr) != args.pr:
                 raise ReleaseError('different_review_pr')
+            if github_origin(record['repo']) != identity[1].casefold():
+                raise ReleaseError('review_repository_mismatch')
             if record['status'] not in ('awaiting_merge', 'merged'):
                 return public_receipt(record)
-        view = subprocess.run(['gh', 'pr', 'view', args.pr, '--json', 'state,headRefOid,baseRefName,mergeCommit'],
+        view = subprocess.run(['gh', 'pr', 'view', args.pr, '--json', 'url,state,headRefOid,baseRefName,mergeCommit'],
                               check=True, capture_output=True, timeout=30)
         pr = json.loads(view.stdout)
-        if pr['headRefOid'] != record['candidate'] or pr['baseRefName'] != 'main':
-            raise ReleaseError('review_pr_changed')
+        if pr['url'].casefold() != args.pr.casefold():
+            raise ReleaseError('review_repository_mismatch')
         with locked_record(args.state_dir, args.id) as path:
             record = read_record(path)
             if record.get('pull_request', args.pr) != args.pr:
@@ -153,16 +173,29 @@ def follow(args):
                 record.update(status='rejected', reason='developer_declined')
                 save_json(path, record)
                 return public_receipt(record)
+            if pr['headRefOid'] != record['candidate'] or pr['baseRefName'] != 'main':
+                record.update(status='stale', reason='review_pr_changed')
+                if pr.get('mergeCommit'):
+                    record['observed_merge'] = pr['mergeCommit']['oid']
+                save_json(path, record)
+                return public_receipt(record)
         if pr['state'] == 'MERGED':
             subprocess.run(['git', '-C', record['repo'], 'fetch', '--no-tags', '--no-recurse-submodules',
                             'origin', 'refs/heads/main:refs/heads/main'], check=True, capture_output=True, timeout=120)
-            if object_id(record['repo'], 'refs/heads/main^{commit}') != pr['mergeCommit']['oid']:
-                raise ReleaseError('review_merge_is_not_main_tip')
             with locked_record(args.state_dir, args.id) as path:
                 record = read_record(path)
                 if record['status'] not in ('awaiting_merge', 'merged'):
                     return public_receipt(record)
-                record['confirmed_merge'] = pr['mergeCommit']['oid']
+                merge = pr['mergeCommit']['oid']
+                record['observed_merge'] = merge
+                if object_id(record['repo'], 'refs/heads/main^{commit}') != merge:
+                    record['reason'] = 'review_merge_is_not_main_tip'
+                    if not record.get('prepared_version'):
+                        record['status'] = 'stale'
+                        save_json(path, record)
+                        return public_receipt(record)
+                else:
+                    record['confirmed_merge'] = merge
                 save_json(path, record)
             return deliver(args.port, args.id)
         if pr['state'] != 'OPEN':
