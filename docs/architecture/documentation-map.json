@@ -37,6 +37,18 @@
       ]
     },
     {
+      "id": "candidate-replay",
+      "sources": [
+        "task_service/replay_compare.py",
+        "task_service/replay_environment.py",
+        "examples/compare_replays.py",
+        "tests/test_service_replay_compare.py"
+      ],
+      "documents": [
+        "docs/specs/deployment.md"
+      ]
+    },
+    {
       "id": "declarative-topics",
       "sources": [
         "task_service/registry.py",

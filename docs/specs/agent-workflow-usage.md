@@ -106,6 +106,8 @@ print(result["messages"][-1].content)
 
 接入查询界面时，先用 task_id 调 get 取得当前快照，需要等待完成时用 wait；读取事件时按事件规范 EVENT-001 传入视图和游标。字段、错误以及 pending 评估的含义以规范为准。
 
+运行 `python -m examples.compare_replays` 可看到同一组授权样本如何检出修复和回归，并核对参照实例的任务、产物与外部写次数。自有候选的命令、判据和退出码见[候选与基线对照回放](deployment.md#候选与基线对照回放)。
+
 ## 5. 显式续接单 Agent 的消息
 
 多轮调用由调用方保存上一轮状态，再显式传入；不依赖框架 checkpointer 或隐式 thread_id 缓存。适用范围与隔离责任见组装规范 AGENT-004：
