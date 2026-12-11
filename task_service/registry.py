@@ -72,11 +72,15 @@ def _node_adapters(template, history_binding, fields):
 
 def _load_topic(path):
     """Translate an explicit TOML graph into the existing runtime declarations."""
-    raw = tomllib.loads(path.read_text(encoding="utf-8-sig"))
+    return load_topic_declaration(path.stem, tomllib.loads(path.read_text(encoding="utf-8-sig")))
+
+
+def load_topic_declaration(default_name, raw):
+    """Compile a parsed declarative Topic without importing versions of user code."""
     required = {"input_fields", "result_node", "nodes", "edges"}
     if not required <= raw.keys() or raw.keys() - required - {"topic"}:
         raise ValueError("Topic requires input_fields, result_node, nodes and edges")
-    topic = _required_text(raw.get("topic", path.stem), "topic")
+    topic = _required_text(raw.get("topic", default_name), "topic")
     type_names = {"str": str, "list": list, "dict": dict, "int": int, "float": float, "bool": bool}
     declared_inputs = raw["input_fields"]
     if not isinstance(declared_inputs, dict) or any(
