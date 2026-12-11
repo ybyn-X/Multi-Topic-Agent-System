@@ -17,7 +17,7 @@
 
 ### 运行时刷新主题
 
-`runtime.sync_topics(definitions, *, config_dir=None)` 同步校验并替换整个主题集合，`runtime.topics` 返回当前名称的有序元组。先完成全部图编译与 Agent 声明校验，再在锁内一次发布；重复主题、无效图或 Agent 声明使整个调用失败，旧集合保持不变。空集合表示暂停所有主题的新受理。关闭后的刷新抛出 `RUNTIME_CLOSED`。
+`runtime.sync_topics(definitions, *, config_dir=None, before_publish=None)` 同步校验并替换整个主题集合，`runtime.topics` 返回当前名称的有序元组。完成全部图编译与 Agent 声明校验后，运行器在注册锁内调用可选的同步 `before_publish()`，随后替换集合。回调适合提交已经准备好的本机文件；校验或回调抛错时，新提交继续使用原注册。空集合表示暂停所有主题的新受理。关闭后的刷新抛出 `RUNTIME_CLOSED`。
 
 刷新可从其他线程调用，提交与执行仍在宿主所属事件循环进行。一次提交捕获完整的主题版本；已经进入受理的任务及在途节点保留原图、Agent 声明和程序名称对应的实现，不受替换或删除影响。删除的主题对后续提交返回 `UNKNOWN_TOPIC`，原任务仍可正常查询和等待。
 

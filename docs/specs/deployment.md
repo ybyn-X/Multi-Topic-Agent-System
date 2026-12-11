@@ -183,6 +183,7 @@ WebSocket 断开不终止进程；运行期间始终缓冲最近 256 Ki 字符�
 | Agent config.toml、SOUL.md、引用的 SKILL.md、defaults.toml；新增或移除 Agent 目录 | 成功重载后供新任务使用；删除被 Topic 引用的 Agent 时须同步更新该 Topic，否则拒绝重载 |
 | service.toml 的 default_topic；config_dir/topics/*.toml | 成功重载后更换默认主题和声明式 DAG；坏 Topic 或未知默认主题拒绝整次重载 |
 | port、state_dir、config_dir、ui_dist_dir、io_active_limit、io_queue_limit | 仅启动时生效；合法修改会在成功重载响应的 restart_required 中列出，当前监听、路径、静态目录与限额保持原值，config_dir 仍扫描启动时的目录 |
+| release_config_root | 仓库中与实例 `config_dir` 对应的 Git 相对目录，默认 `config`。若仓库根目录直接包含 `topics/`，填写 `.`。修改后需重启 |
 | task_timeout_seconds、node_timeout_seconds、recursion_limit、max_tokens | 可选，仅启动时生效。两项超时填写有限正秒数，步数和 Token 上限填写正整数。省略时使用框架默认步数，关闭自定义时限和预算。成功重载会在 restart_required 中列出发生变化的字段 |
 | 写宿主锁与 SQLite 路径 | 由启动时的 state_dir 派生，不在重载中迁移或重开 |
 | config_dir/routes.toml 或 service.toml 的 routes_file 指定文件 | 成功重载后切换规则；routes_file 本身可热重载，省略时仍使用启动 config_dir 下的 routes.toml |
@@ -203,6 +204,63 @@ Invoke-RestMethod "$base/topics" -Headers $headers
 `POST /tasks` 支持下文的显式与规则路由。Python 宿主可通过 `runtime.submit(topic, ...)` 提交任意已注册主题。[部署回归测试](../../tests/test_deployment.py)覆盖发现、新增和移除 Agent、在途版本隔离、坏配置保留旧版本、启动字段提示及错误响应不泄露配置内容。
 
 多节点工作流可通过 `service.toml` 的 `workflow_modules`（受信 Python 模块声明）注册；成功注册的多节点主题自动纳入 `GET /topics`、`GET /status`、`POST /tasks`（显式与规则路由）与 `GET /topics/{topic}/graph`，严禁客户端请求传入模块路径。[多节点工作流注册回归测试](../../tests/test_service_workflows.py)覆盖模块配置校验、多节点条件分支执行、热重载与启动冲突/异常隔离。
+
+### 合并改进 PR 后启用配置
+
+发布者使用实例的服务账号，在受信源码目录中运行 `python -m deploy.release`。宿主使用显式指定的实例 `config_dir`，与软件包、Git 检出目录分开。发布者维护一个本机裸仓库，其 `refs/heads/main` 只从经过开发者合并门禁的远端主线快进。修复进程只交出隔离候选，发布用的 Git 库、实例状态目录和服务令牌由发布者控制。准备回放和发送合并通知均可由部署作业执行。
+
+下例中的 `$publisherRepo` 是该裸库，`$state` 是运行实例的 `state_dir`。先从受保护远端同步主线，再把修复端的候选导入独立分支。若本地已有仓库，核实其 `origin` 指向预期项目。首次准备时主线必须仍在调查基线。
+
+```powershell
+$repair = Get-Content -Raw repair.json | ConvertFrom-Json
+$branch = "improve/$($repair.candidate)"
+git -C $publisherRepo fetch origin 'refs/heads/main:refs/heads/main'
+if ($LASTEXITCODE) { throw '同步发布主线失败' }
+git -C $publisherRepo fetch --no-tags $repair.repository "$($repair.candidate):refs/heads/$branch"
+if ($LASTEXITCODE) { throw '读取修复候选失败' }
+$release = python -m deploy.release prepare --state-dir $state --repo $publisherRepo --repair repair.json --investigation inspection.json --samples samples.json --criteria criteria.json --responses responses.json | ConvertFrom-Json
+if ($LASTEXITCODE -or $release.status -ne 'awaiting_merge') { throw '请查阅回放结果或升级交接' }
+$id = $release.release_id
+python -m deploy.release review --state-dir $state --id $id --output review.md
+if ($LASTEXITCODE) { throw '生成评审正文失败' }
+git -C $publisherRepo push origin "refs/heads/$branch"
+if ($LASTEXITCODE) { throw '推送改进分支失败' }
+$pr = gh pr create --repo $githubRepo --base main --head $branch --title '修复样本缺失时的处理' --body-file review.md
+if ($LASTEXITCODE) { throw '创建改进 PR 失败' }
+python -m deploy.release follow --state-dir $state --id $id --pr $pr --port 8765
+```
+
+`$githubRepo` 为该项目的 `OWNER/REPO`。PR 正文包含原调查结论与证据序号、两个提交、真实 Git 差异及逐例回放结论。请以适合该仓库读者查阅的调查与差异生成正文。发布者自行重跑[对照回放](#候选与基线对照回放)；其中原失败或被退回的一行须在 `archive` 中提供同一任务的受权导出。判据、样本或调查错配会阻止复用已有审核。可热载范围为现有普通声明式 Topic TOML 的单文件内容修改。软件包、程序、需重启的设置及其他范围返回 `upgrade_required`，交给[安装](#deploy-001-安装指定提交)与重启流程。
+
+`prepare` 从唯一变更推导 Topic 的完整 Git 路径，并与原任务归档的 `git_topic_path` 核对。旧归档按默认仓内根 `config` 解析。可用 `--topic-path` 显式核对路径，填错可更正重试。宿主独立核对 `release_config_root/topics/<文件名>.toml`，只将对应文件映射到实例的 `config_dir/topics/`。
+
+`follow` 在本机使用已登录的 GitHub CLI 每 15 秒读取指定 PR。它核对受信裸库的 GitHub `origin` 所属仓库和 GitHub 返回的 PR URL，再记录开发者决定。关闭未合并的 PR 会记录拒绝。合并后发布者拉取受保护主线，核对候选提交、目标分支和合并提交，向指定端口投递发布号。环境提供接收实例的 `TASK_API_TOKEN`。进程中断或暂时无法连接时可重跑同一命令。宿主另行核对固定基线的后继提交与整棵 Git 树，因此支持 squash 合并。
+
+已有受信合并事件作业也可使用下列一次性投递命令。未使用 `follow` 的部署以受保护主线为合并依据，作业应只在目标 PR 合并时投递；拒绝事件可调用 `python -m deploy.release reject --state-dir $state --id $id`。使用了 `follow` 的记录还须带有该 PR 的合并确认。
+
+```powershell
+git -C $publisherRepo fetch origin 'refs/heads/main:refs/heads/main'
+if ($LASTEXITCODE) { throw '同步发布主线失败' }
+python -m deploy.release apply --port 8765 --id $id
+python -m deploy.release status --state-dir $state --id $id
+```
+
+`apply` 调用 `POST /admin/releases/{release_id}/apply`，需要显式 Bearer。宿主按发布号取得私有记录，核对主线内容、在用 Topic 执行版本、磁盘配置与启动设置。有未加载的部署设置时返回 `service_settings_changed`。普通重载已提示待重启字段时，发布返回 `service_restart_required`。完成重启并核实实例基线后可重送。整份候选配置通过注册校验后，宿主将新旧配置提交与目标文件摘要记入 `state_dir/releases/config-source.json`，原子替换单个 TOML，并让随后受理的任务捕获新版本。重启或普通重载时按磁盘文件恢复配置来源。
+
+| 回执 | 含义与处理 |
+| --- | --- |
+| `awaiting_merge` | 发布者已生成评审材料。主线仍在基线时继续等待；`reason=main_content_mismatch` 时核对主线差异 |
+| `rejected`、`replay_failed`、`upgrade_required` | 分别记录人工拒绝、回放失败或交给安装流程；实例继续使用当前版本 |
+| `stale` | 已审 PR 改推或更换目标分支时记录 `review_pr_changed`。首次投递前主线已越过合并提交时记录 `review_merge_is_not_main_tip`。已观察到的合并提交保存在 `observed_merge`。以新基线重新准备评审 |
+| `merged` | 已核实 `merged_revision`。工厂重建或文件替换抛出异常时，接口返回 HTTP 409 并保存脱敏的 `reload_failed`。可按 `reason` 排查后重送。如果文件已生效而最终回执丢失，宿主核对原合并提交、当前执行版本与实际文件字节后补齐回执，主线随后前移也可恢复 |
+| `active` | 发布成功；`execution_version` 为原版本，`activated_version` 为发布时生效的新版本。重复通知返回历史回执，不增加重载次数 |
+
+隔离验收运行 S6-01 的 `read → process → check` 混合工作流。中间 Agent 调用实例的声明式子 Topic，子任务失败时可用其任务号关联监察调查和授权回放。真实 pi 通过回环固定模型编辑候选，在临时 Git 库模拟开发者的 squash 合并。首轮修复缺少字段的样本，重启后用新任务的调查修复空白样本，两轮均对照正常样本。验收还核对在途任务、失败重送和重启后的历史归档。可加 `--directory` 指定新目录，分别从 `fallback/review.md` 和 `normalize/review.md` 查阅两轮评审材料。[可复跑示例](../../examples/release_iteration.py) · [拒绝及漂移回归](../../tests/test_service_release.py)
+
+```powershell
+$piCli = Join-Path (npm root -g) '@earendil-works/pi-coding-agent/dist/bundle/cli.js'
+python -m examples.release_iteration --pi-cli $piCli
+```
 
 ## DEPLOY-003 提交、查询和重启验收
 
@@ -239,6 +297,8 @@ $record | Select-Object task_id,status,result,failure
 记下成功任务号与结果。用 Ctrl+C 正常停止前台进程，保持 `service.toml` 和数据目录，使用相同启动命令重开，在第二个终端再次查询原任务。验收条件是任务号、成功状态和结果均与重启前一致。强制中断时已经完成的任务仍可查询，尚未完成的任务由新宿主标为 `interrupted`。本仓库的[部署回归测试](../../tests/test_deployment.py)用本机模型接口替身调用真实运费工具，涵盖鉴权、提交及跨进程读回。
 
 ### 受理版本与回放材料
+
+声明式 Topic 的新归档在 `definition.git_topic_path` 记录完整的仓内路径。热发布后，`definition.config_revision` 标识配置来源的合并提交，`definition.revision` 和 `code.revision` 标识运行任务的代码提交。后续调查以配置提交为修复与对照回放的基线。无单独配置提交的归档使用 `definition.revision`。历史任务按受理时的归档读取。
 
 每个 HTTP 任务的第一条 `task.accepted` 记录在受理时可确定的 `execution_version` 和材料引用。版本标识取自发行提交、所选 Topic 的声明、其使用的 Agent 配置、SOUL 与技能内容、工具声明顺序、程序与回调绑定、受支持的模型服务地址及执行限额。重启或重载相同内容可得到相同标识。`snapshot_id` 继续关联单次注册，供全景图匹配。
 

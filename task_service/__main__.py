@@ -21,6 +21,7 @@ from workflow_runtime.inspection_events import reject_quality
 from .observability import install_observability
 from .registry import prepare_snapshot
 from .replay import ReplayArchive
+from .release import ReleaseError, activate, config_revision, locked_record, public_receipt, read_record, save_json
 from .reload_boundary import read_settings, restart_required
 from .routing import RouteError, select_route
 from .static_ui import install_static_ui, is_api_path, resolve_ui_dist
@@ -35,6 +36,7 @@ BEARER = web.RequestKey("replay_bearer", bool)
 def application(settings_path, *, default_ui_dist=None):
     settings_path = settings_path.resolve(strict=True)
     settings = read_settings(settings_path)
+    loaded_settings = settings
     state_dir = settings.state_dir
     ui_root = resolve_ui_dist(settings.ui_dist_dir, default_ui_dist=default_ui_dist)
     if settings.ui_dist_dir is not None and ui_root is None:
@@ -64,6 +66,7 @@ def application(settings_path, *, default_ui_dist=None):
                 settings.config_dir, settings.default_topic, 1, lifetime,
                 routes_file=settings.routes_file, workflow_modules=settings.workflow_modules,
                 sensitive_values=policies.sensitive_values, replay=replay,
+                config_revision=config_revision(settings, replay.code),
             )
             async with open_runtime([], state_dir / "data", limits, policies) as runtime:
                 runtime.sync_topics(
@@ -242,7 +245,7 @@ def application(settings_path, *, default_ui_dist=None):
                                   "revision": snapshot.revision})
 
     async def reload_agents(request):
-        nonlocal snapshot, last_reload
+        nonlocal snapshot, last_reload, loaded_settings
         attempted_at = datetime.now(timezone.utc).isoformat()
         # No await between preparing, validating and publishing the pair. Requests
         # on this app's loop see either complete version; failures publish nothing.
@@ -256,6 +259,7 @@ def application(settings_path, *, default_ui_dist=None):
                     routes_file=candidate_settings.routes_file,
                     workflow_modules=candidate_settings.workflow_modules,
                     sensitive_values=policies.sensitive_values, replay=replay,
+                    config_revision=config_revision(settings, replay.code),
                 )
                 request.app[RUNTIME].sync_topics(
                     candidate.workflows,
@@ -269,10 +273,49 @@ def application(settings_path, *, default_ui_dist=None):
                                           "revision": snapshot.revision}, status=400)
             lifetime.enter_context(candidate_lifetime.pop_all())
             snapshot = candidate
+            loaded_settings = candidate_settings
             last_reload = {"at": attempted_at, "status": "succeeded"}
         return web.json_response({"reloaded": True, "agents": snapshot.names, "reload_at": snapshot.reload_at,
                                   "revision": snapshot.revision,
                                   "restart_required": restart_required(settings, candidate_settings)})
+
+    async def apply_release(request):
+        nonlocal snapshot, last_reload
+        if not request[BEARER]:
+            return web.json_response({"error": "RELEASE_BEARER_REQUIRED"}, status=403)
+        try:
+            with locked_record(state_dir, request.match_info['release_id']) as path:
+                record = read_record(path)
+                with ExitStack() as candidate_lifetime:
+                    def build(update):
+                        if read_settings(settings_path) != loaded_settings:
+                            raise ReleaseError('service_settings_changed')
+                        if restart_required(settings, loaded_settings):
+                            raise ReleaseError('service_restart_required')
+                        replay.reload_code()
+                        return prepare_snapshot(
+                            settings.config_dir, loaded_settings.default_topic, snapshot.revision + 1,
+                            candidate_lifetime, routes_file=loaded_settings.routes_file,
+                            workflow_modules=loaded_settings.workflow_modules,
+                            sensitive_values=policies.sensitive_values, replay=replay, topic_update=update,
+                            config_revision=record['merged_revision'])
+
+                    try:
+                        candidate = activate(path, record, snapshot=snapshot, settings=settings,
+                                             runtime=request.app[RUNTIME], build=build)
+                    except Exception as exc:
+                        record['reason'] = str(exc) if isinstance(exc, ReleaseError) else 'reload_failed'
+                        save_json(path, record)
+                        return web.json_response(public_receipt(record), status=409)
+                    if candidate is not snapshot:
+                        lifetime.enter_context(candidate_lifetime.pop_all())
+                        snapshot = candidate
+                        last_reload = {"at": candidate.reload_at, "status": "succeeded"}
+                    save_json(path, record)
+                    return web.json_response(public_receipt(record), status=200 if record['status'] == 'active' else 409)
+        except (OSError, ValueError) as exc:
+            reason = str(exc) if isinstance(exc, ReleaseError) else 'release_storage_unavailable'
+            return web.json_response({"error": reason}, status=404 if reason == 'unknown_release' else 400)
 
     def status_details():
         return {"agent_count": len(snapshot.agents), "topic_count": len(snapshot.topics),
@@ -287,7 +330,8 @@ def application(settings_path, *, default_ui_dist=None):
                     web.get("/tasks/{id}/replay", get_replay),
                     web.post("/tasks/{id}/rejections", reject),
                     web.get("/agents", get_agents), web.get("/topics", get_topics),
-                    web.post("/admin/reload", reload_agents)])
+                    web.post("/admin/reload", reload_agents),
+                    web.post("/admin/releases/{release_id}/apply", apply_release)])
     install_observability(app, RUNTIME, status_details, lambda: snapshot)
     install_terminal(app, state_dir / "terminals", token)
     if ui_root is not None:

@@ -67,7 +67,7 @@ def _read_json(path, label):
         raise Unverifiable(label + '_unavailable') from exc
 
 
-def _resolve_sample(row, baseline, declaration):
+def _resolve_sample(row, baseline, topic_path, declaration):
     """Bind an optional private GET /tasks/{id}/replay export to the exact declaration under test."""
     if not isinstance(row, dict) or 'archive' not in row:
         return row
@@ -79,7 +79,9 @@ def _resolve_sample(row, baseline, declaration):
         source = definition['source']
         encoded = json.dumps(definition, ensure_ascii=True, separators=(',', ':')).encode('ascii')
         if (definition['format'] != 2 or sha256(encoded).hexdigest() != archive['execution_version']
-                or archive['code']['revision'] != baseline or definition['revision'] != baseline
+                or archive['code']['revision'] != definition['revision']
+                or definition.get('config_revision', definition['revision']) != baseline
+                or definition.get('git_topic_path', topic_path) != topic_path
                 or definition['topic'] != archive['topic'] or source['kind'] != 'toml'
                 or digest(definition['files'][source['ref']]) != digest(declaration)):
             raise Unverifiable('archive_baseline_mismatch')
@@ -180,7 +182,7 @@ async def compare(*, repo, baseline, candidate, topic_path, samples, criteria, r
             raise Unverifiable('sample_unavailable')
         # Dict bindings retain insertion order when formatted in a production prompt.
         samples_ref = digest(samples, sort_keys=False)
-        samples = [_resolve_sample(row, before, versions[0][1]) for row in samples]
+        samples = [_resolve_sample(row, before, topic_path, versions[0][1]) for row in samples]
         _validate(samples, criteria, responses)
         environment = {'adapter': 'declarative-topic-recorded-responses-v1',
                        'code': environment_sources(), 'python': platform.python_version(),

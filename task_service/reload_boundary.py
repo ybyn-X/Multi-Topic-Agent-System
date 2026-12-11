@@ -11,6 +11,7 @@ SETTING_BOUNDARIES = {
     "workflow_modules": "reloadable",
     "port": "startup", "state_dir": "startup", "config_dir": "startup", "ui_dist_dir": "startup",
     "io_active_limit": "startup", "io_queue_limit": "startup",
+    "release_config_root": "startup",
     "task_timeout_seconds": "startup", "node_timeout_seconds": "startup",
     "recursion_limit": "startup", "max_tokens": "startup",
 }
@@ -37,6 +38,7 @@ class ServiceSettings:
     node_timeout_seconds: float | None = None
     recursion_limit: int | None = None
     max_tokens: int | None = None
+    release_config_root: str = 'config'
 
 
 def parse_workflow_module_ref(reference: str) -> tuple[str, str]:
@@ -71,6 +73,9 @@ def read_settings(path: Path) -> ServiceSettings:
             parse_workflow_module_ref(ref)
         values["workflow_modules"] = tuple(raw_modules)
     settings = ServiceSettings(**values)
+    if settings.release_config_root != '.':
+        from .repair import check_scope
+        check_scope([settings.release_config_root])
     if settings.default_topic is not None and (not isinstance(settings.default_topic, str) or not settings.default_topic.strip()):
         raise ValueError("Invalid default topic")
     if type(settings.port) is not int or not 1 <= settings.port <= 65535:

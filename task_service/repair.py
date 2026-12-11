@@ -55,8 +55,8 @@ def prepare(investigation, replay):
                 or not isinstance(replay.get('inputs'), dict) or not replay.get('execution_version')):
             raise ValueError('a matching authorized replay export is required')
         definition = replay['definition']
-        baseline = replay['code']['revision']
-        if definition.get('revision') != baseline or definition.get('topic') != trigger['topic']:
+        baseline = definition.get('config_revision', definition.get('revision'))
+        if definition.get('revision') != replay['code']['revision'] or definition.get('topic') != trigger['topic']:
             raise ValueError('inconsistent execution baseline')
         sample = replay['inputs']
     if not isinstance(baseline, str) or not re.fullmatch(r'(?:[a-f0-9]{40}|[a-f0-9]{64})', baseline):
