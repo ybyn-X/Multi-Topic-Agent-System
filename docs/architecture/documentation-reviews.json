@@ -1,4 +1,28 @@
 {
   "schema_version": 1,
-  "reviews": []
+  "reviews": [
+    {
+      "rule": "repository-automation",
+      "base": "ba98a8d98d53c74673f7c28aa0724fb7fe0a68a1",
+      "sources": {
+        "pyproject.toml": "640e6d9acb55d362b24da7688451a66a43f06c27b9ba505333d05e2b5d82ffa3"
+      },
+      "documents": {
+        "docs/architecture/repository-workflow.md": "7727ff8a70b8a84bdef744cf539db906066737986461f302fb89ca82501e6058"
+      },
+      "reason": "pyproject 仅将 repair_pi.mjs 加入现有 task_service 包资源；实建 wheel 包含入口、适配器和编辑扩展。未改变 CI 触发路径、测试矩阵、依赖或发布流程。"
+    },
+    {
+      "rule": "workflow-examples",
+      "base": "ba98a8d98d53c74673f7c28aa0724fb7fe0a68a1",
+      "sources": {
+        "examples/repair_candidate.py": "b037ee26a41f41bf08d106289994e3bcb22f6b6df6cefecb09fb71ebbd1a05b8"
+      },
+      "documents": {
+        "docs/specs/agent-workflow-usage.md": "1b568f53b0385dba5815e35fb70d23608c4dc72208ccca530daffc29b44b093b",
+        "docs/specs/task-execution.md": "068d3ecd29503eb512e4d74f18a86abe2f121eed6c9be76a023b1350df3be346"
+      },
+      "reason": "示例在独立宿主用既有 ProgramNode 执行修复，输入仅为调查号，输出仅为状态。核对 TASK-001、TASK-002、TASK-004 和程序节点契约，任务生命周期、存储及超时语义均沿用原实现。"
+    }
+  ]
 }

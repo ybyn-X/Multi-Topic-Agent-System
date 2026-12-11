@@ -27,6 +27,7 @@ include = [
 ]
 
 [tool.setuptools.package-data]
+task_service = ["repair_pi.mjs"]
 config = ["agents/*/config.toml", "agents/*/SOUL.md", "topics/*.toml",
           "inspection/agents/*/config.toml", "inspection/agents/*/SOUL.md"]
 skills = ["*/SKILL.md"]
