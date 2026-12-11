@@ -445,7 +445,7 @@ python -m task_service.host_monitor inspect --state ./host-watch
 python -m task_service.host_monitor list --state ./host-watch
 ```
 
-已受理调查以持久化的周期号去重，包括中断后状态为 `interrupted` 的调查。消费前就已恢复的周期也能调查。`list` 返回每个周期的证据、调查任务号、结论或失败信息、恢复时间；尚未受理时 `investigation` 为 null。
+已受理调查以持久化的周期号去重，包括中断后状态为 `interrupted` 的调查。消费前就已恢复的周期也能调查。`list` 返回每个周期的证据、调查任务号、结论或失败信息、恢复时间；尚未受理时 `investigation` 为 null。`list` 先读取监察账本，再读取保留历史探针的故障周期。并发加入的探针可能先于它的调查看到；已返回的调查所引用的探针和样本可在同一结果中查到。
 
 **带样本的启动故障。** 复现期间让探针继续运行，将调查进程设为按需受理。准备可公开的最小 JSON 样本，将示例中的 `release` 替换为该周期某条非就绪探针证据记录的完整 Git 提交号。其他三项分别描述复现步骤、实际结果和期望行为。样本上限为 16 KiB，各字段的原文与公开投影均最长 2048 字符，首尾空白计入长度。
 

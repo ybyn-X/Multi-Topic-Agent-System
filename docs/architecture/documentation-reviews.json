@@ -2,6 +2,19 @@
   "schema_version": 1,
   "reviews": [
     {
+      "rule": "workflow-runtime",
+      "base": "7fb3ad8001968f79ec4c42467d36e230db628806",
+      "sources": {
+        "workflow_runtime/inspection.py": "1af694374b7bbc7d4ba25353886cd922250a8d3ca3407024c736dfebad371aaf"
+      },
+      "documents": {
+        "docs/architecture/task-runtime.md": "59336a2734fbbf450a1514420b1a2ba4c6cf0778e02d12733c1c21be7835647d",
+        "docs/domains/workflow.md": "cddb573d455dde3ed0db95432c6940c0ee0e388ceb76b989ef537f03297ae80c",
+        "docs/specs/task-execution.md": "68ead8ac76b4f9952400bd213e10ecb6b9efd981488464e098c41d95bce641a8"
+      },
+      "reason": "按本次复审核对宿主调查仍通过 inspect-evidence 和现有 submit/wait 路径执行。结论适配器要求同一受理触发的探针与复现证据均被引用，受理后证据及终态保持可追溯。运行器、节点调用、工作流定义与领域对象遵循原契约，新增证据约束见 EVENT-006。 #77 的回放材料在服务受理路径归档，宿主离线调查仍使用自身的监察账本。"
+    },
+    {
       "rule": "agent-assembly",
       "base": "81fd0aa98ca9cc1a55c6a5f5eb4b0ae36513ee68",
       "sources": {
@@ -20,19 +33,6 @@
       "sources": {
         "workflow_runtime/inspection.py": "1af694374b7bbc7d4ba25353886cd922250a8d3ca3407024c736dfebad371aaf",
         "workflow_runtime/inspection_events.py": "16022470edb7112184301f94f3132867418ac8cdf3eaa6781da95468abcadf22"
-      },
-      "documents": {
-        "docs/architecture/task-runtime.md": "59336a2734fbbf450a1514420b1a2ba4c6cf0778e02d12733c1c21be7835647d",
-        "docs/domains/workflow.md": "cddb573d455dde3ed0db95432c6940c0ee0e388ceb76b989ef537f03297ae80c",
-        "docs/specs/task-execution.md": "68ead8ac76b4f9952400bd213e10ecb6b9efd981488464e098c41d95bce641a8"
-      },
-      "reason": "按本次复审核对宿主调查仍通过 inspect-evidence 和现有 submit/wait 路径执行。结论适配器要求同一受理触发的探针与复现证据均被引用，受理后证据及终态保持可追溯。运行器、节点调用、工作流定义与领域对象遵循原契约，新增证据约束见 EVENT-006。 #77 的回放材料在服务受理路径归档，宿主离线调查仍使用自身的监察账本。"
-    },
-    {
-      "rule": "workflow-runtime",
-      "base": "7fb3ad8001968f79ec4c42467d36e230db628806",
-      "sources": {
-        "workflow_runtime/inspection.py": "1af694374b7bbc7d4ba25353886cd922250a8d3ca3407024c736dfebad371aaf"
       },
       "documents": {
         "docs/architecture/task-runtime.md": "59336a2734fbbf450a1514420b1a2ba4c6cf0778e02d12733c1c21be7835647d",

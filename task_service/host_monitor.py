@@ -150,10 +150,11 @@ async def inspect_pending(state_dir, runtime, *, outage_id=None, sample_file=Non
 
 
 async def report(state_dir):
-    history = load_history(state_dir)
     audit = state_dir / 'inspections'
     rows = await InspectionReader(audit).investigations() if (audit / DATABASE).is_file() else []
     by_outage = {row['trigger']['outage_id']: row for row in rows}
+    # Admissions cite already-persisted probes. Read the append-only evidence after the ledger.
+    history = load_history(state_dir)
     for outage in history['outages']:
         investigation = by_outage.get(outage['outage_id'])
         if investigation and 'host_reproduction' in investigation:

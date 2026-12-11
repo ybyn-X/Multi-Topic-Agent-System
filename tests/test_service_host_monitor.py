@@ -247,3 +247,39 @@ def test_watch_records_recovery_after_overlapping_probe(tmp_path):
         finally:
             server.shutdown()
             thread.join()
+
+
+def test_report_includes_probe_committed_before_its_investigation(tmp_path, monkeypatch):
+    from workflow_runtime import open_runtime
+    from workflow_runtime.journal import RunContext
+
+    monkeypatch.setattr(host_monitor, 'probe_health', lambda port: 'unreachable')
+    revision = tmp_path / 'REVISION'
+    revision.write_text('a' * 40, encoding='ascii')
+    outage_id = host_monitor.observe(tmp_path, 8765, revision)['outage_id']
+    ledger_read = host_monitor.InspectionReader.investigations
+
+    async def run():
+        async with open_runtime([], tmp_path / 'inspections') as runtime:
+            async def read_after_new_admission(reader):
+                revision.write_text('b' * 40, encoding='ascii')
+                assert host_monitor.observe(tmp_path, 8765, revision)['outage_id'] == outage_id
+                trigger = dict(kind='host.unavailable', outage_id=outage_id, seq=3, release='b' * 40)
+                sample = dict(release='b' * 40, steps='Start B', observed='Startup failed', expected='Ready')
+                ctx = RunContext('investigation-b')
+                await runtime.lifecycle.accept(ctx, 'inspect-evidence', metadata={
+                    'trigger': trigger, 'host_reproduction': sample})
+                await runtime.lifecycle.start_task(ctx)
+                await runtime.lifecycle.end_task(ctx, 'succeeded', result={
+                    'trigger': trigger, 'decision': 'repairable', 'evidence_seqs': [3, 4]})
+                return await ledger_read(reader)
+
+            monkeypatch.setattr(host_monitor.InspectionReader, 'investigations', read_after_new_admission)
+            row, = (await host_monitor.report(tmp_path))['outages']
+            assert row['release'] == 'b' * 40
+            assert [fact['seq'] for fact in row['evidence']] == [1, 3, 4]
+            probe, sample = row['evidence'][1:]
+            assert probe['release'] == sample['sample']['release'] == row['investigation']['trigger']['release']
+            assert row['investigation']['conclusion']['evidence_seqs'] == [probe['seq'], sample['seq']]
+
+    asyncio.run(run())
