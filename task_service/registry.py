@@ -17,6 +17,7 @@ from workflow_runtime import EdgeSpec, InputBinding, NodeSpec, WorkflowDefinitio
 from workflow_runtime.compiler import compile_workflow
 from .reload_boundary import parse_workflow_module_ref
 from .routing import RouteRule, parse_rules
+from .replay import model_service
 
 
 @dataclass(frozen=True)
@@ -243,13 +244,16 @@ def prepare_snapshot(config_dir, default_topic, revision, lifetime, *, routes_fi
         copied_config.mkdir(parents=True, exist_ok=True)
         copied = AgentFactory(config_dir=copied_config)
         agents = []
+        services = {}
         for name in names:
             # References must stay inside this snapshot, including excessive '..'.
             directory = copied_config / "agents" / name
             raw = tomllib.loads((directory / "config.toml").read_text(encoding="utf-8-sig"))
             if any(not (directory / skill).resolve().is_relative_to(root) for skill in raw.get("skills", [])):
                 raise ValueError("Skill reference escapes snapshot")
-            copied.create(name)  # Full assembly validation; no model invocation.
+            engine = copied.create(name)  # Full assembly validation; no model invocation.
+            if replay is not None:
+                services[name] = model_service(engine.model, replay.redactor)
             description = asdict(copied.describe(name))
             # Arbitrary metadata and component kwargs can contain credentials.
             description.pop("metadata")
@@ -285,7 +289,8 @@ def prepare_snapshot(config_dir, default_topic, revision, lifetime, *, routes_fi
                 paths = set()
                 if defaults_present:
                     paths.add(copied_config / "defaults.toml")
-                for name in {node.agent_name for node in workflow.nodes if isinstance(node, NodeSpec)}:
+                names_used = sorted({node.agent_name for node in workflow.nodes if isinstance(node, NodeSpec)})
+                for name in names_used:
                     directory = copied_config / "agents" / name
                     config = directory / "config.toml"
                     paths.update((config, directory / "SOUL.md"))
@@ -298,7 +303,8 @@ def prepare_snapshot(config_dir, default_topic, revision, lifetime, *, routes_fi
                               if isinstance(source, Path) else {"kind": "module", "ref": source})
                 versions[workflow.topic] = replay.version(
                     config=copied_config.relative_to(base).as_posix(), workflow=workflow, source=source_ref,
-                    files={path.relative_to(base).as_posix(): path for path in paths})
+                    files={path.relative_to(base).as_posix(): path for path in paths},
+                    services={name: services[name] for name in names_used if services[name] != {}})
         snapshot = AgentSnapshot(copied_config, tuple(agents), default_topic, revision,
                                  datetime.now(timezone.utc).isoformat(), snapshot_id, routes, workflows, versions)
     except BaseException:

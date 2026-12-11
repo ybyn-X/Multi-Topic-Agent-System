@@ -1,11 +1,23 @@
 """Run historical replay queries through real loopback admissions, reload and restart."""
 import asyncio
+from base64 import urlsafe_b64encode
+from dataclasses import replace
+from hashlib import sha256
+from importlib import import_module
+import os
+import shutil
+from site import getsitepackages
+import sys
 import json
 from pathlib import Path
 import subprocess
 
 import pytest
+from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
+from agent_factory import AgentFactory
+from agent_factory.configuration import load_definition
+from examples.mixed_nodes import mixed_topic
 
 from workflow_runtime import WorkflowError
 from task_service import replay
@@ -181,4 +193,184 @@ def test_rejected_admission_never_saves_plaintext_and_failed_storage_is_explicit
             task_id = await admit(client, body)
             assert (await app[RUNTIME].wait(task_id)).status == 'succeeded'
             assert (await receipt(client, task_id))['reason'] == 'sample_unavailable'
+    asyncio.run(run())
+
+
+def external_final_topic():
+    return replace(mixed_topic(), final_output=import_module('unversioned_formatter').finish)
+
+
+def test_external_workflow_callback_changes_result_without_replay_claim(instance, tmp_path, monkeypatch):
+    _, settings = instance
+    settings.write_text(settings.read_text().replace('examples.mixed_nodes:mixed_topic',
+                        f'{__name__}:external_final_topic'), encoding='utf-8')
+    (tmp_path / 'unversioned_formatter.py').write_text(
+        "def finish(outputs):\n    return outputs['check']['answer']\n"
+        "def upper(outputs):\n    return outputs['check']['answer'].upper()\n", encoding='utf-8')
+    monkeypatch.syspath_prepend(str(tmp_path))
+
+    async def run():
+        app, _ = application(settings)
+        async with TestClient(TestServer(app)) as client:
+            for expected in ('amber', 'AMBER'):
+                task = await admit(client, {'topic': 'sample-check', 'text': '{"sample":"amber"}',
+                                             'retain_replay_input': True})
+                assert (await app[RUNTIME].wait(task)).result == expected
+                result = await receipt(client, task)
+                assert not result['replayable'] and result['reason'] == 'callback_unversioned'
+                module = import_module('unversioned_formatter')
+                monkeypatch.setattr(module, 'finish', module.upper)
+                assert (await client.post('/admin/reload', headers=AUTH)).status == 200
+    try:
+        asyncio.run(run())
+    finally:
+        sys.modules.pop('unversioned_formatter', None)
+
+
+def test_stored_release_verifies_actual_installed_files(instance, tmp_path, monkeypatch):
+    _, settings = instance
+    root = tmp_path / 'release'
+    env = root / 'venv'
+    python = env / ('Scripts/python.exe' if os.name == 'nt' else 'bin/python')
+    python.parent.mkdir(parents=True)
+    # Actual interpreter and installed source files, with an isolated wheel RECORD.
+    shutil.copy2(sys.executable, python)
+    packages = next(Path(p) for p in getsitepackages([str(env)]) if p.endswith('site-packages'))
+    packages.mkdir(parents=True)
+    dist = packages / 'session_agent_runtime-0.1.0.dist-info'
+    dist.mkdir()
+    (dist / 'METADATA').write_text('Name: session-agent-runtime\nVersion: 0.1.0\n', encoding='ascii')
+    names = ['task_service/__main__.py', 'workflow_runtime/runtime.py', 'agent_factory/factory.py']
+    for name in names:
+        path = packages / name
+        path.parent.mkdir()
+        path.write_bytes((ROOT / name).read_bytes())
+    program = packages / 'installed_reader.py'
+    program.write_text(
+        "from workflow_runtime import WorkflowDefinition, ProgramNode, InputBinding\n"
+        "def read(text):\n    return {'answer': text}\n"
+        "def result(nodes):\n    return nodes['read']\n"
+        "def topic():\n    node = ProgramNode('read', 'read', (InputBinding('text', 'text'),), ('answer',))\n"
+        "    return WorkflowDefinition('scan', {'text': str}, (node,), result, programs={'read': read})\n",
+        encoding='utf-8')
+    records = []
+    for name in [*names, program.name, dist.name + '/METADATA']:
+        content = (packages / name).read_bytes()
+        digest = urlsafe_b64encode(sha256(content).digest()).rstrip(b'=').decode('ascii')
+        records.append(f'{name},sha256={digest},{len(content)}')
+    (dist / 'RECORD').write_text('\n'.join([*records, dist.name + '/RECORD,,']), encoding='ascii')
+    revision = '2' * 40
+    (root / 'REVISION').write_text(revision, encoding='ascii')
+    monkeypatch.syspath_prepend(str(packages))
+    monkeypatch.setattr(replay, 'deployment_code', lambda: {'kind': 'release', 'root': str(root), 'revision': revision})
+    settings.write_text('state_dir="state"\nconfig_dir="config"\nworkflow_modules=["installed_reader:topic"]\n',
+                        encoding='utf-8')
+
+    async def run():
+        app, _ = application(settings)
+        async with TestClient(TestServer(app)) as client:
+            task = await admit(client, {'topic': 'scan', 'text': 'amber', 'retain_replay_input': True})
+            assert (await app[RUNTIME].wait(task)).result == {'answer': 'amber'}
+            assert (await receipt(client, task))['replayable']
+            original = program.read_bytes()
+            program.write_bytes(original.replace(b'answer', b'ANSWER'))
+            assert (await receipt(client, task))['reason'] == 'deployment_unavailable'
+            program.write_bytes(original)
+            assert (await receipt(client, task))['replayable']
+            (packages / 'workflow_runtime/runtime.py').unlink()
+            assert (await receipt(client, task))['reason'] == 'deployment_unavailable'
+            assert python.is_file() and (root / 'REVISION').read_text() == revision
+    try:
+        asyncio.run(run())
+    finally:
+        sys.modules.pop('installed_reader', None)
+
+
+def test_tool_order_round_trips_through_admission_and_archived_agent(instance):
+    config, settings = instance
+    tool_refs = {'shipping_fee': 'tools.shipping:shipping_fee', 'read_file': 'tools.filesystem:read_file'}
+    config_file = config / 'agents/shipping/config.toml'
+    base = '[model]\nref="tests.test_agent_factory:ScriptedModel"\n'
+
+    def configure(names):
+        config_file.write_text(base + '\n[tools]\n' + ''.join(f'{n}="{tool_refs[n]}"\n' for n in names),
+                               encoding='utf-8')
+
+    def names(engine):
+        return [tool.name for tool in engine.tools]
+
+    async def run():
+        first, second = list(tool_refs), list(reversed(tool_refs))
+        configure(first)
+        app, _ = application(settings)
+        factory = AgentFactory(config_dir=config)
+        async with TestClient(TestServer(app)) as client:
+            tasks = []
+            for expected in (first, second):
+                configure(expected)
+                assert (await client.post('/admin/reload', headers=AUTH)).status == 200
+                assert names(factory.create('shipping')) == expected
+                task = await admit(client, {'text': 'amber', 'retain_replay_input': True})
+                tasks.append(task)
+                assert (await app[RUNTIME].wait(task)).status == 'succeeded'
+                events = (await app[RUNTIME].events(task, view='program')).events
+                contexts = [e.payload['tools'] for e in events if e.kind == 'step.context']
+                assert contexts and all([t['function']['name'] for t in tools] == expected for tools in contexts)
+            versions = set()
+            for task, expected in zip(tasks, (first, second), strict=True):
+                material = await receipt(client, task)
+                assert material['replayable']
+                definition = material['definition']
+                name = (Path(definition['config_dir']) / 'agents/shipping/config.toml').as_posix()
+                declarations = definition['files'][name]['tools']
+                restored = replace(load_definition(config, 'shipping'), tools=declarations)
+                assert names(factory.create_from_definition(restored)) == expected
+                versions.add(material['execution_version'])
+            assert len(versions) == 2
+    asyncio.run(run())
+
+
+def test_model_service_follows_actual_client_without_archiving_credentials(instance, tmp_path, monkeypatch):
+    config, settings = instance
+    path = config / 'agents/shipping/config.toml'
+    path.write_text('[model]\nref="langchain_openai:ChatOpenAI"\nmodel="same-alias"\n', encoding='utf-8')
+    monkeypatch.setenv('OPENAI_API_KEY', 'synthetic-replay-key')
+    monkeypatch.delenv('OPENAI_API_BASE', raising=False)
+
+    def endpoint(label):
+        async def completions(request):
+            assert (await request.json())['model'] == 'same-alias'
+            return web.json_response({'id': 'local', 'model': 'same-alias', 'created': 1, 'object': 'chat.completion',
+                'choices': [{'index': 0, 'message': {'role': 'assistant', 'content': label}, 'finish_reason': 'stop'}]})
+        server = web.Application()
+        server.router.add_post('/v1/chat/completions', completions)
+        return TestServer(server)
+
+    async def run():
+        history = []
+        async with endpoint('first') as one, endpoint('second') as two:
+            for server, label in [(one, 'first'), (two, 'second')]:
+                base = str(server.make_url('/v1/'))
+                monkeypatch.setenv('OPENAI_BASE_URL', base)
+                app, _ = application(settings)
+                async with TestClient(TestServer(app)) as client:
+                    task = await admit(client, {'text': 'amber', 'retain_replay_input': True})
+                    assert (await app[RUNTIME].wait(task)).result == {'answer': label}
+                    material = await receipt(client, task)
+                    assert material['replayable']
+                    assert material['definition']['model_services'] == {'shipping': {'base_url': base}}
+                    if history:
+                        assert (await receipt(client, history[0][0])) == history[0][1]
+                        assert material['execution_version'] != history[0][1]['execution_version']
+                    history.append((task, material))
+            monkeypatch.setenv('OPENAI_BASE_URL', str(two.make_url('/v1/')).replace('://', '://user:secret-marker@'))
+            app, _ = application(settings)
+            async with TestClient(TestServer(app)) as client:
+                task = await admit(client, {'text': 'amber', 'retain_replay_input': True})
+                assert (await app[RUNTIME].wait(task)).result == {'answer': 'second'}
+                assert (await receipt(client, task))['reason'] == 'model_binding_unavailable'
+        for path in (tmp_path / 'state/replay').rglob('*'):
+            if path.is_file():
+                data = path.read_bytes()
+                assert b'secret-marker' not in data and b'synthetic-replay-key' not in data
     asyncio.run(run())

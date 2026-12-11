@@ -1,9 +1,9 @@
 {
   "schema_version": 1,
   "review": {
-    "at_utc": "2026-12-10T17:00:28+00:00",
-    "note": "核对 #68 受理事件、来源固定与私有材料边界、授权样本落盘时序、重载/重启和失效读取；全量 pytest 536 项与 12 个子测通过，另复测最后补入的拒绝/写盘失败，专项和程序节点合计 26 项通过；四任务端到端与文档映射检查通过。",
-    "git_head_at_review": "7d894514baa34671ebda10e8b9134fcf52464af0"
+    "at_utc": "2026-12-11T01:26:58+00:00",
+    "note": "核对 PR #77 四项复审：受理工作流的直接回调、安装版本 wheel 内容、模型所见工具顺序及实际服务绑定。8 项回放专项、全量 541 项与 12 个子测试、四任务端到端和真实 wheel 安装 HTTP 回放均通过，原始凭据未进入回放材料。",
+    "git_head_at_review": "89685f6a76a8ef483c10046f8aa5628c6f633405"
   },
   "files": {
     ".gitattributes": "d60f352d0db1404c70afb4bb8b2ca3fd1c610572aa40720e8a0b7baa7885418c",
@@ -90,8 +90,8 @@
     "docs/plans/proposals/stage6-workflow-iteration.md": "81b788a4bb3c398c608949be4598ad3b40916f35a7120c1c7afd706cb4d82180",
     "docs/specs/README.md": "f7a7e0d772d7e7ed90344b3662a91d9d492594eea5e15bf979f3834b2308d0c1",
     "docs/specs/agent-contract.md": "65f99b86dbc2f6977a72e5c91e738b68eefe3a5463857a42f78f2b7b8edb2500",
-    "docs/specs/agent-workflow-usage.md": "297cdd0d9992ff2a1c811ee7e35603cd6fd5dbbb6b133550dbf4de55207bbee0",
-    "docs/specs/deployment.md": "d8e68ae958f75171852cfa0e4e6395d1d0c51637fa95bbc8ba6cdb3a79019566",
+    "docs/specs/agent-workflow-usage.md": "6e1818cc7bf3cf8fe56c409a0131471d0393ed8f5991dfb056d4f5d93074d164",
+    "docs/specs/deployment.md": "6076b2b1315d4021392ce6d6fb80a76e513bf4354acd90badd3d722af86c2657",
     "docs/specs/event-query.md": "edefc6670f863a9614a2004a15b1d0cc7330586730f222abee598bde7f2aaa4e",
     "docs/specs/knowledge-cli.md": "eaf8ad0db33e8625ce2ea98376e810151fa4ef9c14c4d377c9c9f44b396fa34d",
     "docs/specs/observatory-ui.md": "9791c91f73d756d2242c59fb61bb868453c328725504ec3cf9f650acd46ab6c6",
@@ -183,9 +183,10 @@
     "task_service/__main__.py": "a0ec7bd77af33dbd0b5ce69dff6202e9bf7d2e1bd57c171e0526d201f70fee10",
     "task_service/diagnostics.py": "688e818e7df50a3d08bc69a10024c7a994ef40a29e32b8fb182f908ff6d04464",
     "task_service/observability.py": "285fc6b00771a4fb89346ad4328e27625b7031a0cafe0a15c192463aea450f24",
-    "task_service/registry.py": "71fedd46292a0e201aab5421f2e9a1baeb0ecdbc6a4494e1ffece8cdcfcebf5e",
+    "task_service/registry.py": "62267bf96d771a958cc6c961d16ece590383e55894887d5536ff148eccdba599",
     "task_service/reload_boundary.py": "c293bb2f2e4ae1c9ec2e31ee860e1488854c3146fd5ba82b1bce5d53de6105c6",
-    "task_service/replay.py": "37d42e5deb98e1ef672376c2e565e207461dbaba72ec2fdd8a37edd80a5e3af7",
+    "task_service/replay.py": "0650c8d8395851bc3de0f59a386036b37241e439cf56f32f1491d22b468d35bd",
+    "task_service/replay_release.py": "6d73e2163b7befbc64ae99281246507859c392a06ce7aa569c0c0cf66114dfb9",
     "task_service/routing.py": "29fcd282e9ebc4aec8bcabdcbb4627d08ed7239c6627180676047e05bd3a2df6",
     "task_service/static_ui.py": "9d3a274cf308efbe7bba5a2cedd74f231b54938e6c135db17890aacfc397269b",
     "task_service/terminal.py": "6dbee285a275f7546b5a694db543811e205d52c00ff7e5f0e58626c6b14b0187",
@@ -210,7 +211,7 @@
     "tests/test_service_integration.py": "6edc8c439b5b815c74441a1d01d786f06a79a8407b6e2f48de5f871ea352a5d9",
     "tests/test_service_observability.py": "00378820673542113188528b66a59b90b379cd0f4a4ef631f43c42b390af04b6",
     "tests/test_service_program_nodes.py": "09308f1eead2217b3af7ea839aaad8400df8da84900632b73e16a11b2dcfed07",
-    "tests/test_service_replay.py": "e01cb8f342d4262e21ea5cb311dc98e58c5cd952df06c6ef9f270625c2be59f9",
+    "tests/test_service_replay.py": "7f33fbf4b1f544361002f52765934138147b5729a1c51ec487f5f738d18b222e",
     "tests/test_service_routing.py": "b85e0a66ac5f28f52ae3d0930927371d97948a9064b087d570aa315d17617a2a",
     "tests/test_service_terminal.py": "78fd5bfb72dcdb2ba5ad9957c232c581fa470fd0f58dceda357747fe657335ba",
     "tests/test_service_topics.py": "7e642d8d01cec03008046df8990ba16c289f8abfae81dfc68761f5f1f0a66c6a",

@@ -1,6 +1,7 @@
 """Immutable, host-private replay materials referenced by committed admissions."""
 from hashlib import sha256
 from importlib.metadata import PackageNotFoundError, distribution
+import inspect
 import json
 import os
 from pathlib import Path
@@ -9,13 +10,17 @@ import subprocess
 import sys
 from tempfile import NamedTemporaryFile
 import tomllib
+from urllib.parse import urlsplit
 from uuid import uuid4
 
+from workflow_runtime import NodeSpec
+from workflow_runtime.cpu_tools import CPUKernelTool
 from workflow_runtime.evidence import EvidenceRedactor
+from .replay_release import release_available, release_inventory
 
 
 def _json(value):
-    return json.dumps(value, ensure_ascii=True, sort_keys=True, separators=(',', ':')).encode('ascii')
+    return json.dumps(value, ensure_ascii=True, separators=(',', ':')).encode('ascii')
 
 
 def _git(directory, *arguments):
@@ -69,11 +74,71 @@ def _code_available(code):
     try:
         if code['kind'] == 'release':
             python = root / 'venv' / ('Scripts/python.exe' if os.name == 'nt' else 'bin/python')
-            return python.is_file() and (root / 'REVISION').read_text(encoding='ascii').strip() == revision
+            return (python.is_file() and (root / 'REVISION').read_text(encoding='ascii').strip() == revision
+                    and release_available(root / 'venv', code.get('records')))
         _git(root, 'cat-file', '-e', revision + '^{commit}')
         return True
     except (OSError, UnicodeError, subprocess.SubprocessError):
         return False
+
+
+def _callbacks(workflow, source):
+    if source['kind'] == 'module':
+        module, _, name = source['ref'].partition(':')
+        export = getattr(sys.modules[module], name)
+        if callable(export):
+            yield ['factory'], export
+    yield ['final_output'], workflow.final_output
+    if workflow.evaluator is not None:
+        yield ['evaluator'], workflow.evaluator
+    for node in workflow.nodes:
+        if isinstance(node, NodeSpec):
+            yield ['input', node.node_key], node.input_adapter
+            yield ['output', node.node_key], node.output_adapter
+        for field, rule in node.merge_rules.items():
+            yield ['merge', node.node_key, field], rule
+    for edge in workflow.edges:
+        if edge.condition is not None:
+            yield ['edge', edge.source, edge.target], edge.condition
+
+
+def _function_identity(function, declarative):
+    if not inspect.isfunction(function):
+        return None
+    module = sys.modules.get(function.__module__)
+    path = getattr(module, '__file__', None)
+    code = function.__code__
+    if not path or Path(code.co_filename).resolve() != Path(path).resolve():
+        return None
+    # The TOML compiler's captures (templates, fields and result key) are
+    # recoverable from the archived declaration. Opaque Python captures are not.
+    if not declarative and (function.__closure__ or function.__defaults__ or function.__kwdefaults__):
+        return None
+    # Distinct lambdas on the same source line have distinct column spans.
+    column = next((start for _, _, start, end in code.co_positions()
+                   if start is not None and end is not None and end > start), None)
+    return {'ref': f'{module.__name__}:{code.co_qualname}', 'line': code.co_firstlineno, 'column': column}
+
+
+def model_service(model, redactor):
+    """Use the constructed SDK clients. Never copy credentials or arbitrary endpoint paths."""
+    provider = getattr(sys.modules.get('langchain_openai'), 'ChatOpenAI', None)
+    if provider is None or not isinstance(model, provider):
+        return {}
+    clients = (getattr(model, 'root_client', None), getattr(model, 'root_async_client', None))
+    urls = {str(getattr(client, 'base_url', '')) for client in clients}
+    if len(urls) != 1:
+        return None
+    url, = urls
+    try:
+        parsed = urlsplit(url)
+        if (parsed.scheme not in ('http', 'https') or not parsed.hostname or parsed.username is not None
+                or parsed.password is not None or parsed.query or parsed.fragment
+                or parsed.path not in ('', '/', '/v1', '/v1/') or redactor.text(url) != url):
+            return None
+        return {'base_url': url}
+    except ValueError:
+        return None
 
 
 class ReplayArchive:
@@ -145,7 +210,7 @@ class ReplayArchive:
         except (OSError, UnicodeError, ValueError, RecursionError):
             return None
 
-    def version(self, *, config, files, source, workflow):
+    def version(self, *, config, files, source, workflow, services):
         """Read only the validated private copy, scoped to the selected workflow and its agents."""
         if self.code is None:
             return {'version_reason': 'deployment_unversioned'}
@@ -153,25 +218,36 @@ class ReplayArchive:
         # Keep the complete definition out of storage if any part is private.
         private_version = {
             'revision': self.code['revision'], 'source': source, 'topic': workflow.topic, 'limits': self.limits,
-            'config_dir': config, 'files': {name: sha256(path.read_bytes()).hexdigest() for name, path in files.items()}}
+            'config_dir': config, 'model_services': services,
+            'files': {name: sha256(path.read_bytes()).hexdigest() for name, path in sorted(files.items())}}
         unavailable = {'execution_version': sha256(_json(private_version)).hexdigest(),
                        'version_reason': 'private_definition'}
+        if any(service is None for service in services.values()):
+            return {'version_reason': 'model_binding_unavailable'}
         material = {}
         modules = set()
         if source['kind'] == 'module':
             modules.add(source['ref'].partition(':')[0])
+        callbacks = []
+        for role, function in _callbacks(workflow, source):
+            identity = _function_identity(function, source['kind'] == 'toml')
+            if identity is None or not self._module_pinned(function.__module__):
+                return {'version_reason': 'callback_unversioned'}
+            modules.add(function.__module__)
+            callbacks.append({'role': role, **identity})
         registrations = {}
         for name, program in workflow.programs.items():
-            ref = getattr(program, 'kernel', None)
-            if not isinstance(ref, str):
-                module = getattr(program, '__module__', None)
-                qualname = getattr(program, '__qualname__', None)
-                if not module or not qualname:
+            if isinstance(program, CPUKernelTool):
+                ref = program.kernel
+            else:
+                identity = _function_identity(program, False)
+                if identity is None:
                     return {'version_reason': 'program_unversioned'}
-                ref = f'{module}:{qualname}'
+                ref = identity['ref']
+                callbacks.append({'role': ['program', name], **identity})
             registrations[name] = ref
             modules.add(ref.partition(':')[0])
-        for name, path in files.items():
+        for name, path in sorted(files.items()):
             body = path.read_bytes().decode('utf-8-sig')
             agent_config = (name == (Path(config) / 'defaults.toml').as_posix()
                             or path.name == 'config.toml' and name.startswith((Path(config) / 'agents').as_posix() + '/'))
@@ -189,8 +265,20 @@ class ReplayArchive:
         # Such a mutable external module cannot be located using this baseline.
         if not all(self._module_pinned(module) for module in modules):
             return {'version_reason': 'component_unversioned'}
-        definition = {'topic': workflow.topic, 'source': source, 'files': material, 'config_dir': config,
-                      'revision': self.code['revision'], 'limits': self.limits, 'programs': registrations}
+        code = self.code
+        package_versions = {}
+        if code['kind'] == 'release':
+            paths = {Path(sys.modules[name].__file__).resolve() for name in modules}
+            try:
+                records, package_versions = release_inventory(Path(code['root']) / 'venv', paths)
+            except (OSError, ValueError):
+                records = {}
+            if not records:
+                return {'version_reason': 'deployment_unavailable'}
+            code = {**code, 'records': records}
+        definition = {'format': 2, 'callbacks': callbacks, 'model_services': services,
+                      'topic': workflow.topic, 'source': source, 'files': material, 'config_dir': config,
+                      'revision': code['revision'], 'packages': package_versions, 'limits': self.limits, 'programs': registrations}
         try:
             if self.redactor.value(definition, structured_text=True) != definition:
                 return unavailable
@@ -198,7 +286,7 @@ class ReplayArchive:
             return unavailable
         # Physical release/checkout locations do not contribute to the stable version.
         return {'execution_version': self._store('versions', definition),
-                'code_ref': self._store('code', self.code)}
+                'code_ref': self._store('code', code)}
 
     def prepare_sample(self, inputs, *, authorized, uses_workspace):
         if not authorized:
@@ -224,9 +312,11 @@ class ReplayArchive:
         code = self._read('code', metadata.get('code_ref'))
         if not definition or definition['topic'] != topic:
             return {**response, 'reason': 'definition_unavailable'}
+        if definition.get('format') != 2:
+            return {**response, 'reason': 'legacy_definition'}
         if not code or code['revision'] != definition['revision'] or not _code_available(code):
             return {**response, 'reason': 'deployment_unavailable'}
-        response.update(definition=definition, code=code)
+        response.update(definition=definition, code={key: code[key] for key in ('kind', 'root', 'revision')})
         if reason := metadata.get('sample_reason'):
             return {**response, 'reason': reason}
         sample = self._read('samples', metadata.get('sample_ref'))
