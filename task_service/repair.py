@@ -14,6 +14,7 @@ import tomllib
 from workflow_runtime import InputBinding, ProgramNode, RuntimeLimits, WorkflowDefinition, open_runtime
 from workflow_runtime.ownership import own_directory
 from .repair_pi import RepairStopped, edit_with_pi
+from .repair_storage import protect, save_json
 
 
 def digest(value):
@@ -66,12 +67,16 @@ def prepare(investigation, replay):
 
 
 def check_scope(paths):
-    if not paths or len({os.path.normcase(name) for name in paths}) != len(paths):
+    if not paths or any(not isinstance(name, str) for name in paths):
+        raise ValueError('provide distinct repository-relative files')
+    if len({os.path.normcase(name) for name in paths}) != len(paths):
         raise ValueError('provide distinct repository-relative files')
     for name in paths:
-        if any(not re.fullmatch(r'[a-zA-Z0-9_.-]+', part) or part in ('.', '..') or part.lower() == '.git'
-               or part.endswith('.') or PureWindowsPath(part).is_reserved() for part in name.split('/')):
-            raise ValueError('invalid repair scope')
+        for part in name.split('/'):
+            if (not part or part.endswith((' ', '.')) or part.casefold() == '.git'
+                    or re.fullmatch(r'git~[0-9]+', part, re.IGNORECASE)
+                    or re.search(r'[\x00-\x1f<>:"\\|?*]', part) or PureWindowsPath(part).is_reserved()):
+                raise ValueError('invalid repair scope')
     return sorted(paths)
 
 
@@ -82,6 +87,16 @@ def git(repo, *args, data=None):
     return subprocess.run(['git', '-c', 'core.hooksPath=' + os.devnull, '-c', 'user.name=Repair candidate',
                            '-c', 'user.email=repair@localhost', '-C', str(repo), *args], env=env, input=data,
                           capture_output=True, check=True, timeout=120).stdout
+
+
+def same_value(left, right):
+    if type(left) is not type(right):
+        return False
+    if isinstance(left, dict):
+        return left.keys() == right.keys() and all(same_value(left[key], right[key]) for key in left)
+    if isinstance(left, list):
+        return len(left) == len(right) and all(same_value(a, b) for a, b in zip(left, right))
+    return left == right
 
 
 def check_archived_files(repo, baseline, definition, prefix):
@@ -102,7 +117,7 @@ def check_archived_files(repo, baseline, definition, prefix):
             actual = tomllib.loads(raw) if isinstance(expected, dict) else raw
         except (subprocess.SubprocessError, UnicodeError, tomllib.TOMLDecodeError):
             raise RepairStopped('baseline_content_unavailable') from None
-        if actual != expected:
+        if not same_value(actual, expected):
             raise RepairStopped('baseline_content_mismatch')
 
 
@@ -174,8 +189,8 @@ def check_locations(state, source):
 
 
 def dispatch(state, source, request, definition, paths, max_attempts, editor, prefix='.'):
-    state, source = state.resolve(), source.resolve(strict=True)
-    check_locations(state, source)
+    state, source = state.absolute(), source.resolve(strict=True)
+    check_locations(state.resolve(), source)
     paths = check_scope(paths)
     if prefix != '.':
         check_scope([prefix])
@@ -183,31 +198,24 @@ def dispatch(state, source, request, definition, paths, max_attempts, editor, pr
         raise ValueError('max_attempts must be positive')
     directory = state / digest(request['investigation_id'])
     fingerprint = digest([request, definition, str(source), paths, max_attempts, prefix])
+    sample_file, output = directory / 'sample.json', directory / 'receipt.json'
+    protect([state, directory], [sample_file, output])
     with own_directory(directory):
-        output = directory / 'receipt.json'
-
-        def save(receipt):
-            pending = output.with_suffix('.tmp')
-            pending.write_text(json.dumps(receipt, ensure_ascii=False), encoding='utf-8')
-            pending.replace(output)
-            return receipt
-
         if output.exists():
             prior = json.loads(output.read_text(encoding='utf-8'))
             if prior['fingerprint'] != fingerprint:
                 raise ValueError('investigation already dispatched with different materials or authorization')
             if prior['status'] == 'running':
-                return save({**prior, 'status': 'manual', 'reason': 'interrupted'})
+                return save_json(output, {**prior, 'status': 'manual', 'reason': 'interrupted'})
             return prior
-        sample_file = directory / 'sample.json'
-        sample_file.write_text(json.dumps(request['sample'], ensure_ascii=False), encoding='utf-8')
+        save_json(sample_file, request['sample'])
         receipt = dict(sample_file=str(sample_file), investigation_id=request['investigation_id'],
                        trigger=request['conclusion']['trigger'], evidence_seqs=request['conclusion']['evidence_seqs'],
                        baseline=request['baseline'],
                        execution_version=request['execution_version'], sample_ref=request['sample_ref'],
                        allowed_paths=paths, fingerprint=fingerprint, max_attempts=max_attempts)
         for attempt in range(1, max_attempts + 1):
-            save({**receipt, 'attempts': attempt, 'status': 'running'})
+            save_json(output, {**receipt, 'attempts': attempt, 'status': 'running'})
             try:
                 outcome = generate(directory, source, request, definition, paths, editor, prefix)
             except RepairStopped as exc:
@@ -217,7 +225,7 @@ def dispatch(state, source, request, definition, paths, max_attempts, editor, pr
                 outcome = dict(status='manual', reason=reason, budget_exhausted=attempt == max_attempts)
             except (OSError, UnicodeError, subprocess.SubprocessError, tomllib.TOMLDecodeError):
                 outcome = dict(status='manual', reason='material_or_git_unavailable')
-            return save({**receipt, 'attempts': attempt, **outcome})
+            return save_json(output, {**receipt, 'attempts': attempt, **outcome})
 
 
 async def run(args):
@@ -227,6 +235,7 @@ async def run(args):
     if args.timeout <= 0:
         raise ValueError('use a positive timeout')
     check_locations(args.state.resolve(), args.repo.resolve(strict=True))
+    protect([args.state.absolute(), args.state.absolute() / 'workflow'])
     editor = partial(edit_with_pi, cli=args.pi_cli.resolve(), model=args.model, endpoint=args.endpoint, timeout=args.timeout)
     # The workflow stores only the opaque investigation ID and status. Private replay input stays with the operator.
     def repair(investigation_id):

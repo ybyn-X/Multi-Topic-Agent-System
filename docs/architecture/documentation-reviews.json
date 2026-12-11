@@ -19,7 +19,7 @@
         "examples/repair_candidate.py": "b037ee26a41f41bf08d106289994e3bcb22f6b6df6cefecb09fb71ebbd1a05b8"
       },
       "documents": {
-        "docs/specs/agent-workflow-usage.md": "1b568f53b0385dba5815e35fb70d23608c4dc72208ccca530daffc29b44b093b",
+        "docs/specs/agent-workflow-usage.md": "3979a50f1e623a06215368e280f175199cfa058dabb67b86a5280f25c43173d7",
         "docs/specs/task-execution.md": "068d3ecd29503eb512e4d74f18a86abe2f121eed6c9be76a023b1350df3be346"
       },
       "reason": "示例在独立宿主用既有 ProgramNode 执行修复，输入仅为调查号，输出仅为状态。核对 TASK-001、TASK-002、TASK-004 和程序节点契约，任务生命周期、存储及超时语义均沿用原实现。"
