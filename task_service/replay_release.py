@@ -76,7 +76,7 @@ def release_inventory(environment, module_files):
             # target. The wheel's own METADATA and module/data hashes are portable.
             code = sorted((path, digest) for path, digest in members.items()
                           if not path.startswith('../') and '.dist-info/' not in path)
-            fingerprints[name] = sha256(metadata_bytes + repr(code).encode('utf-8')).hexdigest()
+            fingerprints[record.parent.name] = sha256(metadata_bytes + repr(code).encode('utf-8')).hexdigest()
         metadata = metadata_by_name[name]
         extras = {canonicalize_name(extra) for extra in required.extras}
         available_extras = {canonicalize_name(extra) for extra in metadata.get_all('Provides-Extra', ())}

@@ -276,10 +276,10 @@ def test_stored_release_verifies_actual_installed_files(instance, tmp_path, monk
     backend.write_bytes(b'VERSION = 2\n')
     record_wheel(packages / 'graph_backend-2.dist-info', [backend.name], 'Name: graph-backend\nVersion: 2\n')
     record_wheel(packages / 'reader_plugin-1.dist-info', [program.name], 'Name: reader-plugin\nVersion: 1\n'
-                 'Requires-Dist: reader-support\n')
-    support = packages / 'reader_support.py'
+                 'Requires-Dist: tiktoken\n')
+    support = packages / 'tiktoken.py'
     support.write_bytes(b'READY = True\n')
-    record_wheel(packages / 'reader_support-1.dist-info', [support.name], 'Name: reader-support\nVersion: 1\n')
+    record_wheel(packages / 'tiktoken-1.dist-info', [support.name], 'Name: tiktoken\nVersion: 1\n')
     revision = '2' * 40
     (root / 'REVISION').write_text(revision, encoding='ascii')
     monkeypatch.syspath_prepend(str(packages))
@@ -299,7 +299,8 @@ def test_stored_release_verifies_actual_installed_files(instance, tmp_path, monk
             stored['records'] = stored.pop('production_records')
             assert not replay._code_available(stored)
             assert set(evidence['definition']['packages']) == {
-                'session-agent-runtime', 'langgraph', 'graph-backend', 'reader-plugin', 'reader-support'}
+                'session_agent_runtime-0.1.0.dist-info', 'langgraph-1.dist-info', 'graph_backend-2.dist-info',
+                'reader_plugin-1.dist-info', 'tiktoken-1.dist-info'}
             for required_file in (graph, backend, support):
                 original = required_file.read_bytes()
                 required_file.unlink()

@@ -1,9 +1,9 @@
 {
   "schema_version": 1,
   "review": {
-    "at_utc": "2026-12-11T01:46:22+00:00",
-    "note": "复核正式发行的项目和所绑组件依赖闭包、平台条件与所选扩展。原目录中必需文件缺失或等长篡改均拒绝回放，恢复后可取回。541 项及 12 个子测试、8 项回放专项、四任务端到端与文档映射验收通过。",
-    "git_head_at_review": "77d280a1bb68dd20f0464fd6fdefecd06160b925"
+    "at_utc": "2026-12-11T01:51:32+00:00",
+    "note": "正式发行包含 tiktoken。复核按含版本的 dist-info 标识保存指纹，避免将包名误当凭据字段；8 项 HTTP 回放专项覆盖生产依赖和隐私边界。",
+    "git_head_at_review": "e131f25e582bf4b03c7bf72bf5f13ae46d692973"
   },
   "files": {
     ".gitattributes": "d60f352d0db1404c70afb4bb8b2ca3fd1c610572aa40720e8a0b7baa7885418c",
@@ -91,7 +91,7 @@
     "docs/specs/README.md": "f7a7e0d772d7e7ed90344b3662a91d9d492594eea5e15bf979f3834b2308d0c1",
     "docs/specs/agent-contract.md": "65f99b86dbc2f6977a72e5c91e738b68eefe3a5463857a42f78f2b7b8edb2500",
     "docs/specs/agent-workflow-usage.md": "6e1818cc7bf3cf8fe56c409a0131471d0393ed8f5991dfb056d4f5d93074d164",
-    "docs/specs/deployment.md": "a778ab0691ae951c51fbc279137e572fab071a0dc9c9a7c13fdc582b8e1987cf",
+    "docs/specs/deployment.md": "6e08c4cf68a9cd992dfc1b8f45fe48981c666729cdaa530504e8fbde343cb85b",
     "docs/specs/event-query.md": "edefc6670f863a9614a2004a15b1d0cc7330586730f222abee598bde7f2aaa4e",
     "docs/specs/knowledge-cli.md": "eaf8ad0db33e8625ce2ea98376e810151fa4ef9c14c4d377c9c9f44b396fa34d",
     "docs/specs/observatory-ui.md": "9791c91f73d756d2242c59fb61bb868453c328725504ec3cf9f650acd46ab6c6",
@@ -186,7 +186,7 @@
     "task_service/registry.py": "62267bf96d771a958cc6c961d16ece590383e55894887d5536ff148eccdba599",
     "task_service/reload_boundary.py": "c293bb2f2e4ae1c9ec2e31ee860e1488854c3146fd5ba82b1bce5d53de6105c6",
     "task_service/replay.py": "fb9b7e97ff7b94f60acc47e12a597c55929c8f681c637a9eba3ed6d646fca6d9",
-    "task_service/replay_release.py": "84c952cfaad352d6646df004ad9210c2bd36b66476627e0a05aa52ba7a29c8b1",
+    "task_service/replay_release.py": "e835961d3508c0e91e9a290dd616f8837c3c46c1a7d522f3e481d9c8981b6966",
     "task_service/routing.py": "29fcd282e9ebc4aec8bcabdcbb4627d08ed7239c6627180676047e05bd3a2df6",
     "task_service/static_ui.py": "9d3a274cf308efbe7bba5a2cedd74f231b54938e6c135db17890aacfc397269b",
     "task_service/terminal.py": "6dbee285a275f7546b5a694db543811e205d52c00ff7e5f0e58626c6b14b0187",
@@ -211,7 +211,7 @@
     "tests/test_service_integration.py": "6edc8c439b5b815c74441a1d01d786f06a79a8407b6e2f48de5f871ea352a5d9",
     "tests/test_service_observability.py": "00378820673542113188528b66a59b90b379cd0f4a4ef631f43c42b390af04b6",
     "tests/test_service_program_nodes.py": "09308f1eead2217b3af7ea839aaad8400df8da84900632b73e16a11b2dcfed07",
-    "tests/test_service_replay.py": "f4de6fcdaf1702deeb8eb41fda31d7ccc60cb88c17c69dc6564ba505831a3c29",
+    "tests/test_service_replay.py": "1f2abdffb8a837a7ee989076a55163b715e5b40accca572b439d86c1c77cde09",
     "tests/test_service_routing.py": "b85e0a66ac5f28f52ae3d0930927371d97948a9064b087d570aa315d17617a2a",
     "tests/test_service_terminal.py": "78fd5bfb72dcdb2ba5ad9957c232c581fa470fd0f58dceda357747fe657335ba",
     "tests/test_service_topics.py": "7e642d8d01cec03008046df8990ba16c289f8abfae81dfc68761f5f1f0a66c6a",
