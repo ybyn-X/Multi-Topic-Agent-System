@@ -279,13 +279,13 @@ $refs = $reports.fixed.references
 python -m task_service.replay_compare --repo replay-demo/candidates.git --baseline $refs.baseline --candidate $refs.candidate --topic-path $refs.topic_path --samples examples/replay_samples.json --criteria replay-demo/criteria.json --responses replay-demo/responses.json
 ```
 
-`--repo` 接受裸仓库和普通仓库。`--topic-path` 指定仓内 TOML 文件。基线与候选的差异须完全落在该文件，Git 引用会固定为完整提交 ID。Python 模块或其他文件有差异时返回 `change_outside_isolated_topic`。替身只覆盖按最后一条用户提示查询的模型响应，使用 `history_binding` 的主题返回 `history_fixture_unavailable`。宿主程序、真实模型和在线服务的行为需要各自的隔离适配器。
+`--repo` 接受裸仓库和普通仓库。回放只读取本地已有的 Git 对象，部分克隆缺少提交、树或所需 blob 时返回 `revision_or_blob_unavailable`，保留源对象库原状。`--topic-path` 指定仓内 TOML 文件。基线与候选的差异须完全落在该文件，Git 引用会固定为完整提交 ID。Python 模块或其他文件有差异时返回 `change_outside_isolated_topic`。替身只覆盖按最后一条用户提示查询的模型响应，使用 `history_binding` 的主题返回 `history_fixture_unavailable`。宿主程序、真实模型和在线服务的行为需要各自的隔离适配器。
 
-- `--samples` 读取获准使用的 [JSON 样本数组](../../examples/replay_samples.json)。每例给出唯一 `case`、`topic`、`inputs` 与原执行终态 `baseline_status`。成功结束但质量退回的原样本可设 `baseline_passed: false`。可用 `baseline_failure` 固定原失败的 `code`、`node_key`、`stage` 或 `reason`。至少包含一例原失败与一例原通过。也可把 Bearer 查询所得完整 JSON 放在样本的 `archive` 字段，替代 `inputs` 和 `topic`。回放核对可回放授权、归档版本摘要、提交和归档 Topic 内容。
+- `--samples` 读取获准使用的 [JSON 样本数组](../../examples/replay_samples.json)。每例给出唯一 `case`、`topic`、`inputs` 与原执行终态 `baseline_status`。成功结束但质量退回的原样本可设 `baseline_passed: false`。可用 `baseline_failure` 固定原失败的 `code`、`node_key`、`stage` 或 `reason`。至少包含一例原失败与一例原通过。样本和逐例摘要保留 JSON 对象的键顺序，以对应 `dict` 输入实际渲染出的提示。也可把 Bearer 查询所得完整 JSON 放在样本的 `archive` 字段，替代 `inputs` 和 `topic`。回放核对可回放授权、归档版本摘要、提交和归档 Topic 内容。
 - `--criteria` 是按 `case` 索引的预期结果 JSON，对字段值及其 JSON 类型作精确比较。成功执行且结果匹配才算样本通过。
 - `--responses` 按 Agent 名、渲染后的提示文本两级索引固定响应字符串。模型和生产工具均由离线替身提供，每次命中都通过本地工具把响应写入本次任务的私有产物目录。未命中夹具返回 `recorded_response_unavailable`。样本、响应及回执按私有材料保管。
 
-CLI 在标准输出写 JSON。退出码 0 表示原基线已重现且候选样本全部通过。退出码 1 表示候选未通过，其中 `regression: true` 标明原通过的样本质量退化。退出码 2 的 `reason` 标明缺少样本、无法隔离或 `baseline_not_reproduced` 等不可验证情形。逐例记录任务号、节点终态、失败字段、预期与实际结果摘要和工具产物摘要。每次调用重新执行；`comparison_id` 绑定提交对、Topic 路径、样本、判据、离线响应及环境引用。环境引用包括受信回放源码摘要、Python 和平台版本、已安装包名称与版本摘要。运行结束后删除私有临时目录，调用者可将标准输出留作发布审核证据。[对照回放验收](../../tests/test_service_replay_compare.py)
+CLI 在标准输出写 JSON。退出码 0 表示原基线已重现且候选样本全部通过。退出码 1 表示候选未通过，其中 `regression: true` 标明原通过的样本退化。候选输入契约拒绝原样本时，该例记录 `status: rejected`、`failure.stage: admission`、`failure.code: INVALID_INPUT` 和空任务号，随后继续对照其余样本。基线拒绝样本则无法重现原执行。退出码 2 的 `reason` 标明缺少样本、无法隔离或 `baseline_not_reproduced` 等不可验证情形。逐例记录任务号、节点终态、失败字段、预期与实际结果摘要和工具产物摘要。每次调用重新执行；`comparison_id` 绑定提交对、Topic 路径、样本、判据、离线响应及环境引用。环境引用包括受信回放源码摘要、Python 和平台版本、已安装包名称与版本摘要。运行结束后删除私有临时目录，调用者可将标准输出留作发布审核证据。[对照回放验收](../../tests/test_service_replay_compare.py)
 
 ## DEPLOY-005 显式选路与规则路由
 

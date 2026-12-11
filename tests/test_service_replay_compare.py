@@ -94,6 +94,79 @@ def test_private_archive_requires_matching_revision_and_topic_blob(tmp_path):
     assert asyncio.run(compare(**args, candidate=good))['reason'] == 'archived_sample_unavailable'
 
 
+def commit_topic(checkout, source):
+    (checkout / TOPIC_PATH).write_text(source, encoding='utf-8')
+    subprocess.run(['git', '-C', str(checkout), '-c', 'user.name=Fixture', '-c', 'user.email=test@example.invalid',
+                    '-c', 'commit.gpgSign=false', '-c', 'core.hooksPath=disabled-hooks',
+                    'commit', '--quiet', '-am', 'update topic'], check=True)
+    return subprocess.check_output(['git', '-C', str(checkout), 'rev-parse', 'HEAD'], text=True).strip()
+
+
+def test_mapping_input_order_binds_both_receipt_ids(tmp_path):
+    args, _ = fixtures(tmp_path)
+    args['repo'] = tmp_path / 'fixture'
+    topic = TOPIC.replace('text = "str"', 'text = "dict"')
+    args['baseline'] = commit_topic(args['repo'], topic.replace('MODE', 'strict'))
+    candidate = commit_topic(args['repo'], topic.replace('MODE', 'fallback'))
+    rows = json.loads(args['samples'].read_bytes())
+    rows[0]['inputs']['text'] = {'first': 1, 'second': 2}
+    rows[1]['inputs']['text'] = {'control': 3}
+    reversed_text = {'second': 2, 'first': 1}
+    expected = json.loads(args['criteria'].read_bytes())
+    table = {}
+    for text in (rows[0]['inputs']['text'], reversed_text, rows[1]['inputs']['text']):
+        control = 'control' in text
+        table[f'strict {text}'] = json.dumps(expected['valid-sample'] if control else {})
+        wanted = 'valid-sample' if control or next(iter(text)) == 'second' else 'missing-sample'
+        table[f'fallback {text}'] = json.dumps(expected[wanted])
+    args['responses'].write_text(json.dumps({'reader': table}))
+    args['samples'] = tmp_path / 'ordered.json'
+    args['samples'].write_text(json.dumps(rows))
+    first = asyncio.run(compare(**args, candidate=candidate))
+    rows[0]['inputs']['text'] = reversed_text
+    args['samples'].write_text(json.dumps(rows))
+    second = asyncio.run(compare(**args, candidate=candidate))
+    assert (first['status'], second['status']) == ('passed', 'rejected')
+    assert first['comparison_id'] != second['comparison_id']
+    assert first['samples'][0]['sample_digest'] != second['samples'][0]['sample_digest']
+
+
+def test_candidate_input_rejection_records_each_sample(tmp_path):
+    args, _ = fixtures(tmp_path)
+    args['repo'] = tmp_path / 'fixture'
+    topic = TOPIC.replace('MODE', 'fallback').replace('text = "str"', 'text = "str"\nlocale = "str"')
+    candidate = commit_topic(args['repo'], topic)
+    rows = json.loads(args['samples'].read_bytes())
+    args['samples'] = tmp_path / 'control-first.json'
+    args['samples'].write_text(json.dumps(list(reversed(rows))))
+    report = asyncio.run(compare(**args, candidate=candidate))
+    assert report['status'] == 'rejected', report
+    assert [row['case'] for row in report['samples']] == ['valid-sample', 'missing-sample']
+    assert [row['regression'] for row in report['samples']] == [True, False]
+    for row in report['samples']:
+        assert row['reproduced']
+        observation = row['candidate']
+        assert observation['status'] == 'rejected' and not observation['passed']
+        assert observation['failure'] == {'code': 'INVALID_INPUT', 'stage': 'admission'}
+        assert observation['task_id'] is None and observation['nodes'] == observation['artifacts'] == []
+    wrong_baseline = asyncio.run(compare(**{**args, 'baseline': candidate}, candidate=candidate))
+    assert wrong_baseline['status'] == 'unverifiable'
+
+
+def test_partial_clone_requires_local_objects(tmp_path):
+    args, (good, _) = fixtures(tmp_path)
+    source = args['repo']
+    subprocess.run(['git', '-C', str(source), 'config', 'uploadpack.allowFilter', 'true'], check=True)
+    partial = tmp_path / 'partial.git'
+    subprocess.run(['git', 'clone', '--bare', '--filter=blob:none', source.as_uri(), str(partial)], check=True)
+    before = subprocess.check_output(['git', '-C', str(partial), 'rev-list', '--objects', '--all', '--missing=print'])
+    assert any(line.startswith(b'?') for line in before.splitlines())
+    report = asyncio.run(compare(**{**args, 'repo': partial}, candidate=good))
+    after = subprocess.check_output(['git', '-C', str(partial), 'rev-list', '--objects', '--all', '--missing=print'])
+    assert report['status'] == 'unverifiable' and report['reason'] == 'revision_or_blob_unavailable'
+    assert before == after
+
+
 def test_cli_reports_malformed_material(tmp_path):
     args, (good, _) = fixtures(tmp_path)
     args['criteria'].write_text('NaN')

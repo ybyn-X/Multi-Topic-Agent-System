@@ -4,6 +4,7 @@ import asyncio
 from hashlib import sha256
 from importlib.metadata import distributions
 import json
+import os
 from pathlib import Path, PurePosixPath
 import platform
 import re
@@ -22,15 +23,17 @@ class Unverifiable(ValueError):
     """An expected failure to obtain or isolate replay material."""
 
 
-def digest(value):
-    data = json.dumps(value, sort_keys=True, separators=(',', ':'), allow_nan=False).encode()
+def digest(value, *, sort_keys=True):
+    data = json.dumps(value, sort_keys=sort_keys, separators=(',', ':'), allow_nan=False).encode()
     return sha256(data).hexdigest()
 
 
 def _git(repo, *args):
+    # Older Git versions ignore GIT_NO_LAZY_FETCH. Deny all transports as well.
+    env = {**os.environ, 'GIT_NO_LAZY_FETCH': '1', 'GIT_ALLOW_PROTOCOL': ''}
     try:
         return subprocess.run(['git', '--no-replace-objects', '-C', str(repo), *args],
-                              check=True, capture_output=True, timeout=20).stdout
+                              env=env, check=True, capture_output=True, timeout=20).stdout
     except (OSError, subprocess.SubprocessError) as exc:
         raise Unverifiable('revision_or_blob_unavailable') from exc
 
@@ -134,7 +137,13 @@ async def _run_case(topic, sample, expected, responses, directory):
     policies = RuntimePolicies(config_dir=config, model_factory=models.__getitem__)
     try:
         async with open_runtime([topic], directory / 'state', policies=policies) as runtime:
-            handle = await runtime.submit(topic.topic, sample['inputs'], workspace_root=artifacts)
+            try:
+                handle = await runtime.submit(topic.topic, sample['inputs'], workspace_root=artifacts)
+            except WorkflowError as exc:
+                if exc.code != 'INVALID_INPUT':
+                    raise
+                return {'task_id': None, 'status': 'rejected', 'output_digest': None, 'passed': False,
+                        'failure': {'stage': 'admission', 'code': exc.code}, 'nodes': [], 'artifacts': []}
             record = await runtime.wait(handle.task_id)
     except (WorkflowError, ValueError, TypeError, KeyError) as exc:
         raise Unverifiable('invalid_workflow_or_sample') from exc
@@ -169,7 +178,8 @@ async def compare(*, repo, baseline, candidate, topic_path, samples, criteria, r
         responses = _read_json(responses, 'responses')
         if not isinstance(samples, list):
             raise Unverifiable('sample_unavailable')
-        samples_ref = digest(samples)
+        # Dict bindings retain insertion order when formatted in a production prompt.
+        samples_ref = digest(samples, sort_keys=False)
         samples = [_resolve_sample(row, before, versions[0][1]) for row in samples]
         _validate(samples, criteria, responses)
         environment = {'adapter': 'declarative-topic-recorded-responses-v1',
@@ -183,7 +193,7 @@ async def compare(*, repo, baseline, candidate, topic_path, samples, criteria, r
             for index, sample in enumerate(samples):
                 case = sample['case']
                 expected = criteria[case]
-                row = {'case': case, 'sample_digest': digest(sample), 'expected_digest': digest(expected)}
+                row = {'case': case, 'sample_digest': digest(sample, sort_keys=False), 'expected_digest': digest(expected)}
                 receipt['samples'].append(row)
                 for side, (topic, _) in zip(('baseline', 'candidate'), versions, strict=True):
                     row[side] = await _run_case(topic, sample, expected, responses, Path(tmp) / str(index) / side)
