@@ -1,5 +1,6 @@
 """Serve explicitly configured Topics through the workflow runtime on loopback."""
 import argparse
+import asyncio
 from contextlib import ExitStack
 from dataclasses import asdict
 from datetime import datetime, timezone
@@ -19,6 +20,7 @@ from workflow_runtime.evidence import EvidenceRedactor
 from workflow_runtime.inspection_events import reject_quality
 from .observability import install_observability
 from .registry import prepare_snapshot
+from .replay import ReplayArchive
 from .reload_boundary import read_settings, restart_required
 from .routing import RouteError, select_route
 from .static_ui import install_static_ui, is_api_path, resolve_ui_dist
@@ -27,6 +29,7 @@ from .terminal import install_terminal, is_same_origin_browser
 
 RUNTIME = web.AppKey("runtime", WorkflowRuntime)
 LOGGER = logging.getLogger(__name__)
+BEARER = web.RequestKey("replay_bearer", bool)
 
 
 def application(settings_path, *, default_ui_dist=None):
@@ -49,7 +52,9 @@ def application(settings_path, *, default_ui_dist=None):
     workspace_dir = state_dir / "workspaces"
     snapshot = None
     last_reload = {"at": None, "status": "not_requested"}
+    authorized_admissions = set()
     lifetime = ExitStack()
+    replay = ReplayArchive(state_dir / "replay", settings, policies.sensitive_values)
 
     async def host(app):
         nonlocal snapshot
@@ -58,7 +63,7 @@ def application(settings_path, *, default_ui_dist=None):
             snapshot = prepare_snapshot(
                 settings.config_dir, settings.default_topic, 1, lifetime,
                 routes_file=settings.routes_file, workflow_modules=settings.workflow_modules,
-                sensitive_values=policies.sensitive_values,
+                sensitive_values=policies.sensitive_values, replay=replay,
             )
             async with open_runtime([], state_dir / "data", limits, policies) as runtime:
                 runtime.sync_topics(
@@ -67,7 +72,10 @@ def application(settings_path, *, default_ui_dist=None):
                 )
                 workspace_dir.mkdir(parents=True, exist_ok=True)
                 app[RUNTIME] = runtime
-                yield
+                try:
+                    yield
+                finally:
+                    await asyncio.gather(*authorized_admissions, return_exceptions=True)
 
     @web.middleware
     async def authenticate(request, handler):
@@ -78,9 +86,9 @@ def application(settings_path, *, default_ui_dist=None):
         )
         ticket_route = request.match_info.route.name == "terminal-websocket"
         credentials = request.headers.getall("Authorization", [])
-        authenticated = (
-            len(credentials) == 1 and hmac.compare_digest(credentials[0].encode(), authorization)
-        ) or (not credentials and is_same_origin_browser(request))
+        bearer = len(credentials) == 1 and hmac.compare_digest(credentials[0].encode(), authorization)
+        request[BEARER] = bearer
+        authenticated = bearer or (not credentials and is_same_origin_browser(request))
         if request.path != "/health" and not is_public_ui and not ticket_route and not authenticated:
             return web.json_response({"error": "UNAUTHORIZED"}, status=401,
                                      headers={"WWW-Authenticate": "Bearer"})
@@ -100,9 +108,24 @@ def application(settings_path, *, default_ui_dist=None):
             body = await request.json()
         except (ValueError, LookupError, RecursionError):
             body = None
-        if (not isinstance(body, dict) or body.keys() - {"text", "topic", "history", "workspace", "session_id"}
+        if (not isinstance(body, dict) or body.keys() - {"text", "topic", "history", "workspace", "session_id", "retain_replay_input"}
                 or not isinstance(body.get("text"), str) or not body["text"].strip()):
             return web.json_response({"error": "EXPECTED_TEXT"}, status=400)
+        retain = body.get("retain_replay_input", False)
+        if type(retain) is not bool:
+            return web.json_response({"error": "INVALID_REPLAY_CONSENT"}, status=400)
+        if retain and not request[BEARER]:
+            return web.json_response({"error": "REPLAY_BEARER_REQUIRED"}, status=403)
+        if not retain:
+            return await admit(request, body, retain)
+        # The submitter can disconnect while the runtime commits acceptance. Finish
+        # saving the authorized sample in that case and drain it on orderly shutdown.
+        pending = asyncio.create_task(admit(request, body, retain))
+        authorized_admissions.add(pending)
+        pending.add_done_callback(authorized_admissions.discard)
+        return await asyncio.shield(pending)
+
+    async def admit(request, body, retain):
         session_id = body.get("session_id")
         if "session_id" in body and (not isinstance(session_id, str) or not 1 <= len(session_id) <= 128
                 or not session_id.isascii() or not session_id.isprintable()
@@ -140,7 +163,12 @@ def application(settings_path, *, default_ui_dist=None):
                     raise ValueError
             except (OSError, ValueError, RuntimeError):
                 return web.json_response({"error": "INVALID_WORKSPACE"}, status=400)
-        metadata = {"snapshot_id": selected_snapshot.snapshot_id}
+        metadata = {"snapshot_id": selected_snapshot.snapshot_id, **selected_snapshot.replay_versions[route["topic"]]}
+        sample = None
+        if not retain or "version_reason" not in metadata:
+            locator, sample = replay.prepare_sample(inputs, authorized=retain,
+                uses_workspace=not owned_workspace or definition.requires_workspace)
+            metadata.update(locator)
         if session_id is not None:
             metadata["session_id"] = EvidenceRedactor(policies.sensitive_values).call_ref(session_id)
         try:
@@ -150,6 +178,12 @@ def application(settings_path, *, default_ui_dist=None):
             if owned_workspace:
                 workspace.rmdir()  # Never remove a caller-owned workspace on failed admission.
             raise
+        if sample is not None:
+            try:
+                await asyncio.to_thread(replay.save_sample, sample)
+            except OSError:
+                # The task is already committed. Queries report sample_unavailable.
+                LOGGER.warning("Could not save authorized replay sample")
         # Log identifiers only; never input text, matcher contents or credentials.
         def safe(value):
             for secret in policies.sensitive_values:
@@ -165,6 +199,17 @@ def application(settings_path, *, default_ui_dist=None):
     async def get_task(request):
         record = await request.app[RUNTIME].get(request.match_info["id"])
         return web.json_response(asdict(record))
+
+    async def get_replay(request):
+        if not request[BEARER]:
+            return web.json_response({"error": "REPLAY_BEARER_REQUIRED"}, status=403)
+        runtime = request.app[RUNTIME]
+        task = await runtime.get(request.match_info["id"])
+        page = await runtime.events(task.task_id, view="program", limit=1)
+        event = next(iter(page.events), None)
+        metadata = event.payload if event and event.kind == "task.accepted" else {}
+        receipt = await asyncio.to_thread(replay.retrieve, task.task_id, task.topic, metadata)
+        return web.json_response(receipt, headers={"Cache-Control": "no-store"})
 
     async def cancel_task(request):
         record = await request.app[RUNTIME].cancel(request.match_info['id'])
@@ -204,12 +249,13 @@ def application(settings_path, *, default_ui_dist=None):
         with ExitStack() as candidate_lifetime:
             try:
                 candidate_settings = read_settings(settings_path)
+                replay.reload_code()
                 candidate = prepare_snapshot(
                     settings.config_dir, candidate_settings.default_topic,
                     snapshot.revision + 1, candidate_lifetime,
                     routes_file=candidate_settings.routes_file,
                     workflow_modules=candidate_settings.workflow_modules,
-                    sensitive_values=policies.sensitive_values,
+                    sensitive_values=policies.sensitive_values, replay=replay,
                 )
                 request.app[RUNTIME].sync_topics(
                     candidate.workflows,
@@ -238,6 +284,7 @@ def application(settings_path, *, default_ui_dist=None):
     app.cleanup_ctx.append(host)
     app.add_routes([web.get("/health", health), web.post("/tasks", submit), web.get("/tasks/{id}", get_task),
                     web.post("/tasks/{id}/cancel", cancel_task),
+                    web.get("/tasks/{id}/replay", get_replay),
                     web.post("/tasks/{id}/rejections", reject),
                     web.get("/agents", get_agents), web.get("/topics", get_topics),
                     web.post("/admin/reload", reload_agents)])

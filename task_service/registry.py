@@ -1,6 +1,6 @@
 """Build private, validated file snapshots before publishing service registrations."""
 from collections.abc import Iterable, Mapping
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from importlib import import_module
 import json
@@ -17,6 +17,7 @@ from workflow_runtime import EdgeSpec, InputBinding, NodeSpec, WorkflowDefinitio
 from workflow_runtime.compiler import compile_workflow
 from .reload_boundary import parse_workflow_module_ref
 from .routing import RouteRule, parse_rules
+from .replay import model_service
 
 
 @dataclass(frozen=True)
@@ -29,6 +30,7 @@ class AgentSnapshot:
     snapshot_id: str
     routes: tuple[RouteRule, ...] = ()
     workflows: tuple[WorkflowDefinition, ...] = ()
+    replay_versions: dict = field(default_factory=dict, repr=False)
 
     @property
     def names(self):
@@ -142,11 +144,11 @@ def _load_topic(path):
     return WorkflowDefinition(topic, input_fields, tuple(nodes), lambda outputs: outputs[result], edges=tuple(edges))
 
 
-def _load_workflow_definitions(references: Iterable[str], agent_names: Iterable[str]) -> tuple[WorkflowDefinition, ...]:
+def _load_workflow_definitions(references: Iterable[str], agent_names: Iterable[str]) -> tuple[tuple[WorkflowDefinition, str], ...]:
     """Load and validate trusted workflow modules against registered agent names."""
     known_agents = set(agent_names)
     seen_topics = set()
-    loaded: list[WorkflowDefinition] = []
+    loaded = []
     for reference in references:
         module_name, export_name = parse_workflow_module_ref(reference)
         module = import_module(module_name)
@@ -178,12 +180,12 @@ def _load_workflow_definitions(references: Iterable[str], agent_names: Iterable[
                     raise ValueError(f"Workflow node references unknown agent: {node.agent_name}")
             compile_workflow(definition)
             seen_topics.add(definition.topic)
-            loaded.append(definition)
+            loaded.append((definition, reference))
     return tuple(loaded)
 
 
 def prepare_snapshot(config_dir, default_topic, revision, lifetime, *, routes_file=None, workflow_modules=(),
-                     sensitive_values=()):
+                     sensitive_values=(), replay=None):
     """Copy only runtime configuration, preserving relative skill references.
 
     lifetime owns successful copies through host drain. Failed candidates are removed.
@@ -242,19 +244,23 @@ def prepare_snapshot(config_dir, default_topic, revision, lifetime, *, routes_fi
         copied_config.mkdir(parents=True, exist_ok=True)
         copied = AgentFactory(config_dir=copied_config)
         agents = []
+        services = {}
         for name in names:
             # References must stay inside this snapshot, including excessive '..'.
             directory = copied_config / "agents" / name
             raw = tomllib.loads((directory / "config.toml").read_text(encoding="utf-8-sig"))
             if any(not (directory / skill).resolve().is_relative_to(root) for skill in raw.get("skills", [])):
                 raise ValueError("Skill reference escapes snapshot")
-            copied.create(name)  # Full assembly validation; no model invocation.
+            engine = copied.create(name)  # Full assembly validation; no model invocation.
+            if replay is not None:
+                services[name] = model_service(engine.model, replay.redactor)
             description = asdict(copied.describe(name))
             # Arbitrary metadata and component kwargs can contain credentials.
             description.pop("metadata")
             agents.append(description)
-        workflows = tuple(_load_topic(path) for path in sorted((copied_config / "topics").glob("*.toml")))
-        workflows += _load_workflow_definitions(workflow_modules, names)
+        declarations = [(_load_topic(path), path) for path in sorted((copied_config / "topics").glob("*.toml"))]
+        declarations.extend(_load_workflow_definitions(workflow_modules, names))
+        workflows = tuple(definition for definition, _ in declarations)
         all_topics = tuple(workflow.topic for workflow in workflows)
         if len(set(all_topics)) != len(all_topics):
             raise ValueError("Duplicate topic name")
@@ -277,8 +283,30 @@ def prepare_snapshot(config_dir, default_topic, revision, lifetime, *, routes_fi
         excluded = {value[0] for value in sensitive_values if value}
         alphabet = [char for char in ascii_letters + digits if char not in excluded]
         snapshot_id = ''.join(choice(alphabet) for _ in range(32))
+        versions = {}
+        if replay is not None:
+            for workflow, source in declarations:
+                paths = set()
+                if defaults_present:
+                    paths.add(copied_config / "defaults.toml")
+                names_used = sorted({node.agent_name for node in workflow.nodes if isinstance(node, NodeSpec)})
+                for name in names_used:
+                    directory = copied_config / "agents" / name
+                    config = directory / "config.toml"
+                    paths.update((config, directory / "SOUL.md"))
+                    for skill in tomllib.loads(config.read_text(encoding="utf-8-sig")).get("skills", ()):
+                        paths.add((directory / skill).resolve())
+                if isinstance(source, Path):
+                    paths.add(source)
+                base = Path(os.path.commonpath([copied_config, *paths]))
+                source_ref = ({"kind": "toml", "ref": source.relative_to(base).as_posix()}
+                              if isinstance(source, Path) else {"kind": "module", "ref": source})
+                versions[workflow.topic] = replay.version(
+                    config=copied_config.relative_to(base).as_posix(), workflow=workflow, source=source_ref,
+                    files={path.relative_to(base).as_posix(): path for path in paths},
+                    services={name: services[name] for name in names_used if services[name] != {}})
         snapshot = AgentSnapshot(copied_config, tuple(agents), default_topic, revision,
-                                 datetime.now(timezone.utc).isoformat(), snapshot_id, routes, workflows)
+                                 datetime.now(timezone.utc).isoformat(), snapshot_id, routes, workflows, versions)
     except BaseException:
         temporary.cleanup()
         raise

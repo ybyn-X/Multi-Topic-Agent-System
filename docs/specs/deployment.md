@@ -128,6 +128,8 @@ Origin 存在时必须是精确的 `http(s)://127.0.0.1:<port>`，协议取实�
 
 该通道适用于直接访问服务同源地址。不同端口的 Vite 开发代理仍使用既有 Bearer 与终端票据方式。通过服务同源地址打开观测台时，页面直接连接；显式填写令牌后才发送 Bearer。[鉴权契约测试](../../tests/test_service_auth.py)覆盖真实 HTTP/SSE、无令牌提交与重载、跨站与伪造请求拒绝、传输层约束及 Bearer 兼容性。
 
+保留或读取回放输入需要有效 Bearer。已通过同源鉴权的浏览器单凭同源信号执行这两项操作会收到 403 `REPLAY_BEARER_REQUIRED`。普通任务提交沿用上表。[回放材料](#受理版本与回放材料)
+
 ## DEPLOY-008 内嵌 pi 终端
 
 「工作台终端」仅服务本机可信使用者。服务仍只监听 `127.0.0.1`，终端端点另外校验连接两端地址、Host 与浏览器 Origin（存在时必须为 HTTP(S) `127.0.0.1`）；不接受其他主机名。开发期通过 Vite 的同源 HTTP/WebSocket 代理访问。令牌意味着可在服务账号权限下操作 pi 及工作区，不提供操作系统沙箱或多用户隔离。
@@ -235,6 +237,37 @@ $record | Select-Object task_id,status,result,failure
 [pi 使用入口](agent-workflow-usage.md#6-通过-pi-运行多轮工作流)自动保存当前分支的成功对话并复用工作区，不需要用户处理后台任务号。[多轮集成测试](../../tests/test_service_conversation.py)通过真实文件工具验证首轮写入、次轮读取和历史消息、两轮 SSE 与全景进展，以及非法输入和失败受理的目录所有权。
 
 记下成功任务号与结果。用 Ctrl+C 正常停止前台进程，保持 `service.toml` 和数据目录，使用相同启动命令重开，在第二个终端再次查询原任务。验收条件是任务号、成功状态和结果均与重启前一致。强制中断时已经完成的任务仍可查询，尚未完成的任务由新宿主标为 `interrupted`。本仓库的[部署回归测试](../../tests/test_deployment.py)用本机模型接口替身调用真实运费工具，涵盖鉴权、提交及跨进程读回。
+
+### 受理版本与回放材料
+
+每个 HTTP 任务的第一条 `task.accepted` 记录在受理时可确定的 `execution_version` 和材料引用。版本标识取自发行提交、所选 Topic 的声明、其使用的 Agent 配置、SOUL 与技能内容、工具声明顺序、程序与回调绑定、受支持的模型服务地址及执行限额。重启或重载相同内容可得到相同标识。`snapshot_id` 继续关联单次注册，供全景图匹配。
+
+提交者用 Bearer 在 `POST /tasks` 请求中加入布尔值 `"retain_replay_input": true`，授权为该次任务保存实际传入工作流的 `text` 和已声明的 `history`。省略或设为 false 只保留版本引用。其他类型返回 400 `INVALID_REPLAY_CONSENT`。服务在任务受理后将获准样本写入 `state_dir/replay/`，受理事件和对应 SSE 帧仅携带回放引用。使用服务账号的私有实例目录保管这些材料。
+
+用 Bearer 查询 `GET /tasks/{id}/replay`。已有任务返回 200 和禁止缓存的 JSON，含 `task_id`、`topic`、`execution_version`、`replayable`。可回放时，`inputs` 是原样本，`definition` 中的 `source` 指向归档的声明式 Topic 或受信模块导出，`files` 以相对路径保存 TOML 的解析结果与原提示词、技能文本。`config_dir` 标明归档内的配置目录。`programs` 列出注册名与程序引用。`code.root` 和 `code.revision` 定位原安装发布目录，或定位本地 Git 仓库及其中仍可检出的原提交。`callbacks` 记录回调在节点、边或终点评估中的用途与代码位置。`model_services` 记录组装出的 ChatOpenAI 客户端实际使用的服务地址。安装模式的 `packages` 保存项目生产扩展、绑定组件及其运行依赖的可移植内容指纹，键为含版本的 `.dist-info` 目录名。受理时按已安装 wheel 的 `Requires-Dist`、版本范围、平台条件与所选扩展递归确定依赖。历史查询在原安装目录核对固定的 RECORD 和其中带摘要的文件内容。必需包或文件缺失、内容改变，或旧记录缺少完整依赖清单时返回 `deployment_unavailable`；恢复原文件后可重新查询。未知任务返回 404 `TASK_NOT_FOUND`。
+
+| `reason` | 缺少的材料 |
+| --- | --- |
+| `legacy_admission`、`legacy_definition` | 受理记录没有版本元数据，或旧格式缺少工具顺序、回调和服务绑定证据 |
+| `input_not_authorized`、`private_input` | 没有逐任务授权，或样本包含需脱敏内容。仍可读取已保留的版本定义 |
+| `workspace_not_captured` | 显式绑定的目录或 Topic 所需的工作区内容未被授权归档 |
+| `deployment_unversioned`、`program_unversioned`、`component_unversioned`、`callback_unversioned` | 无可确认的部署基线、程序引用或组件来源 |
+| `model_binding_unavailable` | 模型端点含用户信息、查询参数、敏感值、非标准路径，或同步和异步客户端无法定位到同一服务 |
+| `private_definition` | 定义含敏感值、任意 metadata 或无法确认可归档的组件构造参数 |
+| `deployment_unavailable`、`definition_unavailable`、`sample_unavailable` | 原发行、定义或样本缺失、校验失败，或受理后样本写入中断 |
+
+安装发布须保留版本目录及其虚拟环境。源码运行须使用有可读 Git 对象的干净代码基线和项目约束文件固定的依赖。Python 工作流工厂须从固定模块和声明确定性构建。最终输出、输入输出适配、字段合并、边条件和终点评估的函数均需有可定位的源码。声明式 TOML 的闭包从归档声明重建。无法从声明重建的 Python 闭包及未固定的回调来源有专门的缺料原因。服务保存配置声明，模型凭据仍由运行环境解析。ChatOpenAI 的服务地址只接受无凭据的 HTTP(S) 根地址或 `/v1`，包含认证信息或其他路径时只返回缺料原因。常用 model/ref、温度、token 上限、工具引用、CPU kernel 与中间件引用可归档；不透明插件参数及含私有信息的定义只报告材料不足。归档输入覆盖 JSON，外部文件和在线服务响应由回放执行方另行提供。
+
+在已启动的实例上，可对任一中性文本 Topic 执行以下 PowerShell 示例；将主题名和文本替换为该实例的样本。双样本及其基线判据见[混合节点样本](../../examples/replay_samples.json)。
+
+```powershell
+$headers = @{ Authorization = "Bearer $env:TASK_API_TOKEN" }
+$body = @{ topic = "sample-check"; text = '{"sample":"amber"}'; retain_replay_input = $true } | ConvertTo-Json
+$task = Invoke-RestMethod http://127.0.0.1:8765/tasks -Method Post -Headers $headers -ContentType application/json -Body $body
+Invoke-RestMethod "http://127.0.0.1:8765/tasks/$($task.task_id)/replay" -Headers $headers
+```
+
+[服务回放验收](../../tests/test_service_replay.py)通过 HTTP 核对在途重载、重启后取回原定义和样本，以及无授权、失效材料和旧记录的响应。
 
 ## DEPLOY-005 显式选路与规则路由
 
