@@ -97,7 +97,7 @@ python -m workflow_runtime.inspection list --state ./state/inspections --task <�
 
 每个结论必须引用已交付给模型的证据。越界引用、格式无效及模型错误均形成可查询的失败调查。监察自身的失败只记录在专用状态目录。用 `python -m examples.inspect_failures` 可在临时目录复跑一次节点超时和一次终态后退回；加 `--directory <空目录>` 可保留两份 SQLite 数据库并用上述命令查询。[样例](../../examples/inspect_failures.py) · [回归](../../tests/workflows/test_15_inspections.py)
 
-宿主健康探针使用同一 `inspect-evidence` 工作流处理 `host.unavailable`。此类触发以 `outage_id` 和宿主发行版本 `release` 定位，证据序号只在该周期有效。公开复现样本作为 `host.reproduction` 证据随周期保存。缺少基线或可引用样本时，可修复判定降为需补充材料。业务事件和宿主故障各有专用监察目录。[运行和读取宿主调查](deployment.md#宿主停机时的进程外监察)
+宿主健康探针使用同一 `inspect-evidence` 工作流处理 `host.unavailable`。此类触发以 `outage_id` 和宿主发行版本 `release` 定位，证据序号只在该周期有效。公开复现样本作为 `host.reproduction` 证据随周期保存。调查绑定具体非就绪探针的序号及发行版本，后续版本变化保留在同一周期的证据历史中。缺少基线，或回复未同时引用该探针和公开复现样本时，可修复判定降为需补充材料。业务事件和宿主故障各有专用监察目录。[运行和读取宿主调查](deployment.md#宿主停机时的进程外监察)
 
 ## 验收依据
 

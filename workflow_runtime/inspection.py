@@ -58,9 +58,10 @@ def inspection_definition(redactor):
             decision = 'needs_input'
             reason = ('Supply the host release baseline.' if host_outage else
                       'The accepted snapshot is missing. Supply the execution baseline.')
-        if decision == 'repairable' and host_outage and not any(
-                item['kind'] == 'host.reproduction' and item['seq'] in cited for item in case['evidence']):
-            decision, reason = 'needs_input', 'Supply and cite a public reproduction sample for this outage.'
+        if decision == 'repairable' and host_outage:
+            kinds = {item['kind'] for item in case['evidence'] if item['seq'] in cited}
+            if case['trigger']['seq'] not in cited or not {'host.unavailable', 'host.reproduction'} <= kinds:
+                decision, reason = 'needs_input', 'Cite the outage probe and its public reproduction sample.'
         if decision == 'repairable' and case['trigger']['kind'] == 'node.failed':
             if not any(item.get('failure_locator') or item.get('code') for item in case['evidence']):
                 decision, reason = 'needs_input', 'Supply a diagnostic or attributed failure for this node.'

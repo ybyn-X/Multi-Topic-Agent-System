@@ -10,6 +10,7 @@ from pathlib import Path
 import re
 from uuid import uuid4
 
+from workflow_runtime.contracts import WorkflowError
 from workflow_runtime.evidence import EvidenceRedactor
 from workflow_runtime.inspection import open_inspection_runtime
 from workflow_runtime.inspection_events import InspectionReader
@@ -50,7 +51,7 @@ def read_release(revision_file):
     return release
 
 
-def read_sample(release, sample_file):
+def read_sample(releases, sample_file):
     try:
         with sample_file.open('rb') as stream:
             raw = stream.read(16385)
@@ -58,11 +59,14 @@ def read_sample(release, sample_file):
             raise ValueError
         sample = json.loads(raw)
         if (not isinstance(sample, dict) or set(sample) != {'release', 'steps', 'observed', 'expected'}
-                or not release or sample['release'] != release
-                or not all(isinstance(v, str) and 0 < len(v.strip()) <= 2048 for v in sample.values())):
+                or not all(isinstance(v, str) and v.strip() and len(v) <= 2048 for v in sample.values())
+                or sample['release'] not in releases):
             raise ValueError
         redactor = EvidenceRedactor(tuple(filter(None, (os.getenv('OPENAI_API_KEY'), os.getenv('TASK_API_TOKEN')))))
-        return redactor.value(sample, structured_text=True)
+        public = redactor.value(sample, structured_text=True)
+        if public.get('release') != sample['release'] or any(len(v) > 2048 for v in public.values()):
+            raise ValueError
+        return public
     except (OSError, ValueError, RecursionError):
         raise ValueError('sample is unreadable, invalid or for a different release') from None
 
@@ -70,9 +74,13 @@ def read_sample(release, sample_file):
 def load_history(state_dir):
     path = state_dir / 'outages.json'
     try:
-        return json.loads(path.read_text(encoding='utf-8'))
+        history = json.loads(path.read_text(encoding='utf-8'))
     except FileNotFoundError:
         return {'port': None, 'outages': []}
+    # Earlier ledgers stored the first probe's release only on its outage.
+    for outage in history['outages']:
+        outage['evidence'][0].setdefault('release', outage['release'])
+    return history
 
 
 def observe(state_dir, port, revision_file):
@@ -82,6 +90,7 @@ def observe(state_dir, port, revision_file):
         if history['port'] not in (None, port):
             raise ValueError('use a separate monitor state directory for each host port')
         history['port'] = port
+        release = read_release(revision_file)
         symptom = probe_health(port)
         now = datetime.now(timezone.utc).isoformat()
         latest = history['outages'][-1] if history['outages'] else None
@@ -90,11 +99,15 @@ def observe(state_dir, port, revision_file):
         if active and symptom == 'ready':
             active['recovered_at'] = now
             changed = True
-        elif not active and symptom != 'ready':
-            evidence = [dict(seq=1, kind='host.unavailable', observed_at=now, port=port, symptom=symptom)]
-            active = dict(outage_id=uuid4().hex, release=read_release(revision_file), started_at=now,
-                          recovered_at=None, evidence=evidence)
-            history['outages'].append(active)
+        elif symptom != 'ready' and (active is None or active['release'] != release):
+            if active is None:
+                active = dict(outage_id=uuid4().hex, started_at=now, recovered_at=None, evidence=[])
+                history['outages'].append(active)
+            active['release'] = release
+            # The next sequence after each probe belongs to its optional reproduction.
+            seq = active['evidence'][-1]['seq'] + 2 if active['evidence'] else 1
+            active['evidence'].append(dict(seq=seq, kind='host.unavailable', observed_at=now, port=port,
+                                           symptom=symptom, release=release))
             changed = True
         path = state_dir / 'outages.json'
         if changed or not path.exists():
@@ -114,18 +127,21 @@ async def inspect_pending(state_dir, runtime, *, outage_id=None, sample_file=Non
         if not outages:
             raise ValueError('unknown outage ID')
     for outage in outages:
-        sample = read_sample(outage['release'], sample_file) if sample_file is not None else None
+        probes = outage['evidence']
+        by_release = {probe['release']: probe for probe in probes}
+        sample = read_sample(by_release, sample_file) if sample_file is not None else None
         prior = admitted.get(outage['outage_id'])
         if prior:
             if sample is not None and prior.get('host_reproduction') != sample:
                 raise ValueError('outage already has a durable investigation with different evidence')
             continue
-        trigger = dict(kind='host.unavailable', seq=1, outage_id=outage['outage_id'], release=outage['release'])
-        evidence = list(outage['evidence'])
+        probe = by_release[sample['release']] if sample is not None else probes[-1]
+        trigger = dict(kind='host.unavailable', seq=probe['seq'], outage_id=outage['outage_id'], release=probe['release'])
+        evidence = [probe]
         metadata = {'trigger': trigger}
         if sample is not None:
             metadata['host_reproduction'] = sample
-            evidence.append(dict(seq=2, kind='host.reproduction', sample=sample))
+            evidence.append(dict(seq=probe['seq'] + 1, kind='host.reproduction', sample=sample))
         case = dict(trigger=trigger, evidence=evidence)
         handle = await runtime.submit('inspect-evidence', {'case': case}, admission_metadata=metadata)
         created.append(handle.task_id)
@@ -141,8 +157,9 @@ async def report(state_dir):
     for outage in history['outages']:
         investigation = by_outage.get(outage['outage_id'])
         if investigation and 'host_reproduction' in investigation:
-            outage['evidence'].append(dict(seq=2, kind='host.reproduction',
+            outage['evidence'].append(dict(seq=investigation['trigger']['seq'] + 1, kind='host.reproduction',
                                            sample=investigation.pop('host_reproduction')))
+            outage['evidence'].sort(key=lambda item: item['seq'])
         outage['investigation'] = investigation
     return history
 
@@ -152,9 +169,14 @@ async def run(args):
         print(json.dumps(await report(args.state), ensure_ascii=False, indent=2))
     elif args.command == 'probe':
         while True:
-            result = observe(args.state, args.port, args.revision_file)
-            if result['changed'] or not args.watch:
-                print(json.dumps(result), flush=True)
+            try:
+                result = observe(args.state, args.port, args.revision_file)
+            except WorkflowError as exc:
+                if not args.watch or exc.code != 'STORE_IN_USE':
+                    raise
+            else:
+                if result['changed'] or not args.watch:
+                    print(json.dumps(result), flush=True)
             if not args.watch:
                 break
             await asyncio.sleep(1)
